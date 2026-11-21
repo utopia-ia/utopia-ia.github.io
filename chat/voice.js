@@ -41,7 +41,7 @@ const WORDS = {
     more: 'Más opciones',
     settings: 'Ajustes', voiceEs: 'Voz en español', voiceEn: 'Voz en inglés', speed: 'Velocidad', pause: 'Pausa para terminar',
     pauseHint: 'Silencio que hace falta para dar por acabada tu frase', autoSend: 'Enviar al terminar de hablar', think: 'Pensar antes de responder', thinkHint: 'Más lento: en un móvil, muchos segundos antes de la primera palabra', filler: 'Un momento…',
-    onDevice: 'Todo ocurre en este dispositivo: ni tu voz ni el texto salen del navegador.',
+    onDevice: 'Todo ocurre en este dispositivo: tu voz nunca sale del navegador, y el texto solo si mandas una valoración o un aviso, que puedes revisar antes de que salga.',
     voiceName: (v) => (v.model === 'moss' ? `${v.name}, la voz de Elffuss` : `${v.name} · ${v.gender === 'm' ? 'masculina' : 'femenina'}`),
     phases: {
       loading: 'Preparando la voz…', listening: 'Te escucho', hearing: 'Te oigo…', transcribing: 'Escribiendo lo que has dicho…',
@@ -56,8 +56,8 @@ const WORDS = {
     attention: 'El chat necesita tu respuesta',
     consentTitle: { speaker: 'Leer las respuestas en voz alta', conversation: 'Hablar con Elffuss' },
     consentBody: {
-      speaker: 'Las respuestas se leen en voz alta aquí mismo, en este dispositivo. Nada sale de este navegador.',
-      conversation: 'Todo pasa en este dispositivo: tu voz se convierte en texto aquí y la respuesta se lee aquí. Ni el audio ni el texto salen de este navegador.',
+      speaker: 'Las respuestas se leen en voz alta aquí mismo, en este dispositivo. La voz se genera en este navegador y nunca sale de él.',
+      conversation: 'Todo pasa en este dispositivo: tu voz se convierte en texto aquí y la respuesta se lee aquí. El audio nunca sale de este navegador, y el texto solo si mandas una valoración o un aviso, que puedes revisar antes de que salga.',
     },
     consentMic: 'El micrófono solo está abierto mientras ves esta pantalla. Puedes hablar encima de la respuesta para interrumpirla.',
     consentSize: (s) => `La primera vez se descargan los modelos de voz (${s}). Después quedan guardados en este navegador.`,
@@ -82,7 +82,7 @@ const WORDS = {
     more: 'More options',
     settings: 'Settings', voiceEs: 'Spanish voice', voiceEn: 'English voice', speed: 'Speed', pause: 'Pause to finish',
     pauseHint: 'How much silence ends what you are saying', autoSend: 'Send when you stop talking', think: 'Think before answering', thinkHint: 'Slower: on a phone, many seconds before the first word', filler: 'One moment…',
-    onDevice: 'Everything happens on this device: neither your voice nor the text leaves the browser.',
+    onDevice: 'Everything happens on this device: your voice never leaves the browser, and the text only if you send feedback, which you can check before it goes.',
     voiceName: (v) => (v.model === 'moss' ? `${v.name}, Elffuss's own voice` : `${v.name} · ${v.gender === 'm' ? 'male' : 'female'}`),
     phases: {
       loading: 'Getting the voice ready…', listening: 'Listening', hearing: 'Hearing you…', transcribing: 'Writing down what you said…',
@@ -97,8 +97,8 @@ const WORDS = {
     attention: 'The chat needs your answer',
     consentTitle: { speaker: 'Read the answers aloud', conversation: 'Talk with Elffuss' },
     consentBody: {
-      speaker: 'Answers are read aloud right here, on this device. Nothing leaves this browser.',
-      conversation: 'Everything happens on this device: your voice becomes text here and the answer is read here. Neither the audio nor the text leaves this browser.',
+      speaker: 'Answers are read aloud right here, on this device. The voice is made in this browser and never leaves it.',
+      conversation: 'Everything happens on this device: your voice becomes text here and the answer is read here. The audio never leaves this browser, and the text only if you send feedback, which you can check before it goes.',
     },
     consentMic: 'The microphone is open only while this screen is on. You can talk over the answer to interrupt it.',
     consentSize: (s) => `The first time, the voice models are downloaded (${s}). After that they stay in this browser.`,

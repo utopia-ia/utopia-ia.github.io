@@ -3,7 +3,8 @@
 // The elffuss.com chat: a model running in this browser with the Elffuss engine answers. The model, its name and its
 // size come from the engine's registry (js/engine/registro.js), never from this file. Nothing is downloaded until
 // the visitor presses the download button, and nothing the visitor types is sent anywhere except a web search the
-// model makes (web.js, the search words or one address, shown on its card): the engine runs here and the chats are
+// model makes (web.js, the search words or one address, shown on its card) and the feedback the visitor chooses to
+// send (feedback.js: anonymized, shown first, with a countdown to cancel): the engine runs here and the chats are
 // kept in this browser (store.js).
 //
 // The model has Claw's tools for apps and the engine's memory tools (tools.js): it builds a small web app that runs at
@@ -37,6 +38,7 @@ import { startTheme, themeText } from './theme.js';
 import { needsImprove } from './improve-intent.js';
 import { replyLang } from './reply-lang.js';
 import * as improve from './improve.js';
+import * as feedback from './feedback.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -90,7 +92,7 @@ const T = {
     lbHere: 'Already in this browser',
     lbLoad: 'Load onto the graphics card',
     story: (label, size, cached) => [
-      ['No server is answering you.', 'The replies are written on this device, by its own graphics card. What you type stays here, except a web search you ask for.'],
+      ['No server is answering you.', 'The replies are written on this device, by its own graphics card. What you type stays here, except a web search you ask for or feedback you choose to send.'],
       cached
         ? ['The model was already in this browser.', '0 bytes from the network. It only has to go from disk to the graphics card.']
         : ['You are downloading the whole model.', `${label}, ${size}. Only this once: on your next visit it is read from this browser, with 0 bytes from the network.`],
@@ -226,7 +228,7 @@ const T = {
     seenChips: ['Animate it', 'Make it a watercolour', 'What is in it?'],
     mediaHere: 'Made on this device. Kept in this browser.',
     mgTitle: { image: 'Download the picture model?', audio: 'Download the audio model?', video: 'Download the video model?', voice: 'Download the voice model?', vision: 'Download the model that looks at pictures?' },
-    mgBody: 'It runs on this device, so nothing you ask for leaves it. The model is downloaded once and kept in this browser for every Elffuss app. While it works, the chat model steps aside and comes back after.',
+    mgBody: 'It runs on this device: what you ask for is made here, not on a server. The model is downloaded once and kept in this browser for every Elffuss app. While it works, the chat model steps aside and comes back after.',
     mgBtn: (size) => `Download ${size} and make it`,
     mgBtnVision: (size) => `Download ${size} and look`,
     mgBodyVision: 'It runs on this device, so the picture does not leave it. The model is downloaded once and kept in this browser for every Elffuss app; what a picture shows is kept with it.',
@@ -248,6 +250,41 @@ const T = {
     voiceEmpty: 'Nothing could be heard in the voice note.',
     voiceNote: 'Voice note',
     micDenied: 'The microphone is not available: this browser did not allow it.',
+    // Feedback (feedback.js): the thumbs under an answer, «Report this chat», and the box that sends them
+    fbRate: 'Rate this answer',
+    fbGood: 'Good answer',
+    fbBad: 'Bad answer',
+    fbSentShort: 'Sent',
+    fbReport: 'Report this chat',
+    fbReportTitle: 'Send this conversation to Elffuss because something went wrong. You can check exactly what goes before it is sent.',
+    fbHeadGood: (s) => `Good answer · sending in ${s} s`,
+    fbHeadBad: (s) => `Bad answer · sending in ${s} s`,
+    fbHeadReport: (s) => `Report · sending in ${s} s`,
+    fbPreparing: 'Preparing what will be sent…',
+    fbWhat: 'This conversation goes to Elffuss with names, places, numbers and other details replaced by tags such as [PERSON_1]. Pictures, files and recordings are not sent, and Elffuss keeps nothing that says who sent it. Something can slip through, so check it under "See exactly what will be sent".',
+    fbShow: 'See exactly what will be sent',
+    fbExact: 'The exact data that will be sent',
+    fbCut: (d, s) => {
+      const n = (x) => new Intl.NumberFormat('en-US').format(x);
+      const what = [d ? (d === 1 ? '1 message is left out' : `${n(d)} messages are left out`) : '', s ? (s === 1 ? '1 long message is shortened' : `${n(s)} long messages are shortened`) : ''];
+      return `This chat is too long to send whole: ${what.filter(Boolean).join(' and ')}. The marks [cut] and "left out" show where.`;
+    },
+    fbPaused: 'Paused. Nothing is sent until you choose.',
+    fbSendNow: 'Send now',
+    fbCancel: 'Cancel',
+    fbSending: 'Sending…',
+    fbSent: 'Sent. Thank you.',
+    fbNotSent: 'Not sent.',
+    fbOffline: 'You are offline, so nothing was sent.',
+    fbFailed: 'It could not be sent, so nothing was saved. Try again later.',
+    fbBusy: 'Too many sent in a short time. Try again in a few minutes.',
+    fbDaily: 'You have sent a lot today. Try again tomorrow.',
+    fbUnsure: 'The connection dropped, so it may not have arrived. It is not sent again, so it never arrives twice.',
+    fbMaybeSent: 'May have arrived',
+    fbPrepFailed: 'This conversation could not be prepared, so nothing was sent.',
+    fbTryAgain: 'Try again',
+    fbClose: 'Close',
+    fbAnnounce: (s) => `Ready to send in ${s} seconds. Press Cancel or Escape to stop it.`,
   },
   es: {
     title: 'Elffuss · Chatea con una IA que corre en tu navegador',
@@ -270,7 +307,7 @@ const T = {
     lbHere: 'Ya está en este navegador',
     lbLoad: 'Cargar en la tarjeta gráfica',
     story: (label, size, cached) => [
-      ['Aquí no contesta ningún servidor.', 'Las respuestas se escriben en este dispositivo, con su propia tarjeta gráfica. Lo que escribes no sale de aquí, salvo las búsquedas web que le pidas.'],
+      ['Aquí no contesta ningún servidor.', 'Las respuestas se escriben en este dispositivo, con su propia tarjeta gráfica. Lo que escribes no sale de aquí, salvo las búsquedas web que le pidas o una valoración o un aviso que decidas mandar.'],
       cached
         ? ['El modelo ya estaba en este navegador.', '0 bytes de red. Solo tiene que pasar del disco a la tarjeta gráfica.']
         : ['Estás bajando el modelo entero.', `${label}, ${size}. Solo esta vez: en la próxima visita se lee de este navegador, con 0 bytes de red.`],
@@ -404,7 +441,7 @@ const T = {
     seenChips: ['Anímala', 'Hazla en acuarela', '¿Qué hay en ella?'],
     mediaHere: 'Hecho en este dispositivo. Guardado en este navegador.',
     mgTitle: { image: '¿Descargar el modelo de imágenes?', audio: '¿Descargar el modelo de audio?', video: '¿Descargar el modelo de vídeo?', voice: '¿Descargar el modelo de voz?', vision: '¿Descargar el modelo que mira las imágenes?' },
-    mgBody: 'Corre en este dispositivo, así que lo que pides no sale de él. El modelo se descarga una vez y queda en este navegador para todas las apps de Elffuss. Mientras trabaja, el modelo del chat se aparta y vuelve después.',
+    mgBody: 'Corre en este dispositivo: lo que pides se hace aquí, no en un servidor. El modelo se descarga una vez y queda en este navegador para todas las apps de Elffuss. Mientras trabaja, el modelo del chat se aparta y vuelve después.',
     mgBtn: (size) => `Descargar ${size} y hacerlo`,
     mgBtnVision: (size) => `Descargar ${size} y mirarla`,
     mgBodyVision: 'Corre en este dispositivo, así que la imagen no sale de él. El modelo se descarga una vez y queda en este navegador para todas las apps de Elffuss; lo que muestra una imagen se guarda con ella.',
@@ -426,6 +463,40 @@ const T = {
     voiceEmpty: 'No se ha oído nada en la nota de voz.',
     voiceNote: 'Nota de voz',
     micDenied: 'El micrófono no está disponible: este navegador no lo ha permitido.',
+    fbRate: 'Valora esta respuesta',
+    fbGood: 'Buena respuesta',
+    fbBad: 'Mala respuesta',
+    fbSentShort: 'Enviado',
+    fbReport: 'Informar de esta conversación',
+    fbReportTitle: 'Manda esta conversación a Elffuss porque algo ha ido mal. Antes de que salga puedes ver exactamente lo que se envía.',
+    fbHeadGood: (s) => `Buena respuesta · se envía en ${s} s`,
+    fbHeadBad: (s) => `Mala respuesta · se envía en ${s} s`,
+    fbHeadReport: (s) => `Aviso · se envía en ${s} s`,
+    fbPreparing: 'Preparando lo que se va a enviar…',
+    fbWhat: 'Esta conversación le llega a Elffuss con los nombres, lugares, números y otros datos cambiados por etiquetas como [PERSON_1]. Las imágenes, los archivos y las grabaciones no se envían, y Elffuss no guarda nada que diga quién la mandó. Algún dato puede escaparse: revísalo en «Ver exactamente lo que se envía».',
+    fbShow: 'Ver exactamente lo que se envía',
+    fbExact: 'Los datos exactos que se envían',
+    fbCut: (d, s) => {
+      const n = (x) => new Intl.NumberFormat('es-ES').format(x);
+      const what = [d ? (d === 1 ? '1 mensaje se queda fuera' : `${n(d)} mensajes se quedan fuera`) : '', s ? (s === 1 ? '1 mensaje largo se acorta' : `${n(s)} mensajes largos se acortan`) : ''];
+      return `Esta conversación es demasiado larga para enviarla entera: ${what.filter(Boolean).join(' y ')}. Las marcas [cut] y «left out» muestran dónde.`;
+    },
+    fbPaused: 'En pausa. No se envía nada hasta que elijas.',
+    fbSendNow: 'Enviar ahora',
+    fbCancel: 'Cancelar',
+    fbSending: 'Enviando…',
+    fbSent: 'Enviado. Gracias.',
+    fbNotSent: 'No se ha enviado.',
+    fbOffline: 'No hay conexión, así que no se ha enviado nada.',
+    fbFailed: 'No se ha podido enviar, así que no se ha guardado nada. Inténtalo más tarde.',
+    fbBusy: 'Demasiados envíos seguidos. Inténtalo dentro de unos minutos.',
+    fbDaily: 'Hoy ya has mandado mucho. Inténtalo mañana.',
+    fbUnsure: 'Se ha cortado la conexión, así que puede que no haya llegado. No se vuelve a enviar, para que nunca llegue dos veces.',
+    fbMaybeSent: 'Puede que haya llegado',
+    fbPrepFailed: 'No se ha podido preparar esta conversación, así que no se ha enviado nada.',
+    fbTryAgain: 'Volver a intentarlo',
+    fbClose: 'Cerrar',
+    fbAnnounce: (s) => `Se envía dentro de ${s} segundos. Pulsa Cancelar o Escape para pararlo.`,
   },
 };
 // The public copy (mirror.js) keeps memory and apps in this browser and has no web search: its own words.
@@ -441,6 +512,15 @@ const num = (n) => new Intl.NumberFormat(locale()).format(n);
 // Things painted with words that must follow a language switch.
 const repaints = new Set();
 const live = (fn) => { fn(); repaints.add(fn); return fn; };
+
+// Like, dislike and report (feedback.js): the conversation, anonymized here, shown first, with a countdown to cancel.
+// Off on the public copy and on forks (mirror.js): no server takes it there, and there nothing leaves at all.
+const FEEDBACK = !mirror;
+// The build a feedback comes from: the publish stamps chat.js?v=<commit> (ops/stamp-entry.py); «dev» without it.
+const BUILD = (() => { try { return new URL(import.meta.url).searchParams.get('v') || 'dev'; } catch { return 'dev'; } })();
+feedback.init({ t, live, unlive: (fn) => repaints.delete(fn), liveRegion: $('fb-live'), turnRunning: () => !!turn, settled: () => repaintFbRows() });
+// Every visitor's page fetches the anonymizer soon after it opens, so that fetch says nothing about who sends feedback.
+if (FEEDBACK) feedback.preload();
 
 // ---------- State ----------
 const ui = {
@@ -678,6 +758,9 @@ repaints.add(paintList);
 // Deleting a chat that taught the memory something offers to forget that too: unchecked, with the facts listed, so
 // nothing leaves the memory unless the user ticks it.
 function confirmDelete(li, c) {
+  // The chat on screen is about to go: its feedback box goes now, unsent, not after the answer (a countdown could end
+  // meanwhile and send the chat being deleted).
+  if (chat && chat.id === c.id) feedback.cancelAll();
   li.textContent = '';
   const box = document.createElement('div');
   box.className = 'chat-confirm';
@@ -687,6 +770,7 @@ function confirmDelete(li, c) {
   let forget = null;
   let failNote = null;
   yes.addEventListener('click', async () => {
+    if (chat && chat.id === c.id) feedback.cancelAll();
     if (turn && turn.chatId === c.id) await stopTurn();
     if (forget?.checked && c.memConv) {
       // The chat goes only if what it taught went too: once deleted, its conversation id is lost and «forget what
@@ -702,6 +786,7 @@ function confirmDelete(li, c) {
     removeChatMedia(c.id).catch(() => {});
     if (chat && chat.id === c.id) startNew();
     paintList();
+    paintReport();
   });
   no.addEventListener('click', () => paintList());
   box.append(q, yes, no);
@@ -723,6 +808,7 @@ function confirmDelete(li, c) {
 }
 
 async function startNew() {
+  feedback.cancelAll();                // a feedback box goes with its chat, unsent, before anything waits
   if (turn) await stopTurn();
   chat = null;
   pendingIncognito = false;
@@ -731,11 +817,13 @@ async function startNew() {
   ui.thread.textContent = '';
   ui.main.classList.add('is-empty');
   paintList();
+  paintReport();
   ui.input.focus();
 }
 
 async function openChat(id) {
   if (chat && chat.id === id) return;
+  feedback.cancelAll();                // before anything waits: a countdown must not end while the other chat loads
   if (turn) await stopTurn();
   const c = await store.get(id);
   if (!c) return startNew();
@@ -750,6 +838,7 @@ async function openChat(id) {
   }
   ui.main.classList.toggle('is-empty', c.messages.length === 0);
   paintList();
+  paintReport();
   scrollEnd(true);
 }
 
@@ -928,6 +1017,115 @@ function paintBot(li, m, { writing = false, thinkingLive = false } = {}) {
     p.textContent = t('speed', n(v.read), n(v.readTokS), n(v.wrote), n(v.wroteTokS)) + (v.cached ? t('speedCached', n(v.cached)) : '');
     li.append(p);
   }
+  paintFbRow(li, m, writing);
+}
+
+// ---------- Feedback: the thumbs under an answer, «Report this chat» at the end (feedback.js) ----------
+// An icon of the sprite made with DOM calls, not markup: no HTML sink on the feedback path (Trusted Types).
+function iconEl(id) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const s = document.createElementNS(NS, 'svg'), u = document.createElementNS(NS, 'use');
+  s.setAttribute('class', 'ic');
+  s.setAttribute('aria-hidden', 'true');
+  u.setAttribute('href', '#' + id);
+  s.append(u);
+  return s;
+}
+// The thumbs go under a finished text answer of the open chat: not under a tool's card, the step being written, an
+// error or an empty note. After what paintBot draws, before the memory's slots and an open send box; painted again
+// on every call, like the rest. Once a rating has gone, the chosen thumb stays pressed, both do nothing, and «Sent».
+const fbMsg = new WeakMap();           // each answer's <li> → its message, to paint the thumbs again
+function repaintFbRows() { for (const li of ui.thread.children) { const m = fbMsg.get(li); if (m) paintFbRow(li, m); } }
+function paintFbRow(li, m, writing = false) {
+  fbMsg.set(li, m);
+  const old = li.querySelector(':scope > .fb-row');
+  const focused = old?.contains(document.activeElement) ? document.activeElement.dataset.fb : null;
+  old?.remove();
+  if (!FEEDBACK || writing || m.role !== 'assistant' || m.meta || m.call || !chat?.messages?.includes(m) || !String(m.content || '').trim()) return;
+  const row = el('div', 'fb-row');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', t('fbRate'));
+  const done = m.fb === 'like' || m.fb === 'dislike';
+  // Its rating is on its way (also when this chat was opened again since): neither thumb does anything until it knows.
+  const sending = feedback.busy(m) || feedback.sendingFor(chat.id, chat.messages.indexOf(m));
+  const owner = chat;
+  for (const [action, icon, key] of [['like', 'i-thumb-up', 'fbGood'], ['dislike', 'i-thumb-down', 'fbBad']]) {
+    const b = el('button', 'fb-btn');
+    b.type = 'button';
+    b.dataset.fb = action;
+    b.append(iconEl(icon));
+    const label = t(key);
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.setAttribute('aria-pressed', String(done ? m.fb === action : feedback.pending(m) === action));
+    if (done || sending) b.setAttribute('aria-disabled', 'true');
+    b.addEventListener('click', () => rate(li, m, action, owner));
+    row.append(b);
+  }
+  if (done) row.append(el('span', 'fb-sent', t(m.fbUnsure ? 'fbMaybeSent' : 'fbSentShort')));
+  const next = li.querySelector(':scope > .mem-used, :scope > .mem-after, :scope > .mem-ask, :scope > .fb-box');
+  if (next) next.before(row); else li.append(row);
+  if (focused) row.querySelector(`[data-fb="${focused}"]`)?.focus({ preventScroll: true });
+}
+
+// A thumb: the answer's place in the chat as stored, and what it says, so the stored one is checked to be it.
+function rate(li, m, action, owner) {
+  if (m.fb || !chat || chat !== owner || feedback.busy()) return;
+  const idx = chat.messages.indexOf(m);
+  if (idx < 0) return;
+  feedback.start({
+    action, owner: m,
+    trigger: () => li.querySelector(`:scope > .fb-row [data-fb="${action}"]`),
+    mount: (box) => { const row = li.querySelector(':scope > .fb-row'); if (row) row.after(box); else li.append(box); },
+    chatId: owner.id, ratedIndex: idx, expect: { role: m.role, content: m.content },
+    model: device.id && MODELS[device.id] ? device.id : null, build: BUILD, lang,
+    // While it sends, both thumbs say they do nothing; after, they show how it went.
+    onState: () => { if (li.isConnected) paintFbRow(li, m); },
+    // Kept with the answer (store.put, not save(): the chat does not move to the top of the list), so it cannot be rated
+    // twice, also after a reload.
+    onSent: () => keepRating(li, m, action, owner, idx, false),
+    // The connection dropped: it may have arrived, so the answer keeps it as given (pressed, both thumbs doing nothing,
+    // «May have arrived»), and a second rating cannot store a duplicate or an opposite one.
+    onUnsure: () => keepRating(li, m, action, owner, idx, true),
+  });
+}
+async function keepRating(li, m, action, owner, idx, unsure) {
+  const mark = (x) => { x.fb = action; if (unsure) x.fbUnsure = true; else delete x.fbUnsure; };
+  mark(m);
+  // The chat may have been opened again meanwhile (another object, read from the store): it gets the mark too, or its
+  // next save would write the answer back without it.
+  const cur = chat && chat !== owner && chat.id === owner.id ? chat.messages[idx] : null;
+  if (cur && cur.role === m.role && cur.content === m.content) mark(cur);
+  try {
+    if (chat === owner) await store.put(owner);
+    else if (cur) await store.put(chat);
+    else {
+      const rec = await store.get(owner.id), sm = rec?.messages?.[idx];
+      if (sm && sm.role === m.role && sm.content === m.content) { mark(sm); await store.put(rec); }
+    }
+  } catch { /* this visit still shows it */ }
+  if (li.isConnected) paintFbRow(li, m);
+}
+
+// «Report this chat», once, at the end of the conversation: while a chat with an answer is open and no turn runs. A turn
+// that starts takes a report box that has not gone yet with it (nothing is sent): a countdown never runs out of sight.
+function paintReport() {
+  const foot = $('thread-foot'), btn = $('fb-report');
+  if (!foot || !btn) return;
+  btn.querySelector('.fb-report-label').textContent = t('fbReport');
+  btn.title = t('fbReportTitle');
+  const can = FEEDBACK && !!chat && !turn && chat.messages.some((m) => m.role === 'assistant' && !m.meta);
+  if (!can && feedback.pendingReport()) feedback.cancelAll();
+  foot.hidden = !can;
+}
+repaints.add(paintReport);
+function report() {
+  if (!FEEDBACK || !chat || turn) return;
+  feedback.start({
+    action: 'report', owner: 'report', trigger: $('fb-report'), mount: (box) => $('thread-foot').append(box),
+    chatId: chat.id, ratedIndex: null, expect: null,
+    model: device.id && MODELS[device.id] ? device.id : null, build: BUILD, lang,
+  });
 }
 
 // ---------- Tool cards ----------
@@ -2117,10 +2315,12 @@ function showError(li, e, retry) {
 
 // ---------- A turn ----------
 function setBusy(on, generating = false) {
+  if (on) feedback.pauseAll();         // a rating box still counting waits for «Send now» while the thread moves
   ui.send.hidden = generating;
   ui.stop.hidden = !generating;
   ui.send.disabled = on || !canSend();
   if (generating) ui.stop.focus({ preventScroll: true });
+  paintReport();
 }
 
 // Stops the running turn: the engine's own stop, through its signal. Resolves once the turn has let go.
@@ -2422,6 +2622,15 @@ async function lookAtAttachments(li, mine, msg, signal) {
   msg.context = (base ? base + '\n' : '') + extra;
   await store.put(mine).catch(() => {});
 }
+// A turn that closes on what a tool said (the same call again, or out of steps) shows the tool's words as the answer:
+// memory.save's «se parece a «…»» quotes a fact kept from any chat, app.list names every app, app.open gives an app's
+// HTML. The answer keeps the tool's name, and feedback sends a tool step in its place, never those words
+// (feedback-payload.js toEntries). A web close is the chat's own sentence and its sources, written for the visitor.
+// `tool`: the tool whose words `said` are (lastTool), not the call that repeated: a repeated web call can close on what a
+// memory.save between its repeats said.
+function markClosedOn(msg, tool, said) {
+  if (tool && msg.content === said && said !== t('anythingElse') && !tool.startsWith('web.')) msg.closedOn = tool;
+}
 // What a picture sent alone shows, for an answer the model left empty: its description as the chat has it.
 function seenText(msg) {
   const lines = String(msg?.context || '').split('\n').filter((l) => /^\[img-/.test(l));
@@ -2538,7 +2747,7 @@ async function runTurn(li, mine, ctl, reason) {
     let looseCtx = '';               // the context block when the turn has no visitor's message to anchor it (never seen)
     const done = [];                 // signatures of the calls already run this turn (Claw's anti-loop)
     const liveResults = new Map();   // result message -> what the model reads in this turn only (memory.list)
-    let lastText = '';
+    let lastText = '', lastTool = null;     // what the last tool said, and which tool said it
     let forced = addressToRead(userText);
     const forcedSig = forced ? forced.tool + ':' + JSON.stringify(forced.args) : '';
     let nudged = false;
@@ -2690,6 +2899,9 @@ async function runTurn(li, mine, ctl, reason) {
             continue;
           }
           msg.content = before || seenText(lastUser);
+          // Made of the picture's description (its caption and the text read in it), not of the model's words: feedback
+          // never sends it (feedback-payload.js toEntries).
+          if (!before && msg.content !== t('anythingElse')) msg.fromAttach = true;
           break;
         }
         if (call?.tool === 'app.create') {
@@ -2762,6 +2974,7 @@ async function runTurn(li, mine, ctl, reason) {
       }
       if (done.includes(sig)) {          // the same call again: close with what the last one said
         msg.content = lastText && !lastText.startsWith('ERROR') ? lastText : t('anythingElse');
+        markClosedOn(msg, lastTool, lastText);
         break;
       }
       done.push(sig);
@@ -2794,6 +3007,7 @@ async function runTurn(li, mine, ctl, reason) {
       msg.result = res.result;
       const listed = call.tool === 'memory.list';
       lastText = listed ? t('anythingElse') : (res.say ?? res.text);    // what the visitor may read if the turn closes on it
+      lastTool = call.tool;
       // A web result is a page's text for the model, never an answer for the visitor: if the turn closes on it
       // (the model repeats the call, or runs out of steps), it closes with one sentence and the sources.
       if (call.tool.startsWith('web.') && !res.result?.error) {
@@ -2815,6 +3029,7 @@ async function runTurn(li, mine, ctl, reason) {
       if (step === MAX_STEPS - 1 + (answerAsked ? 1 : 0)) {
         li = appendBot();
         msg = { role: 'assistant', content: lastText && !lastText.startsWith('ERROR') ? lastText : t('anythingElse'), thinking: '' };
+        markClosedOn(msg, lastTool, lastText);
         stepPushed = false;
       }
     }
@@ -2867,8 +3082,11 @@ async function runTurn(li, mine, ctl, reason) {
           mine.messages.push(msg);
           mine.updated = Date.now();
           await store.put(mine);
+          // The thumbs: only now is the answer part of the chat as stored (paintBot ran before the push).
+          paintFbRow(li, msg);
         }
       }
+      paintReport();
       // Reasoning used the whole budget and left no answer: answer again at once without the reasoning step, once,
       // instead of waiting for the visitor to find the button. Seen with app requests, where the small model plans the
       // whole page in its reasoning and runs out before writing it.
@@ -3027,6 +3245,7 @@ function applyLang(value) {
     const sm = li.querySelector('.think:not(.is-live) summary'); if (sm) sm.textContent = t('reasoning');
     if (li._msg?.call && li.querySelector('.tool-card')) paintCard(li, li._msg);
     if (li._msg?.memCard) paintMemCard(li, li._msg);
+    if (li._msg) paintFbRow(li, li._msg);
   }
   if ($('mem-sheet')?.open) memory.panelFrame($('mem-sheet-body'), { height: narrow() ? '70dvh' : 'min(70dvh, 38rem)' });
   panel.repaint();
@@ -3265,6 +3484,7 @@ function wire() {
     send(text, { typed, attach });
   });
   ui.stop.addEventListener('click', () => { voice?.stopPressed(); stopTurn(); });
+  $('fb-report')?.addEventListener('click', report);
   wireAttach();
   wireMic();
   for (const b of document.querySelectorAll('[data-new-chat]')) b.addEventListener('click', () => { startNew(); closeSide(); });
