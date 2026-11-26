@@ -39,6 +39,11 @@ import { needsImprove } from './improve-intent.js';
 import { replyLang } from './reply-lang.js';
 import * as improve from './improve.js';
 import * as feedback from './feedback.js';
+// Elffuss Link (F1): the chat on a phone can use the Central's model. The keys, the record and the connection live in
+// the link.elffuss.com frame; the modules of link/ (copied by pin, link-sync.mjs, see link/PIN.json) only speak to it.
+// Only the taint rules are loaded with the page (pure functions, no network): a conversation that once had the
+// Central's answers keeps asking before every tool, even after Link is turned off. The rest loads with Link (linkOn).
+import * as linkTaint from './link/taint.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -205,6 +210,9 @@ const T = {
     answerNow: 'No more searches in this turn. Answer the user now from what the results above say, with their links.',
     digest: '(summary: read in full earlier in this turn)',
     stalled: 'The model stopped answering. Try again: it is loaded again if it has to be.',
+    cutCentral: '(cut: the connection to your Central was lost; this device answers again below)',
+    toolDenied: 'Not allowed',
+    linkEntry: 'Your Central',
     cutTool: 'The model ran out of room before it finished. Ask again, perhaps for something smaller.',
     appError: (m) => `The app hit an error: ${m}`,
     fixIt: 'Ask to fix it',
@@ -419,6 +427,9 @@ const T = {
     answerNow: 'No quedan más búsquedas en este turno. Responde ahora al usuario con lo que dicen los resultados de arriba, con sus enlaces.',
     digest: '(resumen: se leyó entero antes en este turno)',
     stalled: 'El modelo ha dejado de responder. Vuelve a intentarlo: se carga otra vez si hace falta.',
+    cutCentral: '(cortado: se perdió la conexión con tu Central; este móvil responde otra vez abajo)',
+    toolDenied: 'No permitido',
+    linkEntry: 'Tu Central',
     cutTool: 'El modelo se quedó sin margen antes de terminar. Pídelo otra vez, quizá algo más pequeño.',
     appError: (m) => `La app ha dado un error: ${m}`,
     fixIt: 'Pedir que lo arregle',
@@ -532,6 +543,92 @@ const device = { ok: null, id: null, why: '', cpu: false };
 const narrow = () => matchMedia('(max-width: 899px)').matches;
 let modelState = 'checking';        // checking | missing | cached | loading | ready
 let engine = null;
+// ---------- Elffuss Link: «en tu Central» / «en este móvil» ----------
+// Opt-in while Link is new: only a browser that opened https://elffuss.com/?link=1 once sees it (a flag in this
+// origin; ?link=0 takes it away), and never the public copy or a fork (mirror.js): the link.elffuss.com frame lets
+// only elffuss.com, Claw and Code frame it. Without the opt-in no Link element is shown and no Link module but the
+// taint rules is loaded: the chat is the same as without Link.
+// With it, the frame is loaded only once this browser has paired (a flag in this origin, no secret) or when the user
+// opens «Tu Central».
+const LINK_ON = 'elffuss-link-on';
+const LINK_FLAG = 'elffuss-link-paired';
+const linkOn = (() => {
+  if (mirror) return false;
+  const q = new URLSearchParams(location.search).get('link');
+  let stored = null;
+  try {
+    if (q === '1') localStorage.setItem(LINK_ON, '1');
+    else if (q === '0') localStorage.removeItem(LINK_ON);
+    stored = localStorage.getItem(LINK_ON);
+  } catch { /* storage blocked: ?link=1 turns it on for this page only */ }
+  if (q === '0') {
+    // Off: the address goes back to what it was without ?link=.
+    const u = new URL(location.href);
+    u.searchParams.delete('link');
+    try { history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch { /* the address stays */ }
+  }
+  // ?link=1 stays in the address: a browser that installs the page it is on keeps it.
+  return q === '1' || (q !== '0' && stored === '1');
+})();
+let link = null, remote = null, router = null, linkLoading = null;
+const isInstalled = () => !matchMedia('(display-mode: browser)').matches || navigator.standalone === true;
+function ensureLink() {
+  if (!linkOn) return Promise.reject(new Error('Link is off'));
+  if (linkLoading) return linkLoading;
+  linkLoading = Promise.all([import('./link/link-client.js'), import('./link/provider-remote.js'), import('./link/where.js')]).then(([lc, pr, wh]) => {
+    link = lc.createLink({ installed: isInstalled, lang: document.documentElement.lang === 'es' ? 'es' : 'en', mount: document.getElementById('link-sheet-body') || document.body });
+    remote = pr.createRemoteProvider(link);
+    router = wh.createRouter(link);
+    link.on((e) => {
+      if (e.type === 'status') {
+        try { if (e.hub) localStorage.setItem(LINK_FLAG, '1'); else localStorage.removeItem(LINK_FLAG); } catch { /* storage blocked */ }
+      }
+      if (e.type === 'view-closed') document.getElementById('link-sheet')?.classList.remove('open');
+      paintWhere();
+    });
+    return link;
+  });
+  linkLoading.catch(() => { linkLoading = null; });   // a failed load (offline) may be tried again from «Tu Central»
+  return linkLoading;
+}
+function whereNow() {
+  if (!link?.status.hub?.use_hub) return null;
+  return router.pick(chat) === 'central' ? 'central' : 'local';
+}
+function paintWhere() {
+  const w = document.getElementById('where');
+  if (!w) return;
+  const where = whereNow();
+  w.hidden = !where;
+  const line = document.getElementById('where-line');
+  if (line) line.hidden = !where;
+  if (!where) return;
+  w.dataset.where = where;
+  w.textContent = router.label(where);
+  w.title = where === 'central' ? `${link.status.hub.name} · ${link.status.hub.words}` : '';
+}
+function openLinkSheet() {
+  const sheet = document.getElementById('link-sheet');
+  sheet?.classList.add('open');
+  ensureLink().then((l) => { if (sheet?.classList.contains('open')) l.show(); })
+    .catch((e) => { sheet?.classList.remove('open'); console.warn('[chat] Link did not load:', e); });
+}
+function closeLinkSheet() {
+  document.getElementById('link-sheet')?.classList.remove('open');
+  link?.hide();
+}
+if (linkOn) {
+  // Link pairs only from the installed app (the frame asks to install first), and on an iPhone a Home Screen app keeps
+  // its own storage, apart from Safari's: the flag set here would not reach it. Installed from an opted-in page, the
+  // app starts at /?link=1 (chat/manifest-link.json, the same app id), so it opts itself in.
+  document.querySelector('link[rel="manifest"]')?.setAttribute('href', 'chat/manifest-link.json');
+  for (const id of ['link-entry', 'link-sheet']) { const n = document.getElementById(id); if (n) n.hidden = false; }
+  document.getElementById('link-sheet-close')?.addEventListener('click', closeLinkSheet);
+  document.getElementById('link-entry')?.addEventListener('click', () => { closeSide(); openLinkSheet(); });
+  let paired = false;
+  try { paired = localStorage.getItem(LINK_FLAG) === '1'; } catch { /* storage blocked: Link starts when opened */ }
+  if (paired) ensureLink().catch((e) => console.warn('[chat] Link did not load:', e));
+}
 let loading = null;                  // the load promise, shared by every turn
 let progressSink = null;             // where the load progress is painted right now
 let chat = null;                     // the open chat
@@ -1011,6 +1108,12 @@ function paintBot(li, m, { writing = false, thinkingLive = false } = {}) {
     li.append(b);
   }
   // How fast this step ran on this device: what it read (the prompt the model had not seen yet) and what it wrote.
+  li.querySelector('.where-tag')?.remove();
+  if (m.where && link?.status.hub && !writing) {
+    const w = el('p', 'where-tag', router.label(m.where));
+    w.dataset.where = m.where;
+    li.append(w);
+  }
   if (m.speed && !writing) {
     const v = m.speed, n = (x) => Math.round(x).toLocaleString(lang);
     const p = document.createElement('p'); p.className = 'speed';
@@ -1398,6 +1501,32 @@ function requirePerm(scope, detail, li, signal) {
     scrollEnd(true);
     box.querySelector('.btn').focus({ preventScroll: true });
     signal.addEventListener('abort', () => { repaints.delete(paint); box.remove(); reject(Object.assign(new Error('stopped'), { name: 'AbortError' })); }, { once: true });
+  });
+}
+
+// The card of a tool proposed in a conversation with the Central's answers: nothing runs without «Permitir esta vez».
+function askRemoteTool(li, mine, call, signal) {
+  voice?.attention();
+  return new Promise((resolve, reject) => {
+    const w = linkTaint.approvalText(mine, call);
+    const box = el('div', 'ask remote-ask');
+    box.setAttribute('role', 'group');
+    box.dataset.remoteAsk = '';
+    const h = el('h2', null, w.title);
+    const d = el('p', 'ask-detail', w.detail);
+    const n = el('p', null, w.note);
+    const yes = el('button', 'btn', w.yes); yes.type = 'button'; yes.dataset.remoteYes = '';
+    const no = el('button', 'mini-btn ask-no', w.no); no.type = 'button'; no.dataset.remoteNo = '';
+    const done = (ok) => { box.remove(); resolve(ok); };
+    yes.addEventListener('click', (e) => { if (e.isTrusted) done(true); }, { once: false });
+    no.addEventListener('click', () => done(false), { once: true });
+    const row = el('div', 'ask-row'); row.append(yes, no);
+    box.append(h, d, n, row);
+    box.setAttribute('aria-label', h.textContent);
+    li.append(box);
+    scrollEnd(true);
+    no.focus({ preventScroll: true });
+    signal.addEventListener('abort', () => { box.remove(); reject(Object.assign(new Error('stopped'), { name: 'AbortError' })); }, { once: true });
   });
 }
 
@@ -1881,6 +2010,7 @@ function modelHistory(c, live = null) {
   const out = [];
   c.messages.forEach((m, i) => {
     if ((!m.content || !m.content.trim()) && !m.context) return;
+    if (m.note === 'cutCentral') return; // the Central's half answer: the turn ran again here from the user's words
     let content = live?.get(m) ?? m.content;
     // What the user attached: the documents' text and the media ids, read with the message, never shown in its bubble.
     if (m.context) content = content && content.trim() ? `${m.context}\n\n${content}` : `${m.context}\n\n${t('attached')}`;
@@ -2639,6 +2769,11 @@ function seenText(msg) {
 
 async function runTurn(li, mine, ctl, reason) {
   setBusy(true);
+  // Where this turn runs (link/where.js): decided now, never changed inside a step; a step that loses the Central
+  // is kept («(cortado)») and runs again here.
+  let where = router ? router.pick(mine) : 'local';
+  let eng = where === 'central' ? remote : null;
+  if (!where || where !== 'central') where = 'local';
   let msg = { role: 'assistant', content: '', thinking: '' };
   let stage = 'wait';
   let raw = '';
@@ -2722,7 +2857,7 @@ async function runTurn(li, mine, ctl, reason) {
       }
     }
     await lookAtAttachments(li, mine, lastUser, ctl.signal);
-    if (modelState !== 'ready') {
+    if (where === 'local' && modelState !== 'ready') {
       if (modelState === 'missing') {
         stage = 'gate';
         // Already said yes in the voice mode's first-use question; otherwise the chat shows its own (and the
@@ -2740,7 +2875,8 @@ async function runTurn(li, mine, ctl, reason) {
     }
     stage = 'gen';
     setBusy(true, true);
-    engine.setSampling?.({ razonar: reason === false ? false : null });
+    if (where === 'local') eng = engine;
+    eng.setSampling?.({ razonar: reason === false ? false : null });
     // The memory for this turn: asked once, from the store, with the model's registry entry (its id and context size
     // set the budget). The same bytes go into every step; only a save during the turn rebuilds it.
     let memPrompt = null;
@@ -2761,7 +2897,7 @@ async function runTurn(li, mine, ctl, reason) {
       }
       paintBot(li, msg, { thinkingLive: true });
       scrollEnd();
-      if (step === 0) {
+      if (step === 0 && !mt) {
         mt = await untilStopped(memoryTurn(mine), ctl.signal);
         setMemDown(!!mt?.block.unavailable);
         memPrompt = memory.promptPieces(lang);
@@ -2821,8 +2957,11 @@ async function runTurn(li, mine, ctl, reason) {
         // for the answer (its exact count). Then: with room for a short answer, the step answers without reasoning
         // within that room; without it, fitTurn shortens more; and a turn that cannot fit closes with what it found.
         // Without web results to close on, the last try lets the engine fit it as before (ifFull 'trim').
+        // `eng` is this device's engine, or the Central's model (link/provider-remote.js, same contract) for a step
+        // that runs there; a Central step that loses the Central rejects with code 'central-lost' (handled below).
+        const stepWhere = where;
         const runStep = (history, sampling, ifFull) => {
-          engine.setSampling?.(sampling);
+          eng.setSampling?.(sampling);
           const stepCtl = new AbortController();
           const relay = () => stepCtl.abort();
           ctl.signal.addEventListener('abort', relay, { once: true });
@@ -2831,20 +2970,24 @@ async function runTurn(li, mine, ctl, reason) {
             if (document.hidden) { beat = Date.now(); return; }
             if (Date.now() - beat > STALL_MS()) { stalled = true; stepCtl.abort(); }
           }, 1000);
-          const pending = engine.chat(history, system, (tok) => {
+          const pending = eng.chat(history, system, (tok) => {
             raw += tok;
             beat = Date.now();
             if (!queued) { queued = true; requestAnimationFrame(paint); }
           }, { signal: stepCtl.signal, ifFull, onPrefill: (done, total) => { beat = Date.now(); if (!finished && !raw) paintReading(li, done, total); } });
           return untilStopped(pending, stepCtl.signal).catch((e) => {
-            if (stalled && !ctl.signal.aborted) {
+            if (stalled && !ctl.signal.aborted && stepWhere === 'local') {
               recoverEngine(pending);
               throw Object.assign(new Error('stalled'), { code: 'stalled' });
+            }
+            // The Central went away (or is busy, or stalled) mid-step: the step runs again on this device.
+            if (stepWhere === 'central' && !ctl.signal.aborted && (e?.remote || stalled)) {
+              throw Object.assign(new Error('central lost'), { code: 'central-lost', cause: e });
             }
             throw e;
           }).finally(() => { clearInterval(dog); ctl.signal.removeEventListener('abort', relay); });
         };
-        let result, closed = false, tighter = 0;
+        let result, closed = false, tighter = 0, centralLost = null;
         let history = fit.history;
         stepReason = fit.reason;
         let sampling = stepReason === false
@@ -2855,6 +2998,7 @@ async function runTurn(li, mine, ctl, reason) {
             result = await runStep(history, sampling, attempt < 3 ? 'error' : 'trim');
             break;
           } catch (e) {
+            if (e?.code === 'central-lost') { centralLost = e.cause; break; }
             if (e?.name !== 'ContextFull' || attempt >= 3) throw e;
             const room = e.contextTokens - e.promptTokens;
             console.info(`[chat] context full: ${e.promptTokens} of ${e.contextTokens} tokens, ${e.answerTokens} wanted for the answer`);
@@ -2873,13 +3017,52 @@ async function runTurn(li, mine, ctl, reason) {
             sampling = { razonar: false, pensar: 0, maxTokens: 0 };
           }
         }
+        if (centralLost) {
+          // What the Central wrote stays, marked «(cortado)», and the same step runs again on this device's own model
+          // (§23.1). The conversation stays tainted (link/taint.js).
+          const e = centralLost;
+          router.lost();
+          console.info('[chat] the Central stopped this step:', e?.code || e?.name, String(e?.message || ''));
+          // A cut that never opened a <think> block was answer text, not reasoning: it stays visible.
+          const p = /<\/?think>/.test(raw) ? split(raw) : { thinking: '', content: raw };
+          msg.content = stripEcho(p.content).trim();
+          msg.thinking = p.thinking;
+          msg.where = 'central';
+          msg.note = 'cutCentral';
+          finished = true;
+          paintBot(li, msg);
+          if (msg.content || msg.thinking) { mine.messages.push(msg); await store.put(mine); }
+          where = 'local';
+          paintWhere();
+          if (modelState !== 'ready') {
+            if (modelState === 'missing') { stage = 'gate'; voice?.attention(); await gate(li, ctl.signal); }
+            stage = 'load';
+            const box = progressBox(li);
+            progressSink = box;
+            try { await loadEngine(); } finally { progressSink = null; box.done(); }
+            stage = 'gen';
+          }
+          eng = engine;
+          if (step === 0) {
+            // step 0 has no fresh bubble of its own at the top of the loop: make it here
+            li = appendBot();
+            msg = { role: 'assistant', content: '', thinking: '' };
+            raw = ''; stepPushed = false; finished = false;
+          }
+          step--;
+          continue;
+        }
         if (closed) {
           msg.content = webClose(webSources, true);
           finished = true;
           break;
         }
         finished = true;
-        const med = engine.ultimaMedida?.();
+        if (router) msg.where = stepWhere;   // only with Link on: without it the saved messages are as before
+        // A step answered by the Central taints the conversation for good (§9.2): from now on no tool runs here
+        // without the user's yes, whatever model writes the next steps.
+        if (stepWhere === 'central') { linkTaint.taint(mine, link.status.hub); await store.put(mine).catch(() => {}); }
+        const med = stepWhere === 'local' ? eng.ultimaMedida?.() : null; // the Central's speed is not this device's
         if (med && med.genTokens > 0) {
           msg.speed = { read: med.procesados || 0, readTokS: med.prefillTokS || 0, wrote: med.genTokens, wroteTokS: med.genTokS || 0, cached: med.reusados || 0 };
         }
@@ -2998,7 +3181,10 @@ async function runTurn(li, mine, ctl, reason) {
         ask: (scope, detail) => untilStopped(requirePerm(scope, detail, li, ctl.signal), ctl.signal),
         askMemory: (c) => untilStopped(askMemory(li, c, ctl.signal), ctl.signal),
       };
-      const res = await untilStopped(boundedTool(call, ctx), ctl.signal);
+      // In a conversation with answers from the Central, a tool runs only with the user's yes, call by call (§9.2).
+      const allowed = !linkTaint.isTainted(mine) || await untilStopped(askRemoteTool(li, mine, call, ctl.signal), ctl.signal);
+      const res = allowed ? await untilStopped(boundedTool(call, ctx), ctl.signal)
+        : { result: { ...msg.call, error: t('toolDenied') }, text: linkTaint.deniedResult(lang) };
       delete msg.webLive;
       // Any tool that is not memory taints the turn: what it returned is not the user's word, so a save after it can
       // only become a proposal.

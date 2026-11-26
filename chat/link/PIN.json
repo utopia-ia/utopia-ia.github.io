@@ -1,0 +1,28 @@
+{
+  "schema": "elffuss-home/link-pin@1",
+  "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show); node link-sync.mjs --check verifies them.",
+  "repo": "elffuss-link",
+  "commit": "5bc45a3276c3db5ceca600c57ece1319a3dfac0d",
+  "files": [
+    {
+      "from": "client/link-client.js",
+      "to": "link-client.js",
+      "sha256": "cc72d8c98a7c6390df8d6753f4217c4644d2df69bce36dc201489be20bf5152f"
+    },
+    {
+      "from": "client/provider-remote.js",
+      "to": "provider-remote.js",
+      "sha256": "b9a9ca1f1be9e0e4236dd5922f7d8fb0fc7d41b66c9a56df3234548670c44bd2"
+    },
+    {
+      "from": "client/where.js",
+      "to": "where.js",
+      "sha256": "734449749f7b347186eb74565d9b582826181f1157f938690c71114e90a672ac"
+    },
+    {
+      "from": "client/taint.js",
+      "to": "taint.js",
+      "sha256": "21e226576242ca02a9ef4387b6802a4d763b02a75bc31f6ccd8cde900146ffdf"
+    }
+  ]
+}

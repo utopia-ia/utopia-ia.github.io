@@ -143,6 +143,7 @@
     </nav>
     </div>
 
+    <button class="all-apps link-entry needs-js" id="link-entry" type="button" hidden><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span data-l="en">Your Central</span><span data-l="es" lang="es">Tu Central</span></button>
     <button class="all-apps install-entry" id="install-entry" type="button" hidden><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg><span data-l="en">Install Elffuss as an app</span><span data-l="es" lang="es">Instalar Elffuss como app</span></button>
     <div class="side-foot">
       <a href="/how-it-works/"><span data-l="en">How it works</span><span data-l="es" lang="es">Cómo funciona</span></a>
@@ -188,6 +189,7 @@
 
       <div class="dock needs-js" id="dock">
         <ul class="att-chips" id="att-chips" hidden aria-label="Attached" data-aria-en="Attached" data-aria-es="Adjuntos"></ul>
+        <p class="where-line" id="where-line" hidden><span class="where needs-js" id="where" hidden aria-live="polite"></span></p>
         <form class="composer" id="composer" autocomplete="off">
           <div class="att-wrap">
             <button class="att-btn" id="att-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="att-menu" aria-label="Attach" data-aria-en="Attach" data-aria-es="Adjuntar" title="Attach" data-title-en="Attach" data-title-es="Adjuntar"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -242,6 +244,14 @@
   </section>
 </div>
 
+<!-- Elffuss Link (chat.js linkOn): hidden, and nothing of it loads, unless this browser opened /?link=1 once. -->
+<div class="link-sheet" id="link-sheet" role="dialog" aria-modal="true" aria-labelledby="link-sheet-h" hidden>
+  <div class="link-sheet-card">
+    <div class="link-sheet-head"><h2 id="link-sheet-h"><span data-l="en">Your Central</span><span data-l="es" lang="es">Tu Central</span></h2>
+      <button class="icon-btn" type="button" id="link-sheet-close" aria-label="Close" data-aria-en="Close" data-aria-es="Cerrar"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="link-sheet-body" id="link-sheet-body"></div>
+  </div>
+</div>
 <dialog class="sheet" id="apps-sheet" aria-labelledby="sheet-h">
   <div class="sheet-head">
     <h2 id="sheet-h"><span data-l="en">Tools and apps</span><span data-l="es" lang="es">Herramientas y apps</span></h2>
@@ -258,6 +268,6 @@
   <div id="mem-sheet-body"></div>
 </dialog>
 
-<script type="module" src="chat/chat.js?v=a92187fb6048"></script>
+<script type="module" src="chat/chat.js?v=5cc6e32376a2"></script>
 </body>
 </html>

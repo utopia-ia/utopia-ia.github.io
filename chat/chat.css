@@ -827,3 +827,22 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 .fb-actions { display: flex; flex-wrap: wrap; gap: var(--ef-s2); margin-top: var(--ef-s3); }
 @media (pointer: coarse) { .fb-btn { width: 44px; height: 44px; } .fb-box .mini-btn, .fb-report { min-height: 44px; } .fb-preview summary { box-sizing: border-box; min-height: 44px; padding-block: 11px; } }
 @media (prefers-reduced-motion: reduce) { .fb-bar { display: none; } .fb-box { transition: none; animation: none; } }
+
+/* ---------- Elffuss Link: «Tu Central» (only with the opt-in, chat.js linkOn; hidden otherwise) ---------- */
+.link-entry { margin: 0 0 var(--ef-s2); border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+.where-line { margin: 0 0 6px 4px; line-height: 1; }
+.where { display: inline-block; font-size: .78rem; padding: .15em .65em; border-radius: 999px; border: 1px solid var(--line, #ffffff2b); color: inherit; opacity: .85; white-space: nowrap; }
+.where[data-where="central"] { border-color: #c8a06a; color: #e7c79b; }
+.where-tag { margin: .35em 0 0; font-size: .75rem; opacity: .7; }
+.where-tag[data-where="central"]::before { content: "⌂ "; }
+.link-sheet { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(10, 12, 18, .55); visibility: hidden; pointer-events: none; }
+.link-sheet.open { visibility: visible; pointer-events: auto; }
+.link-sheet-card { width: min(520px, 100vw); height: min(640px, 100dvh); display: flex; flex-direction: column; background: #fffdf8; color: #1d2230; border-radius: 18px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.4); }
+@media (max-width: 560px) { .link-sheet-card { border-radius: 0; height: 100dvh; } }
+.link-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 0 20px; }
+.link-sheet-head h2 { font-size: 1.05rem; margin: 0; }
+.link-sheet-head .icon-btn { color: #1d2230; }
+.link-sheet-body { flex: 1; position: relative; }
+.link-frame-box, .link-frame-box iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.link-sheet:not(.open) .link-frame-box { width: 1px; height: 1px; overflow: hidden; }
+.remote-ask { border-color: #c8a06a; }
