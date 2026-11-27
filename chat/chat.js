@@ -544,31 +544,32 @@ const narrow = () => matchMedia('(max-width: 899px)').matches;
 let modelState = 'checking';        // checking | missing | cached | loading | ready
 let engine = null;
 // ---------- Elffuss Link: «en tu Central» / «en este móvil» ----------
-// Opt-in while Link is new: only a browser that opened https://elffuss.com/?link=1 once sees it (a flag in this
-// origin; ?link=0 takes it away), and never the public copy or a fork (mirror.js): the link.elffuss.com frame lets
-// only elffuss.com, Claw and Code frame it. Without the opt-in no Link element is shown and no Link module but the
-// taint rules is loaded: the chat is the same as without Link.
-// With it, the frame is loaded only once this browser has paired (a flag in this origin, no secret) or when the user
-// opens «Tu Central».
-const LINK_ON = 'elffuss-link-on';
+// On by default on elffuss.com (Kiko, 2026-11-27: the installed app on a phone should offer pairing the first time;
+// an app installed before ?link=1 existed never saw the opt-in, and on an iPhone a Home Screen app keeps its own
+// storage, apart from Safari's). ?link=0 turns it off in this browser (a flag in this origin) and ?link=1 back on;
+// both leave the address clean. Never on the public copy or a fork (mirror.js): the link.elffuss.com frame lets only
+// elffuss.com, Claw and Code frame it. The frame is loaded only once this browser has paired (a flag in this origin,
+// no secret) or when the user opens «Tu Central»: an unpaired visit fetches no Link module but the taint rules.
+const LINK_ON = 'elffuss-link-on';          // the old opt-in flag: removed when seen
+const LINK_OFF = 'elffuss-link-off';
 const LINK_FLAG = 'elffuss-link-paired';
+const LINK_OFFER_OFF = 'elffuss-link-offer-off';
 const linkOn = (() => {
   if (mirror) return false;
   const q = new URLSearchParams(location.search).get('link');
-  let stored = null;
+  let off = false;
   try {
-    if (q === '1') localStorage.setItem(LINK_ON, '1');
-    else if (q === '0') localStorage.removeItem(LINK_ON);
-    stored = localStorage.getItem(LINK_ON);
-  } catch { /* storage blocked: ?link=1 turns it on for this page only */ }
-  if (q === '0') {
-    // Off: the address goes back to what it was without ?link=.
+    if (q === '0') localStorage.setItem(LINK_OFF, '1');
+    else if (q === '1') localStorage.removeItem(LINK_OFF);
+    localStorage.removeItem(LINK_ON);
+    off = localStorage.getItem(LINK_OFF) === '1';
+  } catch { /* storage blocked: on, unless this address says ?link=0 */ }
+  if (q === '0' || q === '1') {
     const u = new URL(location.href);
     u.searchParams.delete('link');
     try { history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch { /* the address stays */ }
   }
-  // ?link=1 stays in the address: a browser that installs the page it is on keeps it.
-  return q === '1' || (q !== '0' && stored === '1');
+  return q !== '0' && !off;
 })();
 let link = null, remote = null, router = null, linkLoading = null;
 const isInstalled = () => !matchMedia('(display-mode: browser)').matches || navigator.standalone === true;
@@ -585,6 +586,7 @@ function ensureLink() {
       }
       if (e.type === 'view-closed') document.getElementById('link-sheet')?.classList.remove('open');
       paintWhere();
+      paintLinkOffer();
     });
     return link;
   });
@@ -617,14 +619,31 @@ function closeLinkSheet() {
   document.getElementById('link-sheet')?.classList.remove('open');
   link?.hide();
 }
+// The first time the installed app opens on a phone or tablet and this device is not paired, the welcome offers to
+// pair it with the computer (Kiko, 2026-11-27). «Ahora no» puts it away for good on this device; pairing does too.
+// Not in a browser tab (pairing needs the installed app, the frame says so) nor on a computer (it can be the Central
+// itself: «Tu Central» asks), nor where storage is blocked (a «not now» that cannot be kept would come back every time).
+function paintLinkOffer() {
+  const card = $('link-offer');
+  if (!card) return;
+  let show = false;
+  if (linkOn && isInstalled() && matchMedia('(hover: none) and (pointer: coarse)').matches && !link?.status.hub) {
+    try { show = localStorage.getItem(LINK_FLAG) !== '1' && localStorage.getItem(LINK_OFFER_OFF) !== '1'; } catch { /* storage blocked */ }
+  }
+  card.hidden = !show;
+}
 if (linkOn) {
-  // Link pairs only from the installed app (the frame asks to install first), and on an iPhone a Home Screen app keeps
-  // its own storage, apart from Safari's: the flag set here would not reach it. Installed from an opted-in page, the
-  // app starts at /?link=1 (chat/manifest-link.json, the same app id), so it opts itself in.
-  document.querySelector('link[rel="manifest"]')?.setAttribute('href', 'chat/manifest-link.json');
-  for (const id of ['link-entry', 'link-sheet']) { const n = document.getElementById(id); if (n) n.hidden = false; }
+  // «Tu Central»: in the top bar on a computer (after «Voz» and «Memoria»), and on a phone first in the Apps sheet (built
+  // with the sheet, below), where a phone's top bar has no room left.
+  for (const id of ['central-btn', 'link-sheet']) { const n = document.getElementById(id); if (n) n.hidden = false; }
   document.getElementById('link-sheet-close')?.addEventListener('click', closeLinkSheet);
-  document.getElementById('link-entry')?.addEventListener('click', () => { closeSide(); openLinkSheet(); });
+  $('central-btn')?.addEventListener('click', openLinkSheet);
+  $('link-offer-go')?.addEventListener('click', openLinkSheet);
+  $('link-offer-later')?.addEventListener('click', () => {
+    try { localStorage.setItem(LINK_OFFER_OFF, '1'); } catch { /* storage blocked: the card is not shown then */ }
+    paintLinkOffer();
+  });
+  paintLinkOffer();
   let paired = false;
   try { paired = localStorage.getItem(LINK_FLAG) === '1'; } catch { /* storage blocked: Link starts when opened */ }
   if (paired) ensureLink().catch((e) => console.warn('[chat] Link did not load:', e));
@@ -3686,7 +3705,34 @@ function wire() {
   ui.scrim.addEventListener('click', closeSide);
   document.querySelector('[data-open-apps]')?.addEventListener('click', () => {
     const body = $('sheet-body');
-    if (!body.firstChild) body.append(appListClone());
+    if (!body.firstChild) {
+      body.append(appListClone());
+      // «Tu Central» first: on a phone this sheet is where the apps and tools are looked for.
+      if (linkOn) {
+        // Built like the tool rows (app-link: an icon, the name and a line under it), with the page's two languages.
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('class', 'tool-icon');
+        svg.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', '#i-window');
+        svg.append(use);
+        const two = (cls, en, es) => {
+          const s = document.createElement('span');
+          s.className = cls;
+          const a = document.createElement('span'); a.dataset.l = 'en'; a.textContent = en;
+          const b = document.createElement('span'); b.dataset.l = 'es'; b.lang = 'es'; b.textContent = es;
+          s.append(a, b);
+          return s;
+        };
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'app-link tool-link sheet-central';
+        row.append(svg, two('app-name', 'Your Central', 'Tu Central'), two('app-line', 'Use your computer from this phone', 'Usa tu ordenador desde este móvil'));
+        row.addEventListener('click', () => { ui.sheet.close(); openLinkSheet(); });
+        body.prepend(row);
+      }
+    }
     ui.sheet.showModal();
   });
   document.querySelector('[data-close-apps]')?.addEventListener('click', () => ui.sheet.close());

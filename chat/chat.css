@@ -832,8 +832,36 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 @media (pointer: coarse) { .fb-btn { width: 44px; height: 44px; } .fb-box .mini-btn, .fb-report { min-height: 44px; } .fb-preview summary { box-sizing: border-box; min-height: 44px; padding-block: 11px; } }
 @media (prefers-reduced-motion: reduce) { .fb-bar { display: none; } .fb-box { transition: none; animation: none; } }
 
-/* ---------- Elffuss Link: «Tu Central» (only with the opt-in, chat.js linkOn; hidden otherwise) ---------- */
-.link-entry { margin: 0 0 var(--ef-s2); border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+/* ---------- Elffuss Link: «Tu Central» (on elffuss.com unless ?link=0, chat.js linkOn; hidden on the public copy) ---------- */
+/* The top bar's «Tu Central», built like «Voz»: an icon on a phone, the icon and its name with room. */
+.top-actions .central-btn { position: relative; display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--ef-r2); background: none; color: var(--ef-graphite); cursor: pointer; }
+.top-actions .central-btn[hidden] { display: none; }
+.top-actions .central-btn:hover { background: var(--ef-board); color: var(--ef-ink); }
+.top-actions .central-btn:focus-visible { outline: 2px solid var(--ef-focus); outline-offset: 2px; }
+.central-btn .central-label { display: none; }
+@media (min-width: 900px) {
+  .top-actions .central-btn { display: inline-flex; align-items: center; gap: 6px; width: auto; margin-right: 6px; padding: 0 12px 0 10px; border: 1px solid var(--ef-steel); border-radius: var(--ef-r-pill, 999px); font: inherit; font-size: var(--ef-text-sm); }
+  .central-btn .central-label { display: inline; }
+}
+/* The first-run offer on a phone: a compact plate with a brass edge right under the welcome's title (one line of title,
+   one sentence, the two actions on one row from 390 px), so the welcome still fits a phone's screen. */
+.link-offer { display: grid; gap: var(--ef-s2); margin: 0 0 var(--ef-s4); padding: 14px var(--ef-s4); border: 1px solid #c8a06a; border-radius: var(--ef-r3, 14px); background: var(--ef-surface); box-shadow: var(--ef-shadow-2); }
+.link-offer[hidden] { display: none; }
+.welcome .link-offer p { margin: 0; max-width: none; }
+.welcome .link-offer .link-offer-title { display: flex; align-items: center; gap: var(--ef-s2); color: var(--ef-ink); font-size: var(--ef-text-md); font-weight: var(--ef-weight-heading); line-height: 1.3; }
+.link-offer-title .ic { width: 22px; height: 22px; color: #e7c79b; }
+.welcome .link-offer .link-offer-sub { color: var(--ef-graphite); font-size: var(--ef-text-sm); line-height: 1.5; }
+.link-offer-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ef-s1) var(--ef-s3); margin-top: var(--ef-s1); }
+.link-offer-acts .btn { min-height: 44px; padding: 0 var(--ef-s4); }
+.link-offer-later { min-height: 44px; padding: 0 var(--ef-s2); border: 0; border-radius: var(--ef-r2); background: none; color: var(--ef-graphite); font: inherit; font-size: var(--ef-text-sm); font-weight: var(--ef-weight-strong); cursor: pointer; }
+.link-offer-later:hover { color: var(--ef-ink); }
+.link-offer-later:focus-visible { outline: 2px solid var(--ef-focus); outline-offset: 2px; }
+/* On a phone the top bar has no room for one more icon (with «Voz» it would spill over): «Tu Central» is the first row
+   of the Apps sheet there, and the first-run offer. */
+@media (max-width: 899px) { .top-actions .central-btn { display: none; } }
+/* In the phone's Apps sheet, «Tu Central» goes first, a row like the tools' (a button, so it is reset to look like them). */
+button.sheet-central { width: 100%; margin: 0 0 var(--ef-s2); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sheet-central .tool-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; color: #e7c79b; }
 .where-line { margin: 0 0 6px 4px; line-height: 1; }
 .where { display: inline-block; font-size: .78rem; padding: .15em .65em; border-radius: 999px; border: 1px solid var(--line, #ffffff2b); color: inherit; opacity: .85; white-space: nowrap; }
 .where[data-where="central"] { border-color: #c8a06a; color: #e7c79b; }

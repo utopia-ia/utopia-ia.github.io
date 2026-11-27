@@ -143,7 +143,6 @@
     </nav>
     </div>
 
-    <button class="all-apps link-entry needs-js" id="link-entry" type="button" hidden><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span data-l="en">Your Central</span><span data-l="es" lang="es">Tu Central</span></button>
     <button class="all-apps install-entry" id="install-entry" type="button" hidden><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg><span data-l="en">Install Elffuss as an app</span><span data-l="es" lang="es">Instalar Elffuss como app</span></button>
     <div class="side-foot">
       <a href="/how-it-works/"><span data-l="en">How it works</span><span data-l="es" lang="es">Cómo funciona</span></a>
@@ -164,6 +163,7 @@
       <div class="top-actions">
         <button class="voice-btn needs-js" id="voice-btn" type="button" hidden><svg class="ic" aria-hidden="true"><use href="#i-v-talk"/></svg><span class="voice-label" aria-hidden="true"><span data-l="en">Voice</span><span data-l="es" lang="es">Voz</span></span></button>
         <button class="mem-btn" id="mem-btn" type="button" hidden aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-note"/></svg><svg class="ic mem-off-line" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4l16 16"/></svg><span class="mem-label" aria-hidden="true"><span data-l="en">Memory</span><span data-l="es" lang="es">Memoria</span></span></button>
+        <button class="central-btn needs-js" id="central-btn" type="button" hidden aria-label="Your Central" data-aria-en="Your Central" data-aria-es="Tu Central"><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span class="central-label" aria-hidden="true"><span data-l="en">Your Central</span><span data-l="es" lang="es">Tu Central</span></span></button>
         <button class="icon-btn only-narrow" type="button" data-new-chat aria-label="New chat" data-aria-en="New chat" data-aria-es="Nueva conversación"><svg class="ic"><use href="#i-plus"/></svg></button>
         <button class="apps-btn only-narrow" type="button" data-open-apps aria-haspopup="dialog"><svg class="ic"><use href="#i-apps"/></svg>Apps</button>
       </div>
@@ -174,6 +174,15 @@
         <div class="column">
           <div class="welcome" id="welcome">
             <h1><span data-l="en">Ask anything.</span><span data-l="es" lang="es">Pregunta lo que quieras.</span></h1>
+            <!-- Elffuss Link, the first time the installed app opens on a phone and it is not paired (chat.js paintLinkOffer). -->
+            <div class="link-offer" id="link-offer" hidden>
+              <p class="link-offer-title"><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span><span data-l="en">Use your computer's power</span><span data-l="es" lang="es">Usa la potencia de tu ordenador</span></span></p>
+              <p class="link-offer-sub"><span data-l="en">Link this phone and it will use your computer's models and graphics card while the computer is on.</span><span data-l="es" lang="es">Vincula este móvil y usará los modelos y la tarjeta gráfica de tu ordenador mientras esté encendido.</span></p>
+              <div class="link-offer-acts">
+                <button class="btn" id="link-offer-go" type="button"><span data-l="en">Link to my computer</span><span data-l="es" lang="es">Vincular con mi ordenador</span></button>
+                <button class="link-offer-later" id="link-offer-later" type="button"><span data-l="en">Not now</span><span data-l="es" lang="es">Ahora no</span></button>
+              </div>
+            </div>
             <p data-l="en">A model running in this browser writes the answer, on your own device. What you type does not leave it, except a web search you ask for, or feedback you choose to send, which you can check word for word before it goes.</p>
             <p data-l="es" lang="es">Responde un modelo que corre en este navegador, en tu propio dispositivo. Lo que escribes no sale de él, salvo las búsquedas web que le pidas o una valoración o un aviso que decidas mandar, que puedes revisar palabra por palabra antes de que salga.</p>
             <p class="welcome-can" data-l="en">Ask it for a small app and it builds it here, ready to use. Ask it to remember something and Claw remembers it too. Ask it to search the web and it answers with the links.</p>
@@ -268,6 +277,6 @@
   <div id="mem-sheet-body"></div>
 </dialog>
 
-<script type="module" src="chat/chat.js?v=77da4830433f"></script>
+<script type="module" src="chat/chat.js?v=50f1be3c64ea"></script>
 </body>
 </html>
