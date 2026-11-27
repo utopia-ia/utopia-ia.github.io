@@ -206,6 +206,7 @@
               <button type="button" role="menuitem" data-att="doc"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span data-l="en">Document</span><span data-l="es" lang="es">Documento</span></button>
               <button type="button" role="menuitem" data-att="media"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg><span data-l="en">Photo or video</span><span data-l="es" lang="es">Foto o vídeo</span></button>
               <button type="button" role="menuitem" data-att="camera" hidden><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg><span data-l="en">Camera</span><span data-l="es" lang="es">Cámara</span></button>
+              <button type="button" role="menuitem" data-att="central" hidden><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span data-l="en">Pair with your Central</span><span data-l="es" lang="es">Vincular con tu Central</span></button>
             </div>
             <input type="file" id="att-doc" hidden multiple>
             <input type="file" id="att-media" hidden multiple accept="image/*,video/*">
@@ -258,6 +259,10 @@
   <div class="link-sheet-card">
     <div class="link-sheet-head"><h2 id="link-sheet-h"><span data-l="en">Your Central</span><span data-l="es" lang="es">Tu Central</span></h2>
       <button class="icon-btn" type="button" id="link-sheet-close" aria-label="Close" data-aria-en="Close" data-aria-es="Cerrar"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="link-sheet-note" id="link-sheet-note" role="status" hidden>
+      <p data-note="pair"><span data-l="en">That photo was your Central's code, so it was not attached. To pair, tap «Escanear código de la Central» and point at the screen: it reads the code by itself.</span><span data-l="es" lang="es">Esa foto era el código de tu Central, así que no se ha adjuntado. Para vincular, pulsa «Escanear código de la Central» y apunta a la pantalla: lo lee solo.</span></p>
+      <p data-note="install"><span data-l="en">That photo was the Central's step-1 code, only for installing, and you already have the app. On the Central, press «Ya está instalado»; then tap «Escanear código de la Central» here and point at the new code.</span><span data-l="es" lang="es">Esa foto era el código del paso 1, solo para instalar, y ya tienes la app. En la Central, pulsa «Ya está instalado»; después pulsa aquí «Escanear código de la Central» y apunta al código nuevo.</span></p>
+    </div>
     <div class="link-sheet-body" id="link-sheet-body"></div>
   </div>
 </div>
@@ -277,6 +282,6 @@
   <div id="mem-sheet-body"></div>
 </dialog>
 
-<script type="module" src="chat/chat.js?v=50f1be3c64ea"></script>
+<script type="module" src="chat/chat.js?v=549039b280bf"></script>
 </body>
 </html>

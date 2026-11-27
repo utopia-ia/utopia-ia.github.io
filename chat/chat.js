@@ -609,8 +609,13 @@ function paintWhere() {
   w.textContent = router.label(where);
   w.title = where === 'central' ? `${link.status.hub.name} · ${link.status.hub.words}` : '';
 }
-function openLinkSheet() {
+function openLinkSheet(why) {
   const sheet = document.getElementById('link-sheet');
+  const note = document.getElementById('link-sheet-note');
+  if (note) {
+    note.hidden = !why;
+    for (const p of note.querySelectorAll('[data-note]')) p.hidden = p.dataset.note !== why;
+  }
   sheet?.classList.add('open');
   ensureLink().then((l) => { if (sheet?.classList.contains('open')) l.show(); })
     .catch((e) => { sheet?.classList.remove('open'); console.warn('[chat] Link did not load:', e); });
@@ -637,8 +642,8 @@ if (linkOn) {
   // with the sheet, below), where a phone's top bar has no room left.
   for (const id of ['central-btn', 'link-sheet']) { const n = document.getElementById(id); if (n) n.hidden = false; }
   document.getElementById('link-sheet-close')?.addEventListener('click', closeLinkSheet);
-  $('central-btn')?.addEventListener('click', openLinkSheet);
-  $('link-offer-go')?.addEventListener('click', openLinkSheet);
+  $('central-btn')?.addEventListener('click', () => openLinkSheet());
+  $('link-offer-go')?.addEventListener('click', () => openLinkSheet());
   $('link-offer-later')?.addEventListener('click', () => {
     try { localStorage.setItem(LINK_OFFER_OFF, '1'); } catch { /* storage blocked: the card is not shown then */ }
     paintLinkOffer();
@@ -3494,11 +3499,60 @@ async function addFiles(files) {
     pending.push(p);
     paintChips();
     if (!kindOf(file)) { p.error = t('attUnsupported'); paintChips(); continue; }
-    attachFile(file, { base: AI_BASE, chat: chat?.id || null })
-      .then((rec) => { p.rec = rec; }, (e) => { console.warn('[chat] attach', e); p.error = t('attFailed'); })
-      .finally(() => { paintChips(); autosize(); });
+    (linkOn && /^image\//.test(file.type) ? centralCode(file) : Promise.resolve(null)).then((code) => {
+      if (code) {
+        const i = pending.indexOf(p);
+        if (i >= 0) pending.splice(i, 1);
+        paintChips(); autosize();
+        openLinkSheet(code);
+        return;
+      }
+      return attachFile(file, { base: AI_BASE, chat: chat?.id || null })
+        .then((rec) => { p.rec = rec; }, (e) => { console.warn('[chat] attach', e); p.error = t('attFailed'); })
+        .finally(() => { paintChips(); autosize(); });
+    });
   }
   autosize();
+}
+
+// A picture of a Central's code, taken with «+ → Cámara» or picked from the photos (Kiko, 2026-11-27: he pointed the
+// camera of the «+» at the code and it only took a picture). It is not attached: the pairing code carries a one-time
+// secret, and an attachment stays in the chat's history. Nor does the picture pair: only the reader inside «Tu Central»
+// pairs (SPEC §5.3, threat T6), so that a code that arrives as a picture, from a message or a poster, cannot pair this
+// phone. «Tu Central» opens instead, with a line that says why, ready to read the code. The Central's step-1 code (only
+// the address, to install; no secret) means the same wish, and its line says to go on to step 2 on the Central. The text
+// read is only matched here and dropped. BarcodeDetector where the browser has one, else the same pinned jsQR as the Link
+// reader. Answers 'pair', 'install' or null.
+const CENTRAL_PAIR = 'https://link.elffuss.com/p#';
+const CENTRAL_INSTALL = 'https://link.elffuss.com/p';
+let qrReader = null;
+async function centralCode(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));   // a phone photo is ~12 MP; a code fills a good part of it
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * k));
+    c.height = Math.max(1, Math.round(bmp.height * k));
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    let text = null;
+    if ('BarcodeDetector' in globalThis) {
+      try { text = (await new BarcodeDetector({ formats: ['qr_code'] }).detect(c))[0]?.rawValue ?? null; } catch { text = null; }
+    }
+    if (!text) {
+      qrReader ??= import('./vendor/jsQR.js').then(() => globalThis.jsQR || null, () => null);
+      const jsQR = await qrReader;
+      if (jsQR) {
+        const img = g.getImageData(0, 0, c.width, c.height);
+        text = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })?.data ?? null;
+      }
+    }
+    if (typeof text !== 'string') return null;
+    return text.startsWith(CENTRAL_PAIR) ? 'pair' : text === CENTRAL_INSTALL ? 'install' : null;
+  } catch {
+    return null;   // not a picture this browser can decode: attached as before
+  }
 }
 
 // ---------- Voice notes (the microphone of the box) ----------
@@ -3628,9 +3682,17 @@ function wireAttach() {
   docIn.accept = DOC_ACCEPT;
   // The camera entry only where there is one to point: a phone or a tablet.
   if (matchMedia('(pointer: coarse)').matches) menu.querySelector('[data-att="camera"]').hidden = false;
+  // «Vincular con tu Central» too, on a phone or tablet not paired yet: the «+» is where Kiko looked for a camera that
+  // reads the Central's code.
+  const centralItem = menu.querySelector('[data-att="central"]');
   const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
   btn.addEventListener('click', () => {
     const open = menu.hidden;
+    if (open && centralItem) {
+      let paired = !!link?.status.hub;
+      try { paired ||= localStorage.getItem(LINK_FLAG) === '1'; } catch { /* storage blocked */ }
+      centralItem.hidden = !(linkOn && matchMedia('(pointer: coarse)').matches && !paired);
+    }
     menu.hidden = !open;
     btn.setAttribute('aria-expanded', String(open));
     if (open) menu.querySelector('button:not([hidden])')?.focus();
@@ -3640,6 +3702,7 @@ function wireAttach() {
   for (const b of menu.querySelectorAll('[data-att]')) {
     b.addEventListener('click', () => {
       close();
+      if (b.dataset.att === 'central') return openLinkSheet();
       ({ doc: docIn, media: mediaIn, camera: camIn })[b.dataset.att].click();
     });
   }
