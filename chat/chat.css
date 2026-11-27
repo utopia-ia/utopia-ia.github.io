@@ -178,6 +178,10 @@ body { overflow: hidden; background: var(--ef-wall); }
 
 /* ---------- Composer ---------- */
 .dock { width: 100%; max-width: var(--column); margin-inline: auto; padding: 0 var(--ef-s4) max(var(--ef-s3), env(safe-area-inset-bottom)); }
+/* While typing on a touch screen the on-screen keyboard covers the home-indicator area, so the safe-area padding above
+   would only leave an empty band between the box and the keyboard (seen on an iPhone, 2026-11-27). The box then sits a
+   small gap above the keyboard; the padding comes back when the keyboard goes. Beats slate.css's .dock by specificity. */
+@media (hover: none) and (pointer: coarse) { .dock:has(textarea:focus) { padding-bottom: var(--ef-s2); } }
 .composer {
   display: flex; align-items: flex-end; gap: var(--ef-s2); padding: 10px 10px 10px var(--ef-s4);
   border: 1px solid var(--ef-steel-strong); border-radius: var(--ef-r4); background: var(--ef-wall); box-shadow: var(--ef-shadow-2);
@@ -837,11 +841,12 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 .where-tag[data-where="central"]::before { content: "⌂ "; }
 .link-sheet { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(10, 12, 18, .55); visibility: hidden; pointer-events: none; }
 .link-sheet.open { visibility: visible; pointer-events: auto; }
-.link-sheet-card { width: min(520px, 100vw); height: min(640px, 100dvh); display: flex; flex-direction: column; background: #fffdf8; color: #1d2230; border-radius: 18px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.4); }
+.link-sheet-card { width: min(520px, 100vw); height: min(640px, 100dvh); display: flex; flex-direction: column; background: var(--ef-surface); color: var(--ef-ink); border: 1px solid var(--ef-steel); border-radius: 18px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.4); }
 @media (max-width: 560px) { .link-sheet-card { border-radius: 0; height: 100dvh; } }
 .link-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 0 20px; }
 .link-sheet-head h2 { font-size: 1.05rem; margin: 0; }
-.link-sheet-head .icon-btn { color: #1d2230; }
+.link-sheet-head .icon-btn { color: var(--ef-graphite); }
+.link-sheet-head .icon-btn:hover { color: var(--ef-ink); }
 .link-sheet-body { flex: 1; position: relative; }
 .link-frame-box, .link-frame-box iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .link-sheet:not(.open) .link-frame-box { width: 1px; height: 1px; overflow: hidden; }
