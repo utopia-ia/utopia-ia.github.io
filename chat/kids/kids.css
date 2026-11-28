@@ -1,0 +1,367 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Elffuss Kids «El claro» (owner's choice of 2026-11-26, style A): a painted clearing where every activity is a
+   place, and Fus, the forest sprite, who listens. Ported from the proposal (_propuestas/2026-11-26-elffuss-kids/
+   estilos/a-claro). Grandstander (SIL OFL 1.1, fonts/OFL-Grandstander.txt). Pictures by SANA (img/origen in the
+   proposal). Calm: one yellow thing per screen (the «touch me» colour, never «Parar»), ink on paper ≥ 7:1, targets
+   ≥ 64 px, no countdowns; no red for errors (the heart and the «Parar» disc of the proposal are the only reds). */
+
+@font-face {
+  font-family: "Grandstander";
+  src: url("fonts/grandstander-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+/* Kids mode on: the chat goes (hidden and inert, chat.js); the Link sheet stays alive for the parents' keypad. */
+html.kids, html.kids body { background: #7fb35a; overflow: hidden; }
+html.kids body > *:not(#kids):not(#link-sheet):not(svg) { display: none !important; }
+html.kids .link-sheet { z-index: 200; background: none; }
+html.kids .link-sheet-card { width: 100vw; height: 100dvh; max-width: none; border: 0; border-radius: 0; box-shadow: none; }
+html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
+
+#kids {
+  --tinta: #1d3a1a;
+  --tinta-2: #44613a;
+  --papel: #fffdf7;
+  --sol: #ffd43d;
+  --sol-2: #f2ad0c;
+  --sol-tinta: #4a3200;
+  --corazon: #e0453f;
+  --sombra: 28 54 18;
+  --fuente: "Grandstander", ui-rounded, "Arial Rounded MT Bold", "Trebuchet MS", sans-serif;
+  --cartel: clamp(19px, 3.3vw, 28px);
+  --muelle: cubic-bezier(.34, 1.56, .64, 1);
+  --sale: cubic-bezier(.16, 1, .3, 1);
+  position: fixed; inset: 0; z-index: 100;
+  font-family: var(--fuente); color: var(--tinta);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  font-synthesis: none;
+}
+#kids[hidden] { display: none; }
+#kids button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+#kids a, #kids a:visited, #kids a:hover { color: inherit; text-decoration: none; }
+#kids :focus-visible { outline: 4px solid var(--sol); outline-offset: 4px; border-radius: 999px; }
+#kids [tabindex="-1"]:focus { outline: none; }
+#kids .oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#kids svg.i { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+#kids .kids-screen { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }
+#kids .kids-screen[hidden] { display: none; }
+
+/* ---------- the clearing: painted background, light and air ---------- */
+#kids .fondo { position: absolute; inset: 0; z-index: -3; background: url("img/fondo.webp") 50% 100% / auto 150% no-repeat; filter: saturate(1.12) contrast(1.03); }
+#kids .fondo.borroso { filter: blur(7px) saturate(1.15); transform: scale(1.08); }
+#kids .luz {
+  position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  background: radial-gradient(60% 38% at 82% 2%, rgb(255 238 168 / .45), transparent 70%), radial-gradient(120% 60% at 50% 110%, rgb(20 52 12 / .38), transparent 60%);
+}
+#kids .motas { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+#kids .motas i { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: radial-gradient(circle, #fff9d6 0 35%, rgb(255 244 190 / 0) 70%); animation: k-mota 11s linear infinite; opacity: 0; }
+#kids .motas i:nth-child(1) { left: 12%; top: 70%; animation-delay: -1s; }
+#kids .motas i:nth-child(2) { left: 31%; top: 82%; animation-delay: -4s; animation-duration: 13s; }
+#kids .motas i:nth-child(3) { left: 47%; top: 64%; animation-delay: -7s; }
+#kids .motas i:nth-child(4) { left: 63%; top: 88%; animation-delay: -2.5s; animation-duration: 15s; }
+#kids .motas i:nth-child(5) { left: 76%; top: 72%; animation-delay: -9s; }
+#kids .motas i:nth-child(6) { left: 90%; top: 80%; animation-delay: -5.5s; animation-duration: 12s; }
+@keyframes k-mota { 0% { transform: translate(0, 0) scale(.6); opacity: 0; } 15% { opacity: .9; } 85% { opacity: .7; } 100% { transform: translate(28px, -160px) scale(1.1); opacity: 0; } }
+
+/* ---------- top bar ---------- */
+#kids .barra {
+  position: absolute; z-index: 5; left: 0; right: 0;
+  top: calc(env(safe-area-inset-top, 0px) + clamp(14px, 2.4vw, 24px));
+  padding-inline: clamp(14px, 2.6vw, 26px);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+#kids .yo {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 64px; padding: 6px 20px 6px 6px;
+  background: var(--papel); border-radius: 999px; box-shadow: 0 8px 18px rgb(var(--sombra) / .22);
+  font-weight: 800; font-size: clamp(20px, 3vw, 26px);
+}
+#kids .yo img, #kids .cara { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; object-position: 50% 30%; background: #f6e2c8; }
+/* The lock: small and grey, so children leave it alone; holding it darkens it (no bar that fills: that would count down). */
+#kids .candado {
+  width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  color: rgb(29 58 26 / .55); font-size: 24px; background: rgb(255 253 247 / .55);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  transition: background-color 3s linear, color 3s linear;
+  touch-action: none;
+}
+#kids .candado.aguantando { background: rgb(29 58 26 / .55); color: var(--papel); }
+#kids .kids-volver {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 64px; padding: 0 24px 0 10px;
+  background: var(--papel); border-radius: 999px; font-weight: 800; font-size: clamp(20px, 3vw, 25px);
+  box-shadow: 0 8px 18px rgb(var(--sombra) / .22); transition: transform .4s var(--muelle);
+}
+#kids .kids-volver:active { transform: scale(.93); transition-duration: .08s; }
+#kids .titulo {
+  margin: 0; display: inline-flex; align-items: center; gap: 10px; min-height: 56px; padding: 9px 22px 11px 18px; border-radius: 999px;
+  background: rgb(255 253 247 / .9); color: var(--tinta); font-size: clamp(22px, 3.6vw, 32px); font-weight: 900;
+  box-shadow: 0 8px 18px rgb(var(--sombra) / .2);
+}
+#kids .titulo svg { font-size: .9em; stroke-width: 3; }
+
+/* ---------- Inicio: every activity is a place of the clearing ---------- */
+#kids .sitio { position: absolute; left: var(--x); top: var(--y); height: var(--h); transform: translate(-50%, -100%); display: block; }
+#kids .sitio img.obj { display: block; height: 100%; width: auto; transform-origin: 50% 100%; filter: drop-shadow(0 10px 12px rgb(var(--sombra) / .3)); transition: transform .5s var(--muelle); }
+#kids .sitio::before { content: ""; position: absolute; z-index: -1; left: 12%; right: 12%; bottom: -3%; height: 12%; background: radial-gradient(closest-side, rgb(var(--sombra) / .45), transparent); }
+#kids .sitio:active img.obj { transform: scale(1.07, .88); transition-duration: .09s; }
+#kids .sitio:active .cartel { transform: translate(-50%, -20%) scale(.94); }
+#kids .cartel {
+  position: absolute; left: 50%; top: 100%; transform: translate(-50%, -34%); width: max-content;
+  display: inline-flex; align-items: center; min-height: 64px; padding: 0 .78em;
+  background: var(--papel); color: var(--tinta); border-radius: 999px;
+  font-weight: 800; font-size: var(--cartel); line-height: 1.1; white-space: nowrap;
+  box-shadow: 0 6px 14px rgb(var(--sombra) / .28), inset 0 -3px 0 rgb(var(--sombra) / .08);
+  transition: transform .5s var(--muelle);
+}
+/* the easel: a sheet of paper on it (the cut-out lost its white canvas), with the child's newest drawing when there is one */
+#kids .lienzo-mini { position: absolute; left: 19.8%; top: 19.8%; width: 45.8%; height: 38.6%; z-index: -1; overflow: hidden; border-radius: 2px; transform: rotate(-1deg); background: #fbf6ea; box-shadow: inset 0 0 0 2px rgb(var(--sombra) / .08); }
+#kids .lienzo-mini img { display: block; width: 100%; height: 100%; object-fit: cover; }
+#kids .lienzo-mini img[hidden] { display: none; }
+#kids [data-act="preguntar"] img.obj { animation: k-mira 7s ease-in-out infinite; transform-origin: 55% 100%; }
+@keyframes k-mira { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-3deg); } }
+/* An activity that sleeps: the moon on it, and its notice over it. */
+#kids .sitio.duerme img.obj { filter: saturate(.35) brightness(.92) drop-shadow(0 8px 10px rgb(var(--sombra) / .25)); }
+#kids .sitio .luna { position: absolute; right: -6%; top: -6%; width: 64px; height: 64px; display: none; place-items: center; border-radius: 50%; background: #2b3a6b; color: #fff6c9; font-size: 34px; box-shadow: 0 6px 14px rgb(var(--sombra) / .3); }
+#kids .sitio.duerme .luna { display: grid; }
+#kids .aviso {
+  position: absolute; z-index: 6; max-width: min(78vw, 420px); padding: 16px 22px 18px;
+  background: var(--papel); border-radius: 26px; box-shadow: 0 16px 30px rgb(var(--sombra) / .3);
+  font-weight: 700; font-size: clamp(20px, 3vw, 25px); line-height: 1.25; text-align: center;
+  translate: -50% -100%;
+}
+#kids .aviso[hidden] { display: none; }
+
+/* Fus: the one who listens. He is the big «Hablar» button. */
+#kids .fus { position: absolute; left: var(--x, 50%); top: var(--y); height: var(--h); transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; }
+#kids .fus-img { height: 100%; width: auto; display: block; transform-origin: 50% 94%; filter: drop-shadow(0 14px 14px rgb(var(--sombra) / .32)); animation: k-respira 3.6s ease-in-out infinite; }
+@keyframes k-respira { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.018, .978); } }
+#kids .fus::after, #kids .fus-grande::after { content: ""; position: absolute; z-index: -1; left: 22%; right: 22%; bottom: -1.5%; height: 7%; border-radius: 50%; background: radial-gradient(closest-side, rgb(var(--sombra) / .5), transparent); }
+#kids .halo { position: absolute; z-index: -1; left: 50%; top: 58%; width: 150%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, rgb(255 236 140 / .85), rgb(255 226 110 / .35) 55%, transparent); animation: k-llama 2.8s ease-in-out infinite; pointer-events: none; }
+@keyframes k-llama { 0%, 100% { scale: .92; opacity: .75; } 50% { scale: 1.06; opacity: 1; } }
+#kids .amarillo {
+  background: linear-gradient(to bottom, #ffe169, var(--sol) 55%, #f8c321); color: var(--sol-tinta);
+  box-shadow: 0 14px 26px rgb(120 80 0 / .35), inset 0 3px 2px rgb(255 255 255 / .6), inset 0 -8px 14px rgb(214 140 0 / .4);
+}
+#kids .boton-hablar {
+  position: absolute; top: 100%; left: 50%; transform: translate(-50%, -26%); width: max-content;
+  display: inline-flex; align-items: center; gap: 12px; min-height: 76px; padding: 0 34px 0 26px; border-radius: 999px;
+  font-weight: 900; font-size: clamp(26px, 4.4vw, 38px); white-space: nowrap; transition: transform .5s var(--muelle);
+}
+#kids .boton-hablar svg { font-size: 1.05em; stroke-width: 2.8; }
+#kids .fus:active .fus-img { animation: none; transform: scale(1.06, .9); transition: transform .09s; }
+#kids .fus:active .boton-hablar { transform: translate(-50%, -20%) scale(.94); transition-duration: .09s; }
+
+/* positions, iPad portrait: three places and Fus (an activity that is off goes, and the clearing rearranges) */
+#kids-inicio { --fila: 0; }
+#kids [data-act="preguntar"] { --x: 77%; --y: 49%; --h: 21%; }
+#kids [data-act="dibujar"]   { --x: 22%; --y: 60%; --h: 24%; }
+#kids [data-act="miscosas"]  { --x: 81%; --y: 93%; --h: 14%; }
+#kids .fus { --y: 86%; --h: 30%; --x: 46%; }
+
+/* ---------- Hablar: Fus close up, the clearing blurred behind ---------- */
+#kids .pregunta { position: absolute; z-index: 2; right: clamp(16px, 3vw, 30px); top: calc(env(safe-area-inset-top, 0px) + clamp(104px, 11vh, 132px)); display: flex; align-items: center; gap: 12px; max-width: 78%; }
+#kids .pregunta[hidden] { display: none; }
+#kids .pregunta p { margin: 0; padding: 14px 22px 16px; text-wrap: balance; background: rgb(255 253 247 / .9); border-radius: 26px 26px 8px 26px; font-weight: 700; font-size: clamp(19px, 3vw, 25px); line-height: 1.25; box-shadow: 0 8px 18px rgb(var(--sombra) / .2); }
+#kids .pregunta .cara { order: 2; width: 58px; height: 58px; box-shadow: 0 0 0 4px var(--papel); }
+#kids .bocadillo {
+  position: absolute; z-index: 2; left: clamp(16px, 4vw, 40px); right: clamp(16px, 4vw, 40px);
+  top: calc(env(safe-area-inset-top, 0px) + clamp(186px, 21vh, 250px));
+  padding: clamp(20px, 3.6vw, 34px) clamp(22px, 4.4vw, 42px);
+  background: var(--papel); border-radius: 40px; box-shadow: 0 22px 40px rgb(var(--sombra) / .28), inset 0 -5px 0 rgb(var(--sombra) / .06);
+}
+#kids .bocadillo[hidden] { display: none; }
+/* the tail points down to Fus, who is speaking */
+#kids #kids-bocadillo::after { content: ""; position: absolute; left: 50%; bottom: -26px; width: 52px; height: 40px; translate: -50% 0; background: var(--papel); clip-path: path("M0 0 H52 C40 8 30 22 24 40 C22 24 14 10 0 0 Z"); }
+#kids .bocadillo p { margin: 0; font-size: clamp(23px, 3.9vw, 34px); line-height: 1.38; font-weight: 600; text-wrap: pretty; max-height: max(5.6em, calc(100dvh - clamp(186px, 21vh, 250px) - min(40vh, 90vw) - 260px)); overflow: auto; }
+#kids .bocadillo span { border-radius: .3em; transition: background-color .35s var(--sale), color .35s; padding: 0 .08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+#kids .bocadillo span.ahora { background: #ffe680; }
+#kids .bocadillo span.dicho { color: var(--tinta-2); }
+#kids .estado { position: absolute; z-index: 2; left: 50%; translate: -50% 0; top: calc(env(safe-area-inset-top, 0px) + clamp(186px, 21vh, 250px)); padding: 16px 28px 18px; background: var(--papel); border-radius: 999px; box-shadow: 0 16px 30px rgb(var(--sombra) / .24); font-weight: 800; font-size: clamp(24px, 4vw, 34px); white-space: nowrap; }
+#kids .estado[hidden] { display: none; }
+#kids .fus-grande { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(110px, 12vh, 140px)); height: min(40vh, 90vw); translate: -50% 0; display: block; }
+#kids .fus-grande img { height: 100%; width: auto; display: block; transform-origin: 50% 92%; filter: drop-shadow(0 18px 18px rgb(var(--sombra) / .35)); animation: k-respira 3.6s ease-in-out infinite; }
+#kids-hablar[data-state="hablando"] .fus-grande img { animation: k-habla .42s ease-in-out infinite alternate; }
+@keyframes k-habla { from { transform: scale(1, 1) rotate(-.6deg); } to { transform: scale(1.025, .975) rotate(.6deg); } }
+#kids .ondas { position: absolute; left: 50%; top: 22%; width: 78%; aspect-ratio: 1; translate: -50% -50%; z-index: -1; display: none; }
+#kids-hablar[data-state="escuchando"] .ondas { display: block; }
+#kids .ondas i { position: absolute; inset: 0; border-radius: 50%; border: 5px solid rgb(255 250 220 / .85); animation: k-onda 2.1s var(--sale) infinite; opacity: 0; }
+#kids .ondas i:nth-child(2) { animation-delay: .7s; }
+#kids .ondas i:nth-child(3) { animation-delay: 1.4s; }
+@keyframes k-onda { 0% { scale: .45; opacity: .95; } 100% { scale: 1.25; opacity: 0; } }
+#kids .mandos, #kids .acciones {
+  position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(18px, 3vh, 34px));
+  display: flex; justify-content: center; flex-wrap: wrap; gap: clamp(12px, 3vw, 32px); padding-inline: 16px;
+}
+#kids .pildora {
+  display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 76px; min-width: 76px; padding: 0 30px 0 24px;
+  background: var(--papel); border-radius: 999px; font-weight: 800; font-size: clamp(21px, 3.2vw, 28px);
+  box-shadow: 0 12px 24px rgb(var(--sombra) / .28), inset 0 -5px 0 rgb(var(--sombra) / .08); transition: transform .45s var(--muelle);
+}
+#kids .pildora[hidden] { display: none; }
+/* the one yellow of the screen: after .pildora, so its paper does not win */
+#kids .pildora.amarillo { background: linear-gradient(to bottom, #ffe169, var(--sol) 55%, #f8c321); color: var(--sol-tinta); box-shadow: 0 14px 26px rgb(120 80 0 / .35), inset 0 3px 2px rgb(255 255 255 / .6), inset 0 -8px 14px rgb(214 140 0 / .4); }
+#kids .pildora svg { font-size: 1.15em; }
+#kids .pildora:active { transform: scale(.92, .88); transition-duration: .08s; }
+#kids .disco { width: 46px; height: 46px; border-radius: 50%; flex: none; display: grid; place-items: center; color: #fff; font-size: 22px; background: radial-gradient(circle at 35% 30%, color-mix(in oklab, var(--d) 70%, white), var(--d) 70%); box-shadow: inset 0 -3px 4px rgb(0 0 0 / .18), 0 2px 4px rgb(var(--sombra) / .25); }
+#kids .disco svg { font-size: 1em; stroke-width: 3; }
+#kids .pildora:has(.disco) { padding-left: 14px; }
+#kids .kids-volver:has(.disco) { padding-left: 10px; }
+#kids .d-parar { --d: #e2603f; }
+#kids .d-otra { --d: #4f9a3a; }
+#kids .d-volver { --d: #3f7f9a; }
+#kids .d-tirar { --d: #7a6a5a; }
+
+/* ---------- Preguntar: the topics, each with its question ---------- */
+#kids .ideas {
+  position: absolute; left: 0; right: 0; top: calc(env(safe-area-inset-top, 0px) + clamp(110px, 12vh, 140px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 120px);
+  overflow: auto; padding: 8px clamp(16px, 4vw, 40px) 24px;
+}
+#kids .ideas h2 { width: fit-content; margin: 0 auto 18px; padding: 8px 26px 10px; border-radius: 999px; background: rgb(255 253 247 / .92); color: var(--tinta); text-align: center; font-size: clamp(28px, 4.6vw, 40px); font-weight: 900; box-shadow: 0 8px 18px rgb(var(--sombra) / .2); }
+/* the ideas: the picture over the word, four to a row on an iPad, two on a phone (every one in sight) */
+#kids .ideas-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(12px, 2vw, 18px); max-width: 900px; margin: 0 auto; }
+#kids .kids-idea {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: clamp(140px, 17vh, 190px); padding: 12px 10px; text-align: center;
+  background: var(--papel); border-radius: 28px; font-weight: 800; font-size: clamp(19px, 2.6vw, 24px); line-height: 1.12;
+  box-shadow: 0 10px 20px rgb(var(--sombra) / .24), inset 0 -5px 0 rgb(var(--sombra) / .07); transition: transform .4s var(--muelle);
+}
+#kids .kids-idea:active { transform: scale(.95); transition-duration: .08s; }
+#kids .kids-idea .emo { width: clamp(64px, 9vw, 84px); height: clamp(64px, 9vw, 84px); flex: none; display: grid; place-items: center; border-radius: 24px; background: #f3ecd8; font-size: clamp(40px, 5.6vw, 54px); line-height: 1; }
+
+/* ---------- Dibujar ---------- */
+#kids .lienzo {
+  position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + clamp(120px, 13vh, 160px));
+  width: min(76vw, 47vh); margin: 0; translate: -50% 0; rotate: -1.6deg;
+  padding: clamp(10px, 1.6vw, 16px); background: #fbf6ea; border-radius: 6px;
+  box-shadow: 0 2px 0 rgb(255 255 255 / .8) inset, 0 30px 50px rgb(var(--sombra) / .38), 0 8px 14px rgb(var(--sombra) / .22);
+}
+#kids .lienzo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 2px; }
+#kids .lienzo .blanco { display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 2px; background: repeating-linear-gradient(135deg, #fbf6ea 0 18px, #f6efdd 18px 36px); }
+#kids .lienzo .pincel { font-size: clamp(64px, 12vw, 110px); color: var(--tinta-2); animation: k-pinta 1.6s ease-in-out infinite; }
+@keyframes k-pinta { 0%, 100% { transform: translate(-18%, 8%) rotate(-12deg); } 50% { transform: translate(18%, -8%) rotate(10deg); } }
+#kids .lienzo.aparece { animation: k-aparece .9s var(--sale) both; }
+@keyframes k-aparece { from { scale: .9; opacity: 0; rotate: -5deg; } }
+#kids .paso { position: absolute; left: 50%; translate: -50% 0; top: calc(env(safe-area-inset-top, 0px) + clamp(120px, 13vh, 160px) + min(76vw, 47vh) + clamp(40px, 5vh, 64px)); padding: 14px 26px 16px; background: var(--papel); border-radius: 999px; font-weight: 800; font-size: clamp(22px, 3.4vw, 30px); white-space: nowrap; box-shadow: 0 12px 24px rgb(var(--sombra) / .24); }
+#kids .peticion {
+  position: absolute; z-index: 2; left: 0; right: 0; width: fit-content; top: calc(env(safe-area-inset-top, 0px) + clamp(100px, 10.5vh, 124px));
+  margin: 0 auto; display: flex; align-items: center; gap: 12px; text-wrap: balance; padding: 6px 26px 6px 6px; max-width: calc(100% - 32px);
+  background: rgb(255 253 247 / .94); border-radius: 999px; font-weight: 700; font-size: clamp(18px, 2.9vw, 25px); line-height: 1.2; box-shadow: 0 8px 18px rgb(var(--sombra) / .22);
+}
+#kids .peticion .cara { width: 50px; height: 50px; }
+#kids-dibujar[data-state="listo"] .lienzo, #kids-dibujar[data-state="creando"] .lienzo { top: calc(env(safe-area-inset-top, 0px) + clamp(178px, 19vh, 226px)); }
+#kids-dibujar[data-state="creando"] .paso { top: calc(env(safe-area-inset-top, 0px) + clamp(178px, 19vh, 226px) + min(76vw, 47vh) + clamp(40px, 5vh, 64px)); }
+#kids .fus-mira { position: absolute; right: clamp(4px, 2vw, 24px); bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(112px, 12.5vh, 160px)); height: min(21vh, 38vw); width: auto; filter: drop-shadow(0 12px 12px rgb(var(--sombra) / .3)); transform-origin: 50% 95%; animation: k-respira 3.6s ease-in-out infinite; pointer-events: none; }
+#kids .guardar svg { fill: none; stroke: currentColor; }
+#kids .guardar[aria-pressed="true"] svg { fill: var(--corazon); stroke: #b8302b; stroke-width: 1.6; }
+#kids .chispas { position: absolute; inset: 0; pointer-events: none; }
+#kids .chispas svg { position: absolute; width: 34px; height: 34px; fill: #fff3b0; filter: drop-shadow(0 0 6px rgb(255 220 90 / .9)); animation: k-brilla 2.4s ease-in-out infinite; }
+@keyframes k-brilla { 0%, 100% { scale: .4; opacity: 0; } 50% { scale: 1; opacity: 1; } }
+#kids .dormido { position: absolute; left: 50%; top: 42%; translate: -50% -50%; display: grid; justify-items: center; gap: 18px; width: min(86vw, 520px); padding: 30px 26px; background: var(--papel); border-radius: 36px; box-shadow: 0 22px 40px rgb(var(--sombra) / .28); text-align: center; }
+#kids .dormido p { margin: 0; font-size: clamp(24px, 4vw, 32px); font-weight: 800; line-height: 1.25; text-wrap: balance; }
+#kids .dormido .luna-grande { width: 96px; height: 96px; display: grid; place-items: center; border-radius: 50%; background: #2b3a6b; color: #fff6c9; font-size: 56px; }
+
+/* ---------- Mis cosas ---------- */
+#kids .cosas { position: absolute; left: 0; right: 0; top: calc(env(safe-area-inset-top, 0px) + clamp(110px, 12vh, 140px)); bottom: 0; overflow: auto; padding: 4px clamp(16px, 4vw, 40px) calc(env(safe-area-inset-bottom, 0px) + 40px); }
+#kids .cosas-grid { list-style: none; margin: 0 auto; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 220px), 1fr)); gap: clamp(14px, 2.4vw, 22px); max-width: 900px; }
+#kids .kids-cosa {
+  position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 10px; border-radius: 10px;
+  background: #fbf6ea; box-shadow: 0 16px 28px rgb(var(--sombra) / .3), 0 4px 8px rgb(var(--sombra) / .18); transition: transform .4s var(--muelle);
+  touch-action: manipulation;
+}
+#kids .kids-cosa:nth-child(odd) { rotate: -1.2deg; }
+#kids .kids-cosa:nth-child(even) { rotate: 1deg; }
+#kids .kids-cosa:active { transform: scale(.96); }
+#kids .kids-cosa img.dib { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 3px; }
+#kids .kids-cosa .charla { display: flex; flex-direction: column; justify-content: space-between; height: 100%; padding: 8px 6px 2px; text-align: left; }
+#kids .kids-cosa .charla p { margin: 0; font-weight: 700; font-size: clamp(18px, 2.6vw, 22px); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+#kids .kids-cosa .charla img { width: 42%; align-self: flex-end; }
+#kids .kids-cosa .fav { position: absolute; right: -8px; top: -8px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--papel); box-shadow: 0 4px 10px rgb(var(--sombra) / .25); font-size: 22px; }
+#kids .kids-cosa .fav svg { fill: var(--corazon); stroke: #b8302b; stroke-width: 1.6; }
+#kids .kids-cosa .fav[hidden] { display: none; }
+#kids .vacio { margin: 12vh auto 0; max-width: 480px; padding: 28px 26px; text-align: center; background: var(--papel); border-radius: 36px; box-shadow: 0 22px 40px rgb(var(--sombra) / .28); }
+#kids .vacio p { margin: 0; font-size: clamp(24px, 4vw, 32px); font-weight: 800; line-height: 1.25; text-wrap: balance; }
+#kids .vacio img { width: 140px; margin-top: 10px; }
+/* the long-press sheet and the yes/no */
+#kids .capa { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgb(20 40 14 / .45); }
+#kids .capa[hidden] { display: none; }
+#kids .capa-caja { display: grid; justify-items: center; gap: 22px; width: min(88vw, 480px); padding: 28px 24px 26px; background: var(--papel); border-radius: 36px; box-shadow: 0 22px 40px rgb(var(--sombra) / .35); text-align: center; }
+#kids .capa-caja p { margin: 0; font-size: clamp(24px, 4vw, 32px); font-weight: 800; }
+#kids .capa-caja .fila { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; }
+#kids .si-no { width: 150px; justify-content: center; }
+#kids .capa-caja .que { width: 140px; aspect-ratio: 1; border-radius: 6px; background: #fbf6ea; box-shadow: 0 8px 16px rgb(var(--sombra) / .22); display: grid; place-items: center; overflow: hidden; padding: 8px; }
+#kids .capa-caja .que img { width: 100%; height: 100%; object-fit: cover; border-radius: 3px; }
+#kids .capa-caja .que p { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---------- a drawing or a talk, big ---------- */
+#kids .ver-dibujo { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + clamp(110px, 12vh, 140px)); translate: -50% 0; width: min(86vw, 58vh); padding: 14px; background: #fbf6ea; border-radius: 6px; rotate: -1deg; box-shadow: 0 30px 50px rgb(var(--sombra) / .38); }
+#kids .ver-dibujo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+#kids-ver .pregunta { top: calc(env(safe-area-inset-top, 0px) + clamp(104px, 11vh, 132px)); }
+
+/* ---------- time's up, outside the hours: calm, only the lock works ---------- */
+#kids .descanso { position: absolute; left: 50%; top: 40%; translate: -50% -50%; display: grid; justify-items: center; gap: 16px; width: min(86vw, 560px); padding: 30px 28px; background: var(--papel); border-radius: 40px; box-shadow: 0 22px 40px rgb(var(--sombra) / .3); text-align: center; }
+#kids .descanso p { margin: 0; font-size: clamp(26px, 4.4vw, 36px); font-weight: 800; line-height: 1.25; text-wrap: balance; }
+#kids .descanso .reloj { font-size: 72px; }
+#kids .fus-duerme { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 6vh); translate: -50% 0; height: min(30vh, 70vw); filter: saturate(.7) brightness(.9) drop-shadow(0 14px 14px rgb(var(--sombra) / .3)); }
+
+/* ---------- getting the iPad ready (with a parent) ---------- */
+#kids .preparar { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: grid; justify-items: center; gap: 18px; width: min(90vw, 600px); padding: 32px 30px 30px; background: var(--papel); border-radius: 40px; box-shadow: 0 22px 40px rgb(var(--sombra) / .3); text-align: center; }
+#kids .preparar h2 { margin: 0; font-size: clamp(28px, 4.6vw, 38px); font-weight: 900; }
+#kids .preparar p { margin: 0; font-size: clamp(19px, 2.8vw, 23px); font-weight: 600; line-height: 1.35; color: var(--tinta); }
+#kids .preparar .nota { font-size: clamp(16px, 2.3vw, 19px); color: var(--tinta-2); }
+#kids .preparar img { height: 150px; }
+#kids .preparar .padres { display: grid; gap: 10px; width: 100%; padding: 16px 18px; border-radius: 22px; background: #f3ecd8; text-align: left; }
+#kids .preparar .padres p { font-size: clamp(16px, 2.3vw, 19px); color: var(--tinta); }
+#kids .preparar progress { width: 100%; height: 14px; accent-color: #44613a; }
+#kids .preparar progress[hidden] { display: none; }
+#kids .preparar .fila { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+
+/* ---------- the parents' pause: the adult chat, with a way back ---------- */
+.kids-back { position: fixed; z-index: 70; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 112px); translate: -50% 0; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border: 0; border-radius: 999px; background: #ffd43d; color: #4a3200; font: 800 17px/1 "Grandstander", ui-rounded, system-ui, sans-serif; box-shadow: 0 10px 24px rgba(0, 0, 0, .3); cursor: pointer; }
+.kids-back[hidden] { display: none; }
+
+/* ---------- phone (tall and narrow) ---------- */
+@media (max-aspect-ratio: 3/5) {
+  #kids .fondo { background-image: url("img/fondo-alto.webp"); background-size: auto 124%; }
+  #kids [data-act="preguntar"] { --x: 74%; --y: 45%; --h: 15%; }
+  #kids [data-act="dibujar"]   { --x: 25%; --y: 53%; --h: 18%; }
+  #kids [data-act="miscosas"]  { --x: 80%; --y: 88%; --h: 10%; }
+  #kids .fus { --y: 84%; --h: 21%; --x: 38%; }
+  #kids .boton-hablar { min-height: 68px; padding: 0 26px 0 20px; }
+  #kids .yo { padding-right: 16px; }
+  #kids .yo img { width: 50px; height: 50px; }
+  #kids .titulo { font-size: 20px; padding: 8px 14px 10px 12px; min-height: 48px; }
+  #kids .titulo svg { display: none; }
+  #kids .acciones .pildora, #kids .mandos .pildora { padding: 0 18px 0 10px; font-size: 20px; gap: 8px; }
+  #kids .disco { width: 40px; height: 40px; font-size: 19px; }
+  #kids .fus-grande { height: 34vh; }
+  #kids .fus-mira { height: 13vh; bottom: 200px; right: 0; }
+  /* every idea in sight on a phone: two columns, the picture over the word */
+  #kids .ideas { top: calc(env(safe-area-inset-top, 0px) + 96px); bottom: calc(env(safe-area-inset-bottom, 0px) + 112px); padding-inline: 14px; }
+  #kids .ideas h2 { margin-bottom: 10px; font-size: 28px; }
+  #kids .ideas-grid { grid-template-columns: 1fr 1fr; gap: 12px; }
+  #kids .kids-idea { gap: 6px; min-height: 104px; padding: 8px 6px; font-size: 18px; border-radius: 24px; }
+  #kids .kids-idea .emo { width: 52px; height: 52px; font-size: 34px; border-radius: 16px; }
+  #kids .kids-volver { padding-right: 18px; }
+}
+/* ---------- landscape (wide): the places spread along the clearing ---------- */
+@media (min-aspect-ratio: 5/4) {
+  #kids .fondo { background-size: 110% auto; background-position: 50% 80%; }
+  #kids [data-act="preguntar"] { --x: 80%; --y: 60%; --h: 27%; }
+  #kids [data-act="dibujar"]   { --x: 19%; --y: 64%; --h: 31%; }
+  #kids [data-act="miscosas"]  { --x: 84%; --y: 92%; --h: 17%; }
+  #kids .fus { --y: 84%; --h: 38%; --x: 50%; }
+  #kids .lienzo, #kids .ver-dibujo { width: min(46vw, 52vh); }
+  #kids .fus-grande { height: 46vh; }
+}
+
+/* ---------- less movement ---------- */
+@media (prefers-reduced-motion: reduce) {
+  #kids *, #kids *::before, #kids *::after { animation: none !important; transition: none !important; }
+  #kids .motas, #kids .chispas { display: none; }
+  #kids-hablar[data-state="escuchando"] .ondas { display: block; }
+  #kids .ondas i { opacity: .7; scale: 1; }
+  #kids .sitio:active img.obj, #kids .fus:active .fus-img { transform: none; filter: brightness(1.12); }
+  #kids .pildora:active, #kids .kids-volver:active { transform: none; outline: 4px solid var(--sol); }
+  #kids .candado.aguantando { background: rgb(29 58 26 / .55); }
+}

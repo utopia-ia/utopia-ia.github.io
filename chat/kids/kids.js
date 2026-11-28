@@ -1,0 +1,970 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 UtopiaIA
+//
+// Elffuss Kids «El claro» (spec §27.7; screens and behaviour as decided in _propuestas/2026-11-26-elffuss-kids/
+// pantallas/NOTAS.md, the look of estilos/a-claro). The kids mode of the chat on a device that the Central has put
+// in a child profile. The Central decides (rules, filters, time, the prompts); this screen shows.
+//
+//   Inicio     the clearing: the child's name and animal; Fus is «Hablar» (one tap and he listens); the places
+//              are Dibujar (the easel), Preguntar (the telescope), Mis cosas (the chest). An activity that is off
+//              by the rules is not there; one that cannot be done now sleeps under a moon and says so.
+//   Hablar     listen (Whisper here) → the Central answers under the kids rules (tool «hablar»; without the
+//              Central, the device's own model with the signed kids prompt and the word list, if the rules allow)
+//              → Fus reads it aloud, sentence by sentence, the one being said lit.
+//   Preguntar  topics with their question ready; then as Hablar.
+//   Dibujar    an idea (pictures) or said aloud → the Central draws it (image.generate on the Central's GPU: an
+//              iPad cannot hold the model) → kept in Mis cosas by itself; the heart marks a favourite.
+//   Mis cosas  everything made, newest first; a tap opens it; a long press offers the bin with «Sí» and «No».
+//   The lock   small and grey in a corner; held 3 s it opens the parents' keypad, drawn by the Link frame.
+//
+// Never: links, downloads, technical words, error codes, requests for personal data. Every fault is «¡Ups!».
+
+import { createKidsVoice, sentenceStream } from './kids-voice.js';
+import * as store from './kids-store.js';
+
+const LOCK_MS = 3000;
+const PRESS_MS = 1000; // a child presses and holds: a shorter long press opens the bin by accident
+const PRESS_SLOP = 14; // px a finger may wander during a long press
+// The pause that ends what the child says: the youngest stop mid-sentence for longer (design review 2026-11-28).
+const SILENCE_MS = { '3-5': 1600, '6-8': 1300, '9-12': 1000 };
+const IDLE_ADULT_MS = 3 * 60_000;
+
+const ENDING = 'Eso mejor lo hablas con papá o mamá.';
+const T = {
+  hablar: 'Hablar', dibujar: 'Dibujar', preguntar: 'Preguntar', miscosas: 'Mis cosas', volver: 'Volver',
+  tocaHabla: 'Toca y habla', escucho: 'Te escucho', pensando: 'Estoy pensando…', noOi: 'No te he oído bien. ¿Me lo repites?',
+  sinModelo: 'Ahora no puedo hablar. ¡Luego sí!', duerme: 'Esto ahora no se puede. ¡Luego sí!', permiso: 'Esto hay que pedírselo a papá o mamá.',
+  ups: '¡Ups! Inténtalo otra vez', otraVez: 'Otra vez', parar: 'Parar', meGusta: 'Me gusta',
+  queDibujo: '¿Qué dibujo?', dimelo: 'Dímelo', queQuieres: '¿Qué quieres saber?', preguntaTu: 'Pregunta tú',
+  pasos: ['Mezclo los colores', 'Pinto el fondo', 'Ya casi está'],
+  vacio: 'Aquí guardaremos lo que hagas', tirar: 'A la papelera', lotiramos: '¿Lo tiramos?', si: 'Sí', no: 'No',
+  mucho: '¡Hoy ya has jugado mucho! Mañana más.', descansar: (h) => (h ? `Ahora toca descansar. Vuelve a las ${h}` : 'Ahora toca descansar.'),
+  paraMayores: 'Para mayores',
+};
+const IDEAS = [
+  ['🦕', 'Un dinosaurio', 'un dinosaurio amable'],
+  ['🐱', 'Un gato astronauta', 'un gato astronauta en la luna'],
+  ['🏰', 'Un castillo', 'un castillo de colores en una colina'],
+  ['🚀', 'Un cohete', 'un cohete volando entre las estrellas'],
+  ['🦄', 'Un unicornio', 'un unicornio en un prado de flores'],
+  ['🐉', 'Un dragón', 'un dragón pequeño y simpático'],
+  ['🐢', 'Una tortuga', 'una tortuga en la playa'],
+  ['🌈', 'Un arcoíris', 'un arcoíris sobre el bosque'],
+];
+// Each topic has a few questions and asks the next one each time.
+const TEMAS = [
+  ['🦒', 'Los animales', ['¿Por qué las jirafas tienen el cuello tan largo?', '¿Cómo duermen los pájaros?', '¿Por qué los gatos ronronean?']],
+  ['🪐', 'El espacio', ['¿Por qué brillan las estrellas?', '¿Por qué la luna cambia de forma?', '¿Qué hay en Marte?']],
+  ['🌤️', '¿Por qué…?', ['¿Por qué el cielo es azul?', '¿Por qué llueve?', '¿Por qué sale el arcoíris?']],
+  ['🐠', 'El mar', ['¿Por qué el agua del mar es salada?', '¿Cómo respiran los peces?', '¿Por qué hay olas?']],
+  ['🦖', 'Los dinosaurios', ['¿Cómo eran los dinosaurios?', '¿Qué comían los dinosaurios?', '¿Había dinosaurios que volaban?']],
+  ['🌱', 'Las plantas', ['¿Cómo crecen las plantas?', '¿Por qué las hojas son verdes?', '¿Por qué se caen las hojas en otoño?']],
+];
+const ANIMALS = ['zorro', 'gato', 'rana', 'oso', 'conejo', 'buho'];
+const img = (name) => new URL(`img/${name}.webp`, import.meta.url).href;
+const avatar = (a) => img(`av-${ANIMALS.includes(a) ? a : 'zorro'}`);
+
+const SVG = `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<symbol id="k-volver" viewBox="0 0 24 24"><path d="M19.5 12H5.5"/><path d="M11 5.5 4.5 12l6.5 6.5"/></symbol>
+<symbol id="k-candado" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10.5" rx="3"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5"/></symbol>
+<symbol id="k-micro" viewBox="0 0 24 24"><rect x="8.6" y="2.8" width="6.8" height="11.6" rx="3.4"/><path d="M5.4 11a6.6 6.6 0 0 0 13.2 0"/><path d="M12 17.6V21"/><path d="M8.6 21h6.8"/></symbol>
+<symbol id="k-parar" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.6" fill="currentColor"/></symbol>
+<symbol id="k-otra" viewBox="0 0 24 24"><path d="M4.6 12.4A7.6 7.6 0 1 0 7 6.6"/><path d="M5.2 3.6v4.6h4.6"/></symbol>
+<symbol id="k-corazon" viewBox="0 0 24 24"><path d="M12 20.4s-7.6-4.5-7.6-10.2A4.3 4.3 0 0 1 12 7.5a4.3 4.3 0 0 1 7.6 2.7c0 5.7-7.6 10.2-7.6 10.2z"/></symbol>
+<symbol id="k-pincel" viewBox="0 0 24 24"><path d="M4.5 19.5c2.6.3 4.4-.6 4.9-2.6a2.3 2.3 0 0 0-3.2-2.6c-1.4.7-.8 3.2-1.7 5.2z"/><path d="M9.3 14.2 18.6 4.9a1.9 1.9 0 0 1 2.7 2.7l-9.3 9.3"/></symbol>
+<symbol id="k-chispa" viewBox="0 0 24 24"><path d="M12 1.5c.9 5.8 4.7 9.6 10.5 10.5-5.8.9-9.6 4.7-10.5 10.5C11.1 16.7 7.3 12.9 1.5 12 7.3 11.1 11.1 7.3 12 1.5z"/></symbol>
+<symbol id="k-papelera" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l1 12.2a1.6 1.6 0 0 0 1.6 1.4h5.8a1.6 1.6 0 0 0 1.6-1.4l1-12.2"/></symbol>
+</svg>`;
+
+const icon = (id, cls = 'i') => `<svg class="${cls}"><use href="#k-${id}"/></svg>`;
+const volver = (id = '') => `<button class="kids-volver"${id ? ` id="${id}"` : ''} type="button"><span class="disco d-volver">${icon('volver')}</span><span>${T.volver}</span></button>`;
+const candado = (id = '') => `<button class="candado"${id ? ` id="${id}"` : ''} type="button" aria-label="${T.paraMayores}">${icon('candado')}</button>`;
+const escena = (blur = false) => `<div class="fondo${blur ? ' borroso' : ''}"></div><div class="luz"></div><div class="motas" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>`;
+
+/** The markup of every screen (also for static snapshots of the design review). */
+export function template() {
+  return `${SVG}
+<section class="kids-screen" id="kids-inicio" aria-labelledby="kids-t-inicio">
+  <h1 class="oculto" id="kids-t-inicio" tabindex="-1">Inicio</h1>
+  ${escena()}
+  <header class="barra">
+    <span class="yo"><img id="kids-avatar" alt=""><span id="kids-name"></span></span>
+    ${candado('kids-lock')}
+  </header>
+  <a class="sitio" data-act="preguntar" href="#" role="button" aria-label="${T.preguntar}"><img class="obj" src="${img('catalejo')}" alt=""><span class="luna" aria-hidden="true">☾</span><span class="cartel">${T.preguntar}</span></a>
+   <a class="sitio" data-act="dibujar" href="#" role="button" aria-label="${T.dibujar}"><span class="lienzo-mini" aria-hidden="true"><img alt="" hidden></span><img class="obj" src="${img('caballete')}" alt=""><span class="luna" aria-hidden="true">☾</span><span class="cartel">${T.dibujar}</span></a>
+  <a class="sitio" data-act="miscosas" href="#" role="button" aria-label="${T.miscosas}"><img class="obj" src="${img('cofre')}" alt=""><span class="cartel">${T.miscosas}</span></a>
+  <button class="fus" id="kids-fus" type="button" aria-label="${T.hablar}">
+    <span class="halo" aria-hidden="true"></span>
+    <img class="fus-img" src="${img('fus-habla')}" alt="">
+    <span class="boton-hablar amarillo">${icon('micro')}${T.hablar}</span>
+  </button>
+  <p class="aviso" id="kids-aviso" role="status" hidden></p>
+</section>
+
+<section class="kids-screen" id="kids-hablar" data-state="listo" aria-labelledby="kids-t-hablar" hidden>
+  <h1 class="oculto" id="kids-t-hablar" tabindex="-1">${T.hablar}</h1>
+  ${escena(true)}
+  <header class="barra">${volver('kids-volver')}${candado()}</header>
+  <div class="pregunta" id="kids-pregunta-caja" hidden><p id="kids-pregunta"></p><img class="cara" id="kids-cara" alt=""></div>
+  <p class="estado" id="kids-estado" role="status" hidden></p>
+  <div class="bocadillo" id="kids-bocadillo" hidden><p></p></div>
+  <button class="fus-grande" id="kids-fus-grande" type="button" aria-label="${T.tocaHabla}">
+    <span class="ondas" aria-hidden="true"><i></i><i></i><i></i></span>
+    <img src="${img('fus-habla')}" alt="">
+  </button>
+  <nav class="mandos" aria-label="Mandos">
+    <button class="pildora" id="kids-parar" type="button" hidden><span class="disco d-parar">${icon('parar')}</span><span>${T.parar}</span></button>
+    <button class="pildora" id="kids-otra" type="button" hidden><span class="disco d-otra">${icon('otra')}</span><span>${T.otraVez}</span></button>
+    <button class="pildora amarillo" id="kids-habla-otra" type="button" hidden>${icon('micro')}<span>${T.tocaHabla}</span></button>
+  </nav>
+</section>
+
+<section class="kids-screen" id="kids-preguntar" aria-labelledby="kids-t-preguntar" hidden>
+  ${escena(true)}
+  <header class="barra">${volver()}<h1 class="titulo" id="kids-t-preguntar" tabindex="-1">${T.preguntar}</h1>${candado()}</header>
+  <div class="ideas"><h2>${T.queQuieres}</h2><div class="ideas-grid" id="kids-temas"></div></div>
+  <nav class="mandos"><button class="pildora amarillo" id="kids-pregunta-tu" type="button">${icon('micro')}<span>${T.preguntaTu}</span></button></nav>
+</section>
+
+<section class="kids-screen" id="kids-dibujar" data-state="elegir" aria-labelledby="kids-t-dibujar" hidden>
+  ${escena(true)}
+  <header class="barra">${volver()}<h1 class="titulo" id="kids-t-dibujar" tabindex="-1">${icon('pincel')}<span>${T.dibujar}</span></h1>${candado()}</header>
+  <div class="ideas" id="kids-dib-elegir"><h2>${T.queDibujo}</h2><div class="ideas-grid" id="kids-ideas"></div></div>
+  <p class="peticion" id="kids-peticion" hidden><img class="cara" alt=""><span></span></p>
+  <figure class="lienzo" id="kids-lienzo" hidden></figure>
+  <p class="paso" id="kids-paso" role="status" hidden></p>
+  <div class="chispas" id="kids-chispas" aria-hidden="true" hidden>
+    <svg style="left:10%;top:24%"><use href="#k-chispa"/></svg><svg style="left:86%;top:20%;animation-delay:-.8s"><use href="#k-chispa"/></svg><svg style="left:8%;top:58%;animation-delay:-1.6s;width:24px;height:24px"><use href="#k-chispa"/></svg>
+  </div>
+  <img class="fus-mira" id="kids-fus-mira" src="${img('fus-habla')}" alt="" hidden>
+  <div class="dormido" id="kids-dib-dormido" hidden><span class="luna-grande" aria-hidden="true">☾</span><p>${T.duerme}</p></div>
+  <nav class="acciones" id="kids-dib-acciones">
+    <button class="pildora amarillo" id="kids-dimelo" type="button">${icon('micro')}<span>${T.dimelo}</span></button>
+    <button class="pildora guardar" id="kids-guardar" type="button" aria-pressed="false" hidden>${icon('corazon')}<span>${T.meGusta}</span></button>
+    <button class="pildora" id="kids-otra-dibujo" type="button" hidden><span class="disco d-otra">${icon('otra')}</span><span>${T.otraVez}</span></button>
+  </nav>
+</section>
+
+<section class="kids-screen" id="kids-miscosas" aria-labelledby="kids-t-miscosas" hidden>
+  ${escena(true)}
+  <header class="barra">${volver()}<h1 class="titulo" id="kids-t-miscosas" tabindex="-1"><span>${T.miscosas}</span></h1>${candado()}</header>
+  <div class="cosas"><ul class="cosas-grid" id="kids-cosas"></ul><div class="vacio" id="kids-vacio" hidden><p>${T.vacio}</p><img src="${img('cofre')}" alt=""></div></div>
+  <div class="capa" id="kids-capa" role="dialog" aria-modal="true" aria-label="${T.tirar}" hidden>
+    <div class="capa-caja" id="kids-capa-menu"><div class="que" id="kids-capa-que" aria-hidden="true"></div><div class="fila">
+      <button class="pildora" id="kids-tirar" type="button"><span class="disco d-tirar">${icon('papelera')}</span><span>${T.tirar}</span></button>
+      <button class="pildora" id="kids-capa-volver" type="button"><span class="disco d-volver">${icon('volver')}</span><span>${T.volver}</span></button>
+    </div></div>
+    <div class="capa-caja" id="kids-capa-confirma" hidden><div class="que" id="kids-capa-que2" aria-hidden="true"></div><p>${T.lotiramos}</p><div class="fila">
+      <button class="pildora si-no" id="kids-si" type="button"><span class="disco d-tirar">${icon('papelera')}</span><span>${T.si}</span></button>
+      <button class="pildora si-no" id="kids-no" type="button"><span class="disco d-volver">${icon('volver')}</span><span>${T.no}</span></button>
+    </div></div>
+  </div>
+</section>
+
+<section class="kids-screen" id="kids-ver" aria-labelledby="kids-t-ver" hidden>
+  <h1 class="oculto" id="kids-t-ver" tabindex="-1">${T.miscosas}</h1>
+  ${escena(true)}
+  <header class="barra">${volver()}${candado()}</header>
+  <div class="pregunta" id="kids-ver-pregunta" hidden><p></p><img class="cara" alt=""></div>
+  <figure class="ver-dibujo" id="kids-ver-dibujo" hidden><img alt=""></figure>
+  <div class="bocadillo" id="kids-ver-charla" hidden><p></p></div>
+  <img class="fus-mira" id="kids-ver-fus" src="${img('fus-habla')}" alt="" hidden>
+  <nav class="acciones"><button class="pildora guardar" id="kids-ver-fav" type="button" aria-pressed="false">${icon('corazon')}<span>${T.meGusta}</span></button></nav>
+</section>
+
+<section class="kids-screen" id="kids-descanso" aria-labelledby="kids-descanso-txt" hidden>
+  ${escena(true)}
+  <header class="barra"><span></span>${candado()}</header>
+  <div class="descanso"><span class="reloj" aria-hidden="true">🕔</span><p id="kids-descanso-txt" tabindex="-1"></p></div>
+  <img class="fus-duerme" src="${img('fus-habla')}" alt="">
+</section>
+
+<section class="kids-screen" id="kids-preparar" hidden>
+  ${escena(true)}
+  <header class="barra"><span></span>${candado()}</header>
+  <div class="preparar">
+    <img src="${img('fus-habla')}" alt="">
+    <h2 id="kids-preparar-t" tabindex="-1">Antes de empezar</h2>
+    <p id="kids-preparar-nino">Fus se está preparando para oírte. Pídeselo a papá o mamá.</p>
+    <div class="padres">
+      <p id="kids-preparar-txt"></p>
+      <progress id="kids-preparar-barra" max="100" hidden></progress>
+      <p class="nota" id="kids-preparar-nota">Mejor con wifi.</p>
+    </div>
+    <div class="fila">
+      <button class="pildora amarillo" id="kids-preparar-si" type="button"><span>Preparar</span></button>
+      <button class="pildora" id="kids-preparar-no" type="button"><span>Ahora no</span></button>
+    </div>
+  </div>
+</section>`;
+}
+
+/**
+ * Mount kids mode. `env` comes from chat.js:
+ *   state            the frame's kids state {child, family, tools, offline, filterSha256, state}
+ *   link()           the Link client (or null while it loads); ensureLink() loads it
+ *   transcribe       media-tools transcribe (Whisper here)
+ *   asrMissing()     bytes Whisper still has to download here (0 = ready; -1 = it cannot run here)
+ *   allowAsr(on)     the parent said «Preparar»: the next Whisper download needs no other question
+ *   local            { available(): boolean, turn({system, history, onTok, signal}) → answer text } (no Central)
+ *   kidsLocal()      { prompt, gate(onText, onHit), maxChars } for the device's model, or null (rules, list hash)
+ *   openExit()       the parents' keypad (Link frame, full screen)
+ *   onAdult()        the right code was typed: the adult chat, for a while
+ */
+export function mountKids(env) {
+  let state = env.state;
+  const root = document.createElement('div');
+  root.id = 'kids';
+  root.setAttribute('lang', 'es');
+  root.innerHTML = template();
+  document.body.append(root);
+  const $ = (id) => root.querySelector(`#${id}`);
+  const voice = createKidsVoice({ transcribe: env.transcribe });
+  let current = 'kids-inicio';
+  let turn = null; // AbortController of what is running (listening, answering, drawing)
+  let read = null; // the reader of the answer being said
+  const spoken = { q: '', a: '' };
+
+  // ---------------- screens
+  function show(id) {
+    for (const s of root.querySelectorAll('.kids-screen')) s.hidden = s.id !== id;
+    current = id;
+    root.querySelector(`#${id} [tabindex="-1"]`)?.focus({ preventScroll: true });
+  }
+  function stopAll() {
+    turn?.abort();
+    turn = null;
+    read?.stop();
+    read = null;
+  }
+  const home = () => (stopAll(), paintInicio(), show('kids-inicio'));
+  /** One word, said: a tap on a place says its name (§27.7 «voice first»). */
+  function say(text) {
+    try {
+      const s = globalThis.speechSynthesis;
+      if (!s) return;
+      s.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'es-ES';
+      s.speak(u);
+    } catch {
+      /* no voice */
+    }
+  }
+
+  // ---------------- what can be done now
+  const link = () => env.link();
+  const online = () => link()?.status?.status === 'online' && !!link()?.status?.hub?.use_hub;
+  const hubModel = () => link()?.status?.hub?.models?.[0] ?? null;
+  const tools = () => state.tools || {};
+  const canTalk = () => (online() && !!hubModel()) || (!!env.kidsLocal() && env.local.available());
+  const canDraw = () => online() && !!link()?.status?.hub?.draw;
+  const silence = () => SILENCE_MS[state.child?.age_band] ?? 1300;
+
+  async function paintInicio() {
+    $('kids-name').textContent = state.child?.name || '';
+    $('kids-avatar').src = avatar(state.child?.avatar);
+    $('kids-aviso').hidden = true;
+    for (const a of root.querySelectorAll('#kids-inicio .sitio')) {
+      const act = a.dataset.act;
+      // Off by the rules: gone (the clearing rearranges itself); not possible now: asleep under the moon.
+      a.hidden = act !== 'miscosas' && tools()[act] === false;
+      a.classList.toggle('duerme', act === 'dibujar' ? !canDraw() : act === 'preguntar' ? !canTalk() : false);
+    }
+    $('kids-fus').hidden = tools().hablar === false;
+    const last = await store.lastDrawing().catch(() => null);
+    const mini = root.querySelector('.lienzo-mini img');
+    if (last?.png) {
+      if (mini.dataset.id !== last.id) {
+        if (mini.src) URL.revokeObjectURL(mini.src);
+        mini.src = URL.createObjectURL(store.pictureOf(last));
+        mini.dataset.id = last.id;
+      }
+      mini.hidden = false;
+    } else mini.hidden = true;
+  }
+
+  function sleepNotice(a) {
+    const box = $('kids-aviso');
+    const r = a.getBoundingClientRect();
+    box.textContent = T.duerme;
+    box.style.left = `${Math.min(Math.max(r.left + r.width / 2, 200), innerWidth - 200)}px`;
+    box.style.top = `${Math.max(r.top - 8, 120)}px`;
+    box.hidden = false;
+    say(T.duerme);
+    clearTimeout(sleepNotice.t);
+    sleepNotice.t = setTimeout(() => (box.hidden = true), 4000);
+  }
+
+  // ---------------- Hablar / Preguntar
+  const H = $('kids-hablar');
+  function hablarState(s, { text = '' } = {}) {
+    H.dataset.state = s;
+    const estado = $('kids-estado');
+    const msg = { escuchando: T.escucho, pensando: T.pensando, 'no-oido': T.noOi, 'sin-modelo': T.sinModelo, permiso: T.permiso, ups: T.ups }[s];
+    estado.hidden = !msg;
+    estado.textContent = msg || '';
+    $('kids-bocadillo').hidden = !['hablando', 'listo', 'filtro'].includes(s) || !$('kids-bocadillo').textContent;
+    if (s === 'listo' && !spoken.a) $('kids-bocadillo').hidden = true;
+    $('kids-parar').hidden = s !== 'hablando';
+    $('kids-otra').hidden = !(['hablando', 'listo', 'filtro'].includes(s) && spoken.a);
+    $('kids-habla-otra').hidden = !['listo', 'no-oido', 'filtro', 'ups', 'sin-modelo', 'permiso'].includes(s) || s === 'sin-modelo';
+    $('kids-fus-grande').setAttribute('aria-label', s === 'escuchando' ? T.escucho : T.tocaHabla);
+  }
+
+  function paintQuestion(q) {
+    $('kids-pregunta').textContent = q;
+    $('kids-cara').src = avatar(state.child?.avatar);
+    $('kids-cara').alt = state.child?.name || '';
+    $('kids-pregunta-caja').hidden = !q;
+  }
+
+  function answerReset() {
+    const p = $('kids-bocadillo').querySelector('p');
+    p.replaceChildren();
+    spoken.a = '';
+  }
+
+  /** The sentence being said, lit and in sight (a long answer scrolls inside the bubble). */
+  function light(spans, i) {
+    spans.forEach((sp, k) => (sp.classList.toggle('ahora', k === i), sp.classList.toggle('dicho', k < i)));
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try {
+      spans[i]?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+    } catch {
+      /* old engines */
+    }
+  }
+
+  /** Paint and read sentences as they come; returns {push(s), end(), stop()}. */
+  function answerOut() {
+    const p = $('kids-bocadillo').querySelector('p');
+    const spans = [];
+    read?.stop();
+    const r = voice.reader({
+      onSay: (i) => light(spans, i),
+      onDone: () => {
+        spans.forEach((sp) => (sp.classList.remove('ahora'), sp.classList.add('dicho')));
+        if (read === r) read = null;
+        if (H.dataset.state === 'hablando') hablarState('listo');
+      },
+    });
+    read = r;
+    return {
+      push(s) {
+        const sp = document.createElement('span');
+        sp.textContent = s;
+        if (spans.length) p.append(' ');
+        p.append(sp);
+        spans.push(sp);
+        spoken.a += (spoken.a ? ' ' : '') + s;
+        $('kids-bocadillo').hidden = false;
+        if (H.dataset.state !== 'hablando') hablarState('hablando');
+        r.push(s);
+      },
+      end: () => r.end(),
+      stop: () => r.stop(),
+    };
+  }
+
+  /** Re-read what Fus said, from a tap. */
+  function readAgain(text, target = $('kids-bocadillo')) {
+    voice.unlockSpeech();
+    const p = target.querySelector('p');
+    p.replaceChildren();
+    const spans = [];
+    read?.stop();
+    const parts = voice.sentences(text);
+    const r = voice.reader({
+      onSay: (i) => light(spans, i),
+      onDone: () => {
+        spans.forEach((sp) => (sp.classList.remove('ahora'), sp.classList.add('dicho')));
+        if (read === r) read = null;
+        if (target === $('kids-bocadillo') && H.dataset.state === 'hablando') hablarState('listo');
+      },
+    });
+    read = r;
+    for (const s of parts) {
+      const sp = document.createElement('span');
+      sp.textContent = s;
+      if (spans.length) p.append(' ');
+      p.append(sp);
+      spans.push(sp);
+      r.push(s);
+    }
+    target.hidden = false;
+    if (target === $('kids-bocadillo')) hablarState('hablando');
+    r.end();
+  }
+
+  /** From a tap on Fus: listen now (the iPad gives the microphone only inside the tap), then ask. */
+  function startListening(tool = 'hablar') {
+    stopAll();
+    if (!canTalk()) {
+      show('kids-hablar');
+      answerReset();
+      paintQuestion('');
+      hablarState('sin-modelo');
+      say(T.sinModelo);
+      return;
+    }
+    show('kids-hablar');
+    answerReset();
+    paintQuestion('');
+    hablarState('escuchando');
+    const ctl = new AbortController();
+    turn = ctl;
+    const l = voice.listen({ signal: ctl.signal, silenceMs: silence(), onPhase: (ph) => turn === ctl && hablarState(ph) });
+    listening = l;
+    l.done.then(
+      ({ text }) => {
+        if (turn !== ctl) return;
+        listening = null;
+        if (!text) {
+          hablarState('no-oido');
+          say(T.noOi);
+          return;
+        }
+        ask(text, tool, ctl);
+      },
+      async (e) => {
+        if (turn !== ctl || e?.name === 'AbortError') return;
+        listening = null;
+        if (e?.code === 'asr-missing') return prepare();
+        hablarState('ups');
+        say(T.ups);
+      },
+    );
+  }
+  let listening = null;
+
+  /** Ask Fus: the Central under the kids rules, else this device's model with the signed kids prompt. */
+  async function ask(q, tool, ctl = new AbortController()) {
+    turn = ctl;
+    spoken.q = q;
+    show('kids-hablar');
+    paintQuestion(q);
+    answerReset();
+    hablarState('pensando');
+    const out = answerOut();
+    const ss = sentenceStream();
+    const onTok = (t) => {
+      if (turn !== ctl) return;
+      for (const s of ss.push(t)) out.push(s);
+    };
+    let filtered = false;
+    try {
+      if (online() && hubModel()) {
+        const r = await link().llm({ model: hubModel(), system: '', history: [{ role: 'user', content: q }], tool, maxTokens: 300, reason: false }, { onTok, signal: ctl.signal });
+        filtered = !!r.filtered;
+      } else {
+        const k = env.kidsLocal();
+        if (!k || !env.local.available()) throw Object.assign(new Error('no model'), { code: 'sin-modelo' });
+        let gateHit = false;
+        const gate = k.gate((text) => onTok(text), () => {
+          gateHit = true;
+          ctl.abort();
+        });
+        let chars = 0;
+        try {
+          await env.local.turn({ system: k.prompt, history: [{ role: 'user', content: q }], signal: ctl.signal, onTok: (t) => {
+            chars += t.length;
+            if (chars > k.maxChars) return ctl.abort();
+            gate.push(t);
+          } });
+        } catch (e) {
+          if (!gateHit && !(ctl.signal.aborted && chars > k.maxChars)) throw e;
+        }
+        gate.end();
+        filtered = gateHit;
+      }
+      if (turn !== ctl) return;
+      for (const s of ss.end()) out.push(s);
+      out.end();
+      if (!spoken.a) {
+        out.stop();
+        hablarState('ups');
+        say(T.ups);
+        return;
+      }
+      if (!filtered) await store.keep({ kind: 'charla', q, a: spoken.a, tool }).catch(() => {});
+      if (filtered && H.dataset.state !== 'hablando') hablarState('filtro');
+    } catch (e) {
+      if (turn !== ctl && !e?.code) return;
+      out.stop();
+      if (e?.name === 'AbortError' || e?.code === 'aborted') return;
+      fault(e, 'hablar');
+    }
+  }
+
+  /** What the Central (or the device) refused, in the child's words. */
+  function fault(e, where) {
+    const code = e?.code;
+    // For inspection (tests, the console): the child only ever sees the words below.
+    (globalThis.__kids ||= {}).fault = { where, code: code ?? null, name: e?.name ?? null, message: String(e?.message ?? e ?? '').slice(0, 200) };
+    if (code === 'schedule' || code === 'daily-limit') return rest(code, e.resume);
+    if (where === 'hablar') {
+      answerReset();
+      if (code === 'filtered') {
+        const out = answerOut();
+        out.push(ENDING);
+        out.end();
+        return hablarState('filtro');
+      }
+      if (code === 'policy') return (hablarState('permiso'), say(T.permiso));
+      if (['sin-modelo', 'hub-gone', 'busy', 'model-missing', 'use-hub-off', 'suspended'].includes(code)) return (hablarState('sin-modelo'), say(T.sinModelo));
+      return (hablarState('ups'), say(T.ups));
+    }
+    // Dibujar
+    if (code === 'filtered') return dibujarAviso(ENDING);
+    if (code === 'policy') return dibujarAviso(T.permiso);
+    if (['unavailable', 'hub-gone', 'busy', 'use-hub-off', 'suspended', 'scope'].includes(code)) return dibujarDormido();
+    return dibujarAviso(T.ups, true);
+  }
+
+  function rest(code, resume) {
+    stopAll();
+    $('kids-descanso-txt').textContent = code === 'daily-limit' ? T.mucho : T.descansar(resume);
+    show('kids-descanso');
+    say($('kids-descanso-txt').textContent);
+  }
+
+  // ---------------- Dibujar
+  const D = $('kids-dibujar');
+  let lastIdea = null;
+  let shownDrawing = null;
+  function dibujarState(s) {
+    D.dataset.state = s;
+    $('kids-dib-elegir').hidden = s !== 'elegir';
+    $('kids-peticion').hidden = !['creando', 'listo', 'aviso'].includes(s);
+    $('kids-lienzo').hidden = !['creando', 'listo'].includes(s);
+    $('kids-paso').hidden = !['creando', 'aviso'].includes(s);
+    $('kids-chispas').hidden = s !== 'listo';
+    $('kids-fus-mira').hidden = !['creando', 'listo', 'aviso'].includes(s);
+    $('kids-dib-dormido').hidden = s !== 'dormido';
+    $('kids-dimelo').hidden = s !== 'elegir';
+    $('kids-guardar').hidden = s !== 'listo';
+    $('kids-otra-dibujo').hidden = !['listo', 'aviso'].includes(s);
+  }
+  function openDibujar() {
+    stopAll();
+    show('kids-dibujar');
+    if (!canDraw()) return dibujarDormido();
+    dibujarState('elegir');
+  }
+  function dibujarDormido() {
+    dibujarState('dormido');
+    say(T.duerme);
+  }
+  function dibujarAviso(text, retry = false) {
+    dibujarState('aviso');
+    $('kids-paso').textContent = text;
+    $('kids-otra-dibujo').hidden = !retry;
+    say(text);
+  }
+  async function draw(idea) {
+    stopAll();
+    lastIdea = idea;
+    const ctl = new AbortController();
+    turn = ctl;
+    const pet = $('kids-peticion');
+    pet.querySelector('img').src = avatar(state.child?.avatar);
+    pet.querySelector('span').textContent = `«${idea.label}»`;
+    const lienzo = $('kids-lienzo');
+    lienzo.classList.remove('aparece');
+    lienzo.replaceChildren(Object.assign(document.createElement('div'), { className: 'blanco', innerHTML: `<span class="pincel" aria-hidden="true">${icon('pincel')}</span>` }));
+    dibujarState('creando');
+    $('kids-paso').textContent = T.pasos[0];
+    say(T.pasos[0]);
+    try {
+      const r = await link().task({ task: 'text-to-image', prompt: idea.prompt, tool: 'dibujar', seed: Math.floor(Math.random() * 2 ** 31) }, {
+        signal: ctl.signal,
+        onProgress: (p) => {
+          if (turn !== ctl || !p.steps) return;
+          const k = Math.min(T.pasos.length - 1, Math.floor((p.step / p.steps) * T.pasos.length));
+          $('kids-paso').textContent = T.pasos[k];
+        },
+      });
+      if (turn !== ctl) return;
+      const png = new Blob([r.png], { type: 'image/png' });
+      const rec = await store.keep({ kind: 'dibujo', png: r.png, idea: idea.label, prompt: idea.prompt });
+      shownDrawing = rec;
+      const im = document.createElement('img');
+      im.alt = `Dibujo: ${idea.label}`;
+      im.src = URL.createObjectURL(png);
+      lienzo.replaceChildren(im);
+      lienzo.classList.add('aparece');
+      $('kids-guardar').setAttribute('aria-pressed', 'false');
+      dibujarState('listo');
+      turn = null;
+    } catch (e) {
+      if (turn !== ctl || e?.name === 'AbortError' || e?.code === 'aborted') return;
+      turn = null;
+      fault(e, 'dibujar');
+    }
+  }
+
+  // ---------------- Mis cosas
+  const urls = [];
+  async function openMisCosas() {
+    stopAll();
+    show('kids-miscosas');
+    $('kids-capa').hidden = true;
+    const ul = $('kids-cosas');
+    for (const u of urls.splice(0)) URL.revokeObjectURL(u);
+    const list = await store.all().catch(() => []);
+    ul.replaceChildren(...list.map((rec) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'kids-cosa';
+      b.dataset.kind = rec.kind;
+      b.dataset.id = rec.id;
+      if (rec.kind === 'dibujo' && rec.png) {
+        const u = URL.createObjectURL(store.pictureOf(rec));
+        urls.push(u);
+        const im = document.createElement('img');
+        im.className = 'dib';
+        im.src = u;
+        im.alt = '';
+        b.append(im);
+        b.setAttribute('aria-label', `Dibujo: ${rec.idea || ''}`);
+      } else {
+        const c = document.createElement('span');
+        c.className = 'charla';
+        const p = document.createElement('p');
+        p.textContent = rec.q || '';
+        const f = document.createElement('img');
+        f.src = img('fus-habla');
+        f.alt = '';
+        c.append(p, f);
+        b.append(c);
+        b.setAttribute('aria-label', `Charla: ${rec.q || ''}`);
+      }
+      const fav = document.createElement('span');
+      fav.className = 'fav';
+      fav.hidden = !rec.fav;
+      fav.innerHTML = icon('corazon');
+      fav.setAttribute('aria-hidden', 'true');
+      b.append(fav);
+      pressable(b, () => openThing(rec), () => menuFor(rec));
+      li.append(b);
+      return li;
+    }));
+    $('kids-vacio').hidden = list.length > 0;
+  }
+
+  /** A tap opens; a long press (PRESS_MS) offers the bin. Never both. */
+  function pressable(el, onTap, onLong) {
+    let timer = 0, long = false, x0 = 0, y0 = 0;
+    el.addEventListener('pointerdown', (e) => {
+      long = false;
+      x0 = e.clientX;
+      y0 = e.clientY;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        long = true;
+        onLong();
+      }, PRESS_MS);
+    });
+    const cancel = () => clearTimeout(timer);
+    el.addEventListener('pointermove', (e) => Math.hypot(e.clientX - x0, e.clientY - y0) > PRESS_SLOP && cancel());
+    el.addEventListener('pointerup', cancel);
+    el.addEventListener('pointerleave', cancel);
+    el.addEventListener('pointercancel', cancel);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (long) return void (long = false);
+      onTap();
+    });
+  }
+
+  let menuRec = null;
+  function menuFor(rec) {
+    menuRec = rec;
+    // What would go, in sight, in both steps.
+    for (const id of ['kids-capa-que', 'kids-capa-que2']) {
+      const box = $(id);
+      if (rec.kind === 'dibujo' && rec.png) {
+        const im = document.createElement('img');
+        im.alt = '';
+        im.src = URL.createObjectURL(store.pictureOf(rec));
+        box.replaceChildren(im);
+      } else {
+        const p = document.createElement('p');
+        p.textContent = rec.q || '';
+        box.replaceChildren(p);
+      }
+    }
+    $('kids-capa').hidden = false;
+    $('kids-capa-menu').hidden = false;
+    $('kids-capa-confirma').hidden = true;
+    $('kids-capa-volver').focus({ preventScroll: true });
+  }
+
+  let verRec = null;
+  function openThing(rec) {
+    stopAll();
+    verRec = rec;
+    show('kids-ver');
+    $('kids-ver-fav').setAttribute('aria-pressed', String(!!rec.fav));
+    const fig = $('kids-ver-dibujo');
+    const ch = $('kids-ver-charla');
+    const pq = $('kids-ver-pregunta');
+    if (rec.kind === 'dibujo' && rec.png) {
+      fig.querySelector('img').src = URL.createObjectURL(store.pictureOf(rec));
+      fig.querySelector('img').alt = `Dibujo: ${rec.idea || ''}`;
+      fig.hidden = false;
+      ch.hidden = true;
+      pq.hidden = true;
+      $('kids-ver-fus').hidden = true;
+    } else {
+      fig.hidden = true;
+      pq.querySelector('p').textContent = rec.q || '';
+      pq.querySelector('img').src = avatar(state.child?.avatar);
+      pq.hidden = !rec.q;
+      $('kids-ver-fus').hidden = false;
+      readAgain(rec.a || '', ch);
+    }
+  }
+
+  // ---------------- the lock: held 3 s, the parents' keypad
+  function lockable(btn) {
+    let timer = 0;
+    const start = (e) => {
+      e.preventDefault();
+      btn.classList.add('aguantando');
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        btn.classList.remove('aguantando');
+        stopAll();
+        env.openExit();
+      }, LOCK_MS);
+    };
+    const cancel = () => {
+      clearTimeout(timer);
+      btn.classList.remove('aguantando');
+    };
+    btn.addEventListener('pointerdown', start);
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(ev, cancel);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    // A tap says nothing and does nothing (NOTAS: «Al tocarlo no dice nada»).
+    btn.addEventListener('click', (e) => e.preventDefault());
+  }
+  root.querySelectorAll('.candado').forEach(lockable);
+
+  // ---------------- getting ready (with a parent): the listening model, once
+  async function prepare() {
+    stopAll();
+    const need = await env.asrMissing().catch(() => -1);
+    if (need === 0) return home();
+    show('kids-preparar');
+    const mb = need > 0 ? Math.max(1, Math.round(need / 1e6)) : 0;
+    $('kids-preparar-txt').textContent = need < 0
+      ? 'Este aparato no puede reconocer la voz. Fus seguirá aquí para dibujar y guardar las cosas.'
+      : `Para que Fus entienda lo que le dicen, este aparato guarda un modelo de voz de ${mb} MB una sola vez. Lo que se dice no sale del aparato.`;
+    $('kids-preparar-nino').hidden = need < 0;
+    $('kids-preparar-si').hidden = need < 0;
+    $('kids-preparar-nota').textContent = 'Mejor con wifi.';
+    $('kids-preparar-nota').hidden = need < 0;
+    $('kids-preparar-barra').hidden = true;
+  }
+  $('kids-preparar-no').addEventListener('click', () => home());
+  $('kids-preparar-si').addEventListener('click', async () => {
+    const b = $('kids-preparar-si');
+    b.disabled = true;
+    b.querySelector('span').textContent = 'Preparando…';
+    env.allowAsr(true);
+    const bar = $('kids-preparar-barra');
+    bar.hidden = false;
+    bar.removeAttribute('value');
+    let failed = false;
+    try {
+      // A moment of silence through Whisper: it downloads, loads and answers nothing.
+      const r = await env.transcribe(new Float32Array(16000), { language: 'es', onProgress: (p) => (Number.isFinite(p?.pct) ? (bar.value = p.pct) : null) });
+      failed = r?.error != null || !!r?.reason;
+    } catch {
+      failed = true;
+    } finally {
+      env.allowAsr(false);
+      b.disabled = false;
+      b.querySelector('span').textContent = 'Preparar';
+    }
+    const left = await env.asrMissing().catch(() => -1);
+    if (left === 0) {
+      say(`¡Hola, ${state.child?.name || ''}! Soy Fus.`);
+      home();
+      return;
+    }
+    await prepare();
+    if (failed) $('kids-preparar-nota').textContent = 'No se ha podido descargar. Comprueba la conexión y vuelve a pulsar «Preparar».';
+  });
+
+  // ---------------- wiring
+  $('kids-fus').addEventListener('click', () => startListening('hablar'));
+  $('kids-fus-grande').addEventListener('click', () => {
+    if (H.dataset.state === 'escuchando') return listening?.stop();
+    if (H.dataset.state === 'pensando' || H.dataset.state === 'hablando') return;
+    startListening(H.dataset.tool || 'hablar');
+  });
+  $('kids-habla-otra').addEventListener('click', () => startListening(H.dataset.tool || 'hablar'));
+  $('kids-parar').addEventListener('click', () => {
+    read?.stop();
+    read = null;
+    hablarState('listo');
+  });
+  $('kids-otra').addEventListener('click', () => spoken.a && readAgain(spoken.a));
+  for (const a of root.querySelectorAll('#kids-inicio .sitio')) {
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const act = a.dataset.act;
+      if (a.classList.contains('duerme')) return sleepNotice(a);
+      say(T[act]);
+      if (act === 'dibujar') openDibujar();
+      else if (act === 'preguntar') {
+        H.dataset.tool = 'preguntar';
+        show('kids-preguntar');
+      } else if (act === 'miscosas') openMisCosas();
+    });
+  }
+  const asked = new Map();
+  $('kids-temas').replaceChildren(...TEMAS.map(([emo, label, qs]) => idea(emo, label, () => {
+    H.dataset.tool = 'preguntar';
+    if (!canTalk()) return startListening('preguntar');
+    const n = asked.get(label) ?? 0;
+    asked.set(label, n + 1);
+    ask(qs[n % qs.length], 'preguntar');
+  })));
+  $('kids-pregunta-tu').addEventListener('click', () => startListening('preguntar'));
+  $('kids-ideas').replaceChildren(...IDEAS.map(([emo, label, prompt]) => idea(emo, label, () => draw({ label, prompt }))));
+  $('kids-dimelo').addEventListener('click', () => {
+    // Said aloud: listen, then draw what was said.
+    stopAll();
+    const ctl = new AbortController();
+    turn = ctl;
+    $('kids-dimelo').querySelector('span').textContent = T.escucho;
+    voice.listen({ signal: ctl.signal, silenceMs: silence() }).done.then(({ text }) => {
+      $('kids-dimelo').querySelector('span').textContent = T.dimelo;
+      if (turn !== ctl) return;
+      if (!text) return say(T.noOi);
+      draw({ label: text.replace(/[.!?¡¿]+$/g, ''), prompt: text });
+    }, (e) => {
+      $('kids-dimelo').querySelector('span').textContent = T.dimelo;
+      if (e?.code === 'asr-missing') return prepare();
+      if (turn === ctl && e?.name !== 'AbortError') say(T.ups);
+    });
+  });
+  $('kids-guardar').addEventListener('click', async () => {
+    if (!shownDrawing) return;
+    const fav = $('kids-guardar').getAttribute('aria-pressed') !== 'true';
+    $('kids-guardar').setAttribute('aria-pressed', String(fav));
+    shownDrawing = await store.update(shownDrawing.id, { fav });
+  });
+  $('kids-otra-dibujo').addEventListener('click', () => (lastIdea ? draw(lastIdea) : openDibujar()));
+  $('kids-ver-fav').addEventListener('click', async () => {
+    if (!verRec) return;
+    const fav = $('kids-ver-fav').getAttribute('aria-pressed') !== 'true';
+    $('kids-ver-fav').setAttribute('aria-pressed', String(fav));
+    verRec = await store.update(verRec.id, { fav });
+  });
+  $('kids-tirar').addEventListener('click', () => {
+    $('kids-capa-menu').hidden = true;
+    $('kids-capa-confirma').hidden = false;
+    $('kids-no').focus({ preventScroll: true });
+    say(T.lotiramos);
+  });
+  $('kids-capa-volver').addEventListener('click', () => ($('kids-capa').hidden = true));
+  $('kids-no').addEventListener('click', () => ($('kids-capa').hidden = true));
+  $('kids-si').addEventListener('click', async () => {
+    if (menuRec) await store.remove(menuRec.id).catch(() => {});
+    menuRec = null;
+    openMisCosas();
+  });
+  for (const b of root.querySelectorAll('.kids-volver')) {
+    b.addEventListener('click', () => {
+      if (current === 'kids-ver') return openMisCosas();
+      if (current === 'kids-hablar' && H.dataset.tool === 'preguntar' && !spoken.q) return show('kids-preguntar');
+      H.dataset.tool = 'hablar';
+      home();
+    });
+  }
+
+  function idea(emo, label, onTap) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'kids-idea';
+    const e = document.createElement('span');
+    e.className = 'emo';
+    e.setAttribute('aria-hidden', 'true');
+    e.textContent = emo;
+    const t = document.createElement('span');
+    t.textContent = label;
+    b.append(e, t);
+    b.addEventListener('click', onTap);
+    return b;
+  }
+
+  // ---------------- start
+  const startup = async () => {
+    paintInicio();
+    show('kids-inicio');
+    const need = await env.asrMissing().catch(() => -1);
+    if (need > 0) prepare();
+  };
+  startup();
+
+  return {
+    /** The frame sent the kids state again (rules changed, or the Central came back). */
+    update(next) {
+      state = next;
+      if (current === 'kids-inicio') paintInicio();
+    },
+    /** The Central came or went: what sleeps may wake. */
+    refresh() {
+      if (current === 'kids-inicio') paintInicio();
+    },
+    hide() {
+      stopAll();
+      root.hidden = true;
+    },
+    showAgain() {
+      root.hidden = false;
+      home();
+    },
+    destroy() {
+      stopAll();
+      root.remove();
+    },
+  };
+}
+
+/** The adult pause after the right code: the chat, a button back, and kids mode again after 3 idle minutes. */
+export function adultPause({ onBack }) {
+  let b = document.getElementById('kids-back');
+  if (!b) {
+    b = document.createElement('button');
+    b.id = 'kids-back';
+    b.className = 'kids-back';
+    b.type = 'button';
+    b.textContent = 'Volver al modo niños';
+    document.body.append(b);
+  }
+  b.hidden = false;
+  let timer = 0;
+  const back = (silent) => {
+    clearTimeout(timer);
+    for (const ev of ['pointerdown', 'keydown', 'scroll', 'wheel']) removeEventListener(ev, poke, true);
+    b.hidden = true;
+    if (silent !== true) onBack();
+  };
+  const poke = () => {
+    clearTimeout(timer);
+    timer = setTimeout(back, IDLE_ADULT_MS);
+  };
+  for (const ev of ['pointerdown', 'keydown', 'scroll', 'wheel']) addEventListener(ev, poke, true);
+  b.onclick = () => back();
+  poke();
+  return { end: (silent) => back(silent) };
+}

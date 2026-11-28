@@ -84,8 +84,32 @@ export function createLink({ installed, lang = 'es', mount = document.body } = {
         calls.delete(m.rid);
         return c?.reject(m);
       }
+      // Kids (§27): what the screens need, from the rules the frame verified and keeps.
+      case 'kids':
+        kids = m.on === true ? { on: true, state: String(m.state), child: m.child, family: Array.isArray(m.family) ? m.family : [], tools: m.tools || {}, offline: m.offline || {}, filterSha256: m.filterSha256 ?? null, activityView: m.activityView, schedule: m.schedule ?? null } : { on: false };
+        return emit({ type: 'kids', ...kids });
+      case 'kids-exit':
+        box.classList.remove('shown');
+        return emit({ type: 'kids-exit', ok: m.ok === true });
+      // The frame needs to be seen (a profile offer from the Central): the product opens its sheet.
+      case 'attention':
+        box.classList.add('shown');
+        return emit({ type: 'attention', why: String(m.why || '') });
+      case 'task.progress':
+        return calls.get(m.rid)?.onProgress?.({ step: m.step | 0, steps: m.steps | 0 });
+      case 'task.end': {
+        const c = calls.get(m.rid);
+        calls.delete(m.rid);
+        return m.png instanceof ArrayBuffer ? c?.resolve({ png: m.png, mime: 'image/png', width: m.width | 0, height: m.height | 0 }) : c?.reject({ code: 'bad-result' });
+      }
+      case 'task.err': {
+        const c = calls.get(m.rid);
+        calls.delete(m.rid);
+        return c?.reject(m);
+      }
     }
   });
+  let kids = { on: false, unknown: true };
 
   return {
     frame,
@@ -114,6 +138,41 @@ export function createLink({ installed, lang = 'es', mount = document.body } = {
     },
     connect() {
       send({ t: 'connect' });
+    },
+    /** Kids (§27): the last state the frame sent ({on:false, unknown:true} before it spoke). */
+    get kids() {
+      return kids;
+    },
+    /** Ask the frame for the kids state again (answered by a 'kids' event). */
+    kidsGet() {
+      if (isReady) send({ t: 'kids.get' });
+    },
+    /** The parents' lock: the frame draws its keypad over everything; a 'kids-exit' event says how it went. */
+    kidsExit() {
+      box.classList.add('shown');
+      wantView = null;
+      readyP.then(() => send({ t: 'kids.exit' }));
+    },
+    /** Back in kids mode after a parent's exit. */
+    kidsResume() {
+      if (isReady) send({ t: 'kids.resume' });
+    },
+    /**
+     * A picture made by the Central: {task: 'text-to-image', prompt, tool?, seed?} → {png: ArrayBuffer, mime,
+     * width, height}. The frame checked the bytes (PNG signature, ≤ 2048 px, size, sha256). Rejects with {code,
+     * message, resume?}; an AbortError-like {code: 'aborted'} when `signal` stops it.
+     */
+    task(req, { onProgress, signal } = {}) {
+      return new Promise((resolve, reject) => {
+        const id = rid++;
+        calls.set(id, { resolve, reject, onProgress });
+        if (signal?.aborted) {
+          calls.delete(id);
+          return reject({ code: 'aborted', name: 'AbortError' });
+        }
+        signal?.addEventListener('abort', () => send({ t: 'task.abort', rid: id }), { once: true });
+        readyP.then(() => send({ t: 'task.run', rid: id, task: req.task, prompt: req.prompt, ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}) }));
+      });
     },
     /** Raw remote turn; provider-remote.js wraps it with the engine's contract. */
     llm(req, { onTok, onPrefill, signal } = {}) {

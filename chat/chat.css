@@ -881,3 +881,6 @@ button.sheet-central { width: 100%; margin: 0 0 var(--ef-s2); border: 0; backgro
 .link-frame-box, .link-frame-box iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .link-sheet:not(.open) .link-frame-box { width: 1px; height: 1px; overflow: hidden; }
 .remote-ask { border-color: #c8a06a; }
+/* Elffuss Kids: the chat stays out of sight from the first paint on a child's device (kids/kids.css does the rest). */
+html.kids #app { display: none; }
+html.kids, html.kids body { background: #7fb35a; }

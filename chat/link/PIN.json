@@ -2,12 +2,12 @@
   "schema": "elffuss-home/link-pin@1",
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show); node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "5bc45a3276c3db5ceca600c57ece1319a3dfac0d",
+  "commit": "72ce2ba11a40b36b67a2a535eb381ed3b2f0734d",
   "files": [
     {
       "from": "client/link-client.js",
       "to": "link-client.js",
-      "sha256": "cc72d8c98a7c6390df8d6753f4217c4644d2df69bce36dc201489be20bf5152f"
+      "sha256": "c3485582cb72ae4dc2ead62418f1aa46ab9a8189fb82f73b6de2e1ef0507b0ff"
     },
     {
       "from": "client/provider-remote.js",
@@ -23,6 +23,26 @@
       "from": "client/taint.js",
       "to": "taint.js",
       "sha256": "21e226576242ca02a9ef4387b6802a4d763b02a75bc31f6ccd8cde900146ffdf"
+    },
+    {
+      "from": "proto/kids-filter.js",
+      "to": "proto/kids-filter.js",
+      "sha256": "55467d0b86ee42c7898ffeff5d6784fad133e2a36d4346ddf70b5b1f95736696"
+    },
+    {
+      "from": "proto/kids-prompts.js",
+      "to": "proto/kids-prompts.js",
+      "sha256": "c731f45611628d09c6578f4048ca517a01055a9b28dd684dd6cada7fcf865f1d"
+    },
+    {
+      "from": "core/bytes.js",
+      "to": "core/bytes.js",
+      "sha256": "2285cfc612c709f6989b73dc5a9733fe3c0487911583f69fdc96c23e64a6d5ad"
+    },
+    {
+      "from": "proto/kids-data/filter-es.starter.txt",
+      "to": "proto/kids-data/filter-es.starter.txt",
+      "sha256": "facb2a20d90e9b35309eb375641bb0c3a12f5464b129ad8c750ddc9231ef5743"
     }
   ]
 }

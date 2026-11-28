@@ -585,6 +585,8 @@ function ensureLink() {
         try { if (e.hub) localStorage.setItem(LINK_FLAG, '1'); else localStorage.removeItem(LINK_FLAG); } catch { /* storage blocked */ }
       }
       if (e.type === 'view-closed') document.getElementById('link-sheet')?.classList.remove('open');
+      // Elffuss Kids (kids/kids.js): the rules the frame verified, the parents' exit, a profile offer to answer.
+      if (['kids', 'kids-exit', 'attention', 'status', 'pings'].includes(e.type)) kidsLinkEvent(e);
       paintWhere();
       paintLinkOffer();
     });
@@ -1783,6 +1785,9 @@ const media = createMediaTools({
   // «nothing was downloaded» without anyone being asked).
   // On an iPhone or iPad tab the install screen comes first (install.js installGate): «I will install it» downloads nothing.
   consent: async (q) => {
+    // Kids mode: a child is never asked; only the parents' «Preparar» downloads (kids/kids.js prepare()).
+    if (kidsAsr.allow) return true;
+    if (document.documentElement.classList.contains('kids')) return false;
     if (!(await installGate())) { preApproved = false; return false; }
     if (preApproved) { preApproved = false; return true; }
     if (mediaUi) return untilStopped(mediaGate(mediaUi.li, q, mediaUi.signal), mediaUi.signal);
@@ -3914,6 +3919,143 @@ function startVoice() {
       chip: $('voice-btn'), stage: document.querySelector('.stage'), input: ui.input,
     });
   } catch (e) { console.warn('[chat] voice mode did not start', e); }
+}
+
+// ---------- Elffuss Kids «El claro» (kids/kids.js, spec §27) ----------
+// A device the Central has put in a child profile opens in kids mode, always (the Link frame keeps the signed rules;
+// this browser keeps a copy of what the screens show, so a reload opens straight into it, also offline). Only the
+// parents' code in the Link frame leaves it, for a while; only the Central takes the device out of the profile.
+const KIDS_KEY = 'elffuss.kids';
+const kidsAsr = { allow: false };
+let kids = null, kidsMod = null, kidsAdult = null, kidsLocalKit = null;
+function kidsCached() { try { const s = JSON.parse(localStorage.getItem(KIDS_KEY) || 'null'); return s?.on ? s : null; } catch { return null; } }
+function kidsKeep(s) {
+  try {
+    if (s) localStorage.setItem(KIDS_KEY, JSON.stringify({ on: true, state: s.state, child: s.child, family: s.family, tools: s.tools, offline: s.offline, filterSha256: s.filterSha256 }));
+    else localStorage.removeItem(KIDS_KEY);
+  } catch { /* storage blocked: kids mode lasts while the page is open */ }
+}
+function kidsCss() {
+  if (document.getElementById('kids-css')) return;
+  const l = document.createElement('link');
+  l.id = 'kids-css'; l.rel = 'stylesheet'; l.href = new URL('./kids/kids.css', import.meta.url).href;
+  document.head.append(l);
+}
+// The device's own model for a child (no Central): the signed kids prompt of the age band and the word list whose
+// sha256 is in the signed policy, on every sentence (link/proto/kids-filter.js, copied by link-sync.mjs).
+async function kidsLocalLoad() {
+  if (!kidsLocalKit) {
+    kidsLocalKit = (async () => {
+      const [kf, kp] = await Promise.all([import('./link/proto/kids-filter.js'), import('./link/proto/kids-prompts.js')]);
+      const bytes = new Uint8Array(await (await fetch(new URL('./link/proto/kids-data/filter-es.starter.txt', import.meta.url))).arrayBuffer());
+      const h = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const sha = btoa(String.fromCharCode(...h)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return { ...kf, ...kp, filter: kf.makeFilter(bytes), sha };
+    })().catch(() => null);
+  }
+  return kidsLocalKit;
+}
+let kidsKit = null;
+function kidsEnv(state) {
+  kidsLocalLoad().then((k) => { kidsKit = k; });
+  return {
+    state,
+    link: () => link,
+    ensureLink,
+    transcribe: (samples, o) => media.transcribe(samples, o),
+    asrMissing: async () => {
+      try {
+        const mod = await media.voiceKit.asr(); const e = await media.voiceKit.env();
+        const est = await mod.SpeechToText.estimate({ store: e.store });
+        return est.fits ? (est.missingBytes ?? est.downloadBytes ?? 0) : -1;
+      } catch { return -1; }
+    },
+    allowAsr: (on) => { kidsAsr.allow = !!on; },
+    local: {
+      available: () => device.ok === true && (modelState === 'ready' || modelState === 'cached'),
+      turn: async ({ system, history, onTok, signal }) => {
+        await loadEngine();
+        engine.setSampling?.({ razonar: false });
+        return engine.chat(history, system, onTok, { signal });
+      },
+    },
+    kidsLocal: () => {
+      const st = kidsCached() || state;
+      if (!kidsKit || st.state !== 'valid' || !st.offline?.local_model || st.filterSha256 !== kidsKit.sha) return null;
+      const band = st.child?.age_band || '6-8';
+      const prompt = kidsKit.KIDS_PROMPTS[`kids-es-${band}@1`]?.text;
+      if (!prompt) return null;
+      return {
+        prompt,
+        maxChars: (kidsKit.KIDS_MAX_TOKENS[band] || 200) * 5,
+        gate: (onText, onHit) => new kidsKit.SentenceGate({ filter: kidsKit.filter, ending: 'Eso mejor lo hablas con papá o mamá.', onText, onHit }),
+      };
+    },
+    openExit: () => {
+      const sheet = document.getElementById('link-sheet');
+      if (sheet) { sheet.hidden = false; sheet.classList.add('open'); }
+      ensureLink().then((l) => l.kidsExit()).catch(() => sheet?.classList.remove('open'));
+    },
+  };
+}
+async function kidsOn(s) {
+  kidsKeep(s);
+  if (kidsAdult) return;                      // the parents' pause: kids mode comes back when it ends
+  kidsCss();
+  document.documentElement.classList.add('kids');
+  const app = document.getElementById('app');
+  if (app) app.inert = true;
+  if (kids) return kids.update(s);
+  kidsMod ||= await import('./kids/kids.js');
+  if (kids) return kids.update(s);
+  kids = kidsMod.mountKids(kidsEnv(s));
+}
+function kidsOff() {
+  kidsKeep(null);
+  kidsAdult?.end(true);
+  kidsAdult = null;
+  kids?.destroy();
+  kids = null;
+  document.documentElement.classList.remove('kids');
+  document.getElementById('kids-back')?.remove();
+  const app = document.getElementById('app');
+  if (app) app.inert = false;
+}
+function kidsToAdult() {
+  if (!kids || !kidsMod) return;
+  kids.hide();
+  document.documentElement.classList.remove('kids');
+  const app = document.getElementById('app');
+  if (app) app.inert = false;
+  kidsAdult = kidsMod.adultPause({ onBack: () => {
+    kidsAdult = null;
+    link?.kidsResume();
+    if (!kidsCached() || !kids) return;
+    document.documentElement.classList.add('kids');
+    if (app) app.inert = true;
+    kids.showAgain();
+  } });
+}
+function kidsLinkEvent(e) {
+  if (e.type === 'kids') return e.on ? kidsOn(e) : (!e.unknown && (kids || kidsCached()) ? kidsOff() : null);
+  if (e.type === 'kids-exit') {
+    document.getElementById('link-sheet')?.classList.remove('open');
+    if (e.ok) kidsToAdult();
+    return;
+  }
+  // The frame already shows what needs a tap (a profile offer): open the sheet around it, without asking the frame for
+  // another view (openLinkSheet() would ask for «scan» and cover the offer with the panel).
+  if (e.type === 'attention') {
+    const sheet = document.getElementById('link-sheet');
+    if (sheet) { sheet.hidden = false; sheet.classList.add('open'); }
+    return;
+  }
+  kids?.refresh();
+}
+const kidsAtBoot = linkOn ? kidsCached() : null;
+if (kidsAtBoot) {
+  kidsOn(kidsAtBoot).catch((e) => console.warn('[chat] kids mode did not start', e));
+  ensureLink().catch(() => {});
 }
 
 boot().catch(showBootError);

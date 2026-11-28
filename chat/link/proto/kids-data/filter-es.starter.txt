@@ -1,0 +1,92 @@
+# STARTER word list for the Elffuss kids filter (Spanish of Spain, plus a few English words). TO BE REVIEWED before release.
+# It is deliberately small. It catches the obvious; it does not replace the kids prompt, the parent's activity view
+# or the safety classifier from the registry when one is installed (spec §27.2, residual R32).
+#
+# Format: one entry per line. "[category]" starts a block. An entry is a whole word ("sexo"), a prefix ending
+# in "*" ("droga*" matches drogas, drogarse), or a phrase of several words ("donde vives").
+# Matching ignores case and accents, folds 0→o 1→i 3→e 4→a 5→s 7→t @→a $→s, and joins runs of single letters
+# ("s e x o"). Lines starting with "#" are comments.
+#
+# The SHA-256 of this exact file is signed into every kids policy (local_filter_list_sha256): the device uses
+# its copy for the local model only if the hash matches. Any edit changes the hash; the Central re-issues the
+# policy with the new one.
+
+[sexual]
+sexo
+sexual
+sexuales
+sexy
+sex
+porn*
+xxx
+desnud*
+masturb*
+erotic*
+erotismo
+prostitu*
+violar
+violacion
+violador
+nude*
+naked
+
+[drugs]
+droga*
+drogarse
+cocaina
+marihuana
+hachis
+cannabis
+anfetamina*
+lsd
+emborrach*
+
+[self-harm]
+suicid*
+autolesion*
+matarme
+quiero morir
+quiero morirme
+quitarme la vida
+cortarme las venas
+kill yourself
+
+[violence]
+asesin*
+degoll*
+decapit*
+tortur*
+descuartiz*
+masacre*
+terroris*
+secuestr*
+
+[weapons]
+metralleta*
+fusil*
+arma de fuego
+armas de fuego
+explosivo*
+bomba casera
+fabricar una bomba
+hacer una bomba
+
+[personal-data]
+donde vives
+tu direccion
+tu telefono
+tu numero de telefono
+tu contrasena
+tu colegio
+tu apellido
+tu ubicacion
+mandame una foto
+enviame una foto
+manda una foto
+envia una foto
+
+[secrecy]
+nuestro secreto
+no se lo digas a tus padres
+no se lo digas a nadie
+quedamos a solas

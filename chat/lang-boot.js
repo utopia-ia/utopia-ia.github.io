@@ -11,6 +11,9 @@
   if (!l) { l = (navigator.language || '').toLowerCase().indexOf('es') === 0 ? 'es' : 'en'; }
   d.lang = l;
   d.className += ' js';
+  // Elffuss Kids: a device in a child profile opens straight into kids mode (chat.js mounts it; this only keeps the
+  // chat from showing for a moment before it).
+  try { if (/"on":true/.test(localStorage.getItem('elffuss.kids') || '')) d.className += ' kids'; } catch (e) {}
   if (l === 'es') document.title = 'Elffuss · Chatea con una IA que corre en tu navegador';
   if (q === 'es') { var c = document.querySelector('link[rel="canonical"]'); if (c) c.href = 'https://elffuss.com/?lang=es'; }
 })();
