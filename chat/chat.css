@@ -33,6 +33,8 @@ body { overflow: hidden; background: var(--ef-wall); }
 
 /* ---------- Frame ---------- */
 .app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); height: 100%; height: 100dvh; }
+/* With the on-screen keyboard up, keyboard.js sets --app-h to what it leaves visible (iOS does not shrink the page). */
+@supports (height: 100dvh) { @media (hover: none) and (pointer: coarse) { .app { height: var(--app-h, 100dvh); } } }
 
 .side {
   display: flex; flex-direction: column; gap: var(--ef-s4); min-height: 0;

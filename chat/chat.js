@@ -34,6 +34,7 @@ import { needsAppTools, wrapsOnlyMedia } from './app-intent.js';
 import { attachFile, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote } from './attach.js';
 import { createVoice } from './voice.js';
 import { inputHistory } from './input-history.js';
+import { fitToKeyboard } from './keyboard.js';
 import { startTheme, themeText } from './theme.js';
 import { needsImprove } from './improve-intent.js';
 import { replyLang } from './reply-lang.js';
@@ -539,6 +540,7 @@ const ui = {
   send: $('send'), stop: $('stop'), fine: $('fine'), model: $('model'), modelName: $('model-name'), modelState: $('model-state'),
   list: $('chat-list'), empty: $('chats-empty'), side: $('side'), scrim: $('scrim'), sheet: $('apps-sheet'),
 };
+fitToKeyboard($('app')); // the writing bar stays on the keyboard and comes back down after it (iPhone, 2026-11-30)
 const device = { ok: null, id: null, why: '', cpu: false };
 const narrow = () => matchMedia('(max-width: 899px)').matches;
 let modelState = 'checking';        // checking | missing | cached | loading | ready
