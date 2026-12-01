@@ -190,6 +190,30 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 #kids .ondas i:nth-child(2) { animation-delay: .7s; }
 #kids .ondas i:nth-child(3) { animation-delay: 1.4s; }
 @keyframes k-onda { 0% { scale: .45; opacity: .95; } 100% { scale: 1.25; opacity: 0; } }
+/* the shape of the voice while Fus listens: bars that follow the microphone, under «Te escucho» */
+#kids .voz {
+  position: absolute; z-index: 3; left: 50%; translate: -50% 0;
+  top: calc(env(safe-area-inset-top, 0px) + clamp(186px, 21vh, 250px) + clamp(88px, 9.5vh, 108px));
+  display: flex; align-items: center; gap: clamp(7px, 1.2vw, 10px); height: clamp(84px, 10vh, 112px); padding: 0 clamp(20px, 3vw, 28px);
+  border-radius: 999px; background: rgb(255 253 247 / .82); box-shadow: 0 12px 26px rgb(var(--sombra) / .2);
+}
+#kids .voz[hidden] { display: none; }
+#kids .voz i { width: clamp(10px, 1.5vw, 13px); height: 76%; border-radius: 999px; background: linear-gradient(to top, var(--tinta-2), #79a957); transform: scaleY(var(--v, .08)); transition: transform 80ms linear; }
+#kids-dibujar .voz { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(18px, 3vh, 34px) + 96px); }
+/* a picture that explains the answer: Fus steps aside to the corner (still the button to talk) */
+#kids .explica {
+  position: absolute; z-index: 1; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(110px, 12vh, 140px));
+  width: min(36vh, 64vw); margin: 0; translate: -50% 0; rotate: -1.4deg; padding: clamp(8px, 1.4vw, 14px); background: #fbf6ea; border-radius: 6px;
+  box-shadow: 0 2px 0 rgb(255 255 255 / .8) inset, 0 26px 44px rgb(var(--sombra) / .36), 0 8px 14px rgb(var(--sombra) / .2);
+}
+#kids .explica[hidden] { display: none; }
+#kids .explica img, #kids .explica .blanco { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 2px; }
+#kids .explica .blanco { display: grid; place-items: center; background: repeating-linear-gradient(135deg, #fbf6ea 0 18px, #f6efdd 18px 36px); }
+#kids .explica .pincel { font-size: clamp(54px, 9vw, 90px); color: var(--tinta-2); animation: k-pinta 1.6s ease-in-out infinite; }
+#kids .explica.aparece { animation: k-aparece .9s var(--sale) both; }
+#kids-hablar[data-dibujo] .fus-grande { left: auto; right: clamp(4px, 2vw, 24px); translate: none; height: min(22vh, 34vw); z-index: 2; }
+#kids-hablar[data-dibujo] .explica { left: 42%; }
+#kids-ver[data-dibujo] #kids-ver-fus { display: none; }
 #kids .mandos, #kids .acciones {
   position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(18px, 3vh, 34px));
   display: flex; justify-content: center; flex-wrap: wrap; gap: clamp(12px, 3vw, 32px); padding-inline: 16px;
@@ -276,6 +300,10 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 #kids .kids-cosa .charla { display: flex; flex-direction: column; justify-content: space-between; height: 100%; padding: 8px 6px 2px; text-align: left; }
 #kids .kids-cosa .charla p { margin: 0; font-weight: 700; font-size: clamp(18px, 2.6vw, 22px); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 #kids .kids-cosa .charla img { width: 42%; align-self: flex-end; }
+/* a talk with its picture: the picture, the question under it */
+#kids .kids-cosa .charla.con-dibujo { padding: 0; gap: 6px; justify-content: flex-start; }
+#kids .kids-cosa .charla.con-dibujo img.dib { width: 100%; flex: 1 1 auto; min-height: 0; object-fit: cover; border-radius: 3px; align-self: stretch; }
+#kids .kids-cosa .charla.con-dibujo p { flex: none; padding: 0 4px 2px; font-size: clamp(15px, 2.1vw, 18px); -webkit-line-clamp: 2; }
 #kids .kids-cosa .fav { position: absolute; right: -8px; top: -8px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--papel); box-shadow: 0 4px 10px rgb(var(--sombra) / .25); font-size: 22px; }
 #kids .kids-cosa .fav svg { fill: var(--corazon); stroke: #b8302b; stroke-width: 1.6; }
 #kids .kids-cosa .fav[hidden] { display: none; }

@@ -3986,7 +3986,9 @@ function kidsEnv(state) {
     },
     allowAsr: (on) => { kidsAsr.allow = !!on; },
     local: {
-      available: () => device.ok === true && (modelState === 'ready' || modelState === 'cached'),
+      // «loading» too: after a picture made here the model is loaded again, and the answer waits for it (turn()
+      // awaits the same load) instead of Fus saying it cannot talk.
+      available: () => device.ok === true && ['ready', 'cached', 'loading'].includes(modelState),
       turn: async ({ system, history, onTok, signal }) => {
         await loadEngine();
         engine.setSampling?.({ razonar: false });

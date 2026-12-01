@@ -24,8 +24,10 @@
 //
 // Never: links, downloads, technical words, error codes, requests for personal data. Every fault is «¡Ups!».
 
-import { createKidsVoice, sentenceStream } from './kids-voice.js';
+import { createKidsVoice, sentenceStream, stageFilter, tidy } from './kids-voice.js';
 import * as store from './kids-store.js';
+
+const VOZ_BARS = 9;
 
 const LOCK_MS = 3000;
 const PRESS_MS = 1000; // a child presses and holds: a shorter long press opens the bin by accident
@@ -113,7 +115,9 @@ export function template() {
   <header class="barra">${volver('kids-volver')}${candado()}</header>
   <div class="pregunta" id="kids-pregunta-caja" hidden><p id="kids-pregunta"></p><img class="cara" id="kids-cara" alt=""></div>
   <p class="estado" id="kids-estado" role="status" hidden></p>
+  <div class="voz" id="kids-voz" aria-hidden="true" hidden>${'<i></i>'.repeat(VOZ_BARS)}</div>
   <div class="bocadillo" id="kids-bocadillo" hidden><p></p></div>
+  <figure class="explica" id="kids-explica" hidden></figure>
   <button class="fus-grande" id="kids-fus-grande" type="button" aria-label="${T.tocaHabla}">
     <span class="ondas" aria-hidden="true"><i></i><i></i><i></i></span>
     <img src="${img('fus-habla')}" alt="">
@@ -144,10 +148,12 @@ export function template() {
   </div>
   <img class="fus-mira" id="kids-fus-mira" src="${img('fus-habla')}" alt="" hidden>
   <div class="dormido" id="kids-dib-dormido" hidden><span class="luna-grande" aria-hidden="true">☾</span><p>${T.duerme}</p></div>
+  <div class="voz" id="kids-dib-voz" aria-hidden="true" hidden>${'<i></i>'.repeat(VOZ_BARS)}</div>
   <nav class="acciones" id="kids-dib-acciones">
     <button class="pildora amarillo" id="kids-dimelo" type="button">${icon('micro')}<span>${T.dimelo}</span></button>
     <button class="pildora guardar" id="kids-guardar" type="button" aria-pressed="false" hidden>${icon('corazon')}<span>${T.meGusta}</span></button>
     <button class="pildora" id="kids-otra-dibujo" type="button" hidden><span class="disco d-otra">${icon('otra')}</span><span>${T.otraVez}</span></button>
+    <button class="pildora amarillo" id="kids-dib-hablar" type="button" hidden>${icon('micro')}<span>${T.hablar}</span></button>
   </nav>
 </section>
 
@@ -174,6 +180,7 @@ export function template() {
   <div class="pregunta" id="kids-ver-pregunta" hidden><p></p><img class="cara" alt=""></div>
   <figure class="ver-dibujo" id="kids-ver-dibujo" hidden><img alt=""></figure>
   <div class="bocadillo" id="kids-ver-charla" hidden><p></p></div>
+  <figure class="explica" id="kids-ver-explica" hidden><img alt=""></figure>
   <img class="fus-mira" id="kids-ver-fus" src="${img('fus-habla')}" alt="" hidden>
   <nav class="acciones"><button class="pildora guardar" id="kids-ver-fav" type="button" aria-pressed="false">${icon('corazon')}<span>${T.meGusta}</span></button></nav>
 </section>
@@ -245,6 +252,31 @@ export function mountKids(env) {
     turn = null;
     read?.stop();
     read = null;
+    meterStop();
+    picture?.abort();
+    picture = null;
+  }
+
+  // ---------------- the shape of the voice while Fus listens: bars that follow what the microphone hears
+  let meterRaf = 0, meterEl = null;
+  function meter(handle, el) {
+    meterStop();
+    meterEl = el;
+    el.hidden = false;
+    const bars = [...el.children];
+    const tick = () => {
+      const b = handle.bands?.(bars.length) || [];
+      // The middle bars a little taller: the voice reads as a shape, not a row of equal sticks.
+      bars.forEach((x, i) => x.style.setProperty('--v', String(Math.max(0.08, Math.min(1, (b[i] || 0) * (1.15 - Math.abs(i - (bars.length - 1) / 2) / bars.length))))));
+      meterRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+  function meterStop() {
+    cancelAnimationFrame(meterRaf);
+    meterRaf = 0;
+    if (meterEl) meterEl.hidden = true;
+    meterEl = null;
   }
   const home = () => (stopAll(), paintInicio(), show('kids-inicio'));
   /** One word, said: a tap on a place says its name (§27.7 «voice first»). */
@@ -326,6 +358,8 @@ export function mountKids(env) {
     $('kids-otra').hidden = !(['hablando', 'listo', 'filtro'].includes(s) && spoken.a);
     $('kids-habla-otra').hidden = !['listo', 'no-oido', 'filtro', 'ups', 'sin-modelo', 'permiso'].includes(s) || s === 'sin-modelo';
     $('kids-fus-grande').setAttribute('aria-label', s === 'escuchando' ? T.escucho : T.tocaHabla);
+    if (s === 'escuchando' && listening) meter(listening, $('kids-voz'));
+    else if (meterEl === $('kids-voz')) meterStop();
   }
 
   function paintQuestion(q) {
@@ -339,6 +373,7 @@ export function mountKids(env) {
     const p = $('kids-bocadillo').querySelector('p');
     p.replaceChildren();
     spoken.a = '';
+    explainReset();
   }
 
   /** The sentence being said, lit and in sight (a long answer scrolls inside the bubble). */
@@ -464,9 +499,15 @@ export function mountKids(env) {
     hablarState('pensando');
     const out = answerOut();
     const ss = sentenceStream();
+    // What the model writes as stage directions («*se pone colorado*») is neither shown nor said.
+    const sf = stageFilter();
+    const put = (s) => {
+      const t = tidy(s);
+      if (t) out.push(t);
+    };
     const onTok = (t) => {
       if (turn !== ctl) return;
-      for (const s of ss.push(t)) out.push(s);
+      for (const s of ss.push(sf.push(t))) put(s);
     };
     let filtered = false;
     try {
@@ -498,7 +539,7 @@ export function mountKids(env) {
         solo?.touch();
       }
       if (turn !== ctl) return;
-      for (const s of ss.end()) out.push(s);
+      for (const s of [...ss.push(sf.end()), ...ss.end()]) put(s);
       out.end();
       if (!spoken.a) {
         out.stop();
@@ -506,14 +547,67 @@ export function mountKids(env) {
         say(T.ups);
         return;
       }
-      if (!filtered) await store.keep({ kind: 'charla', q, a: spoken.a, tool }).catch(() => {});
       if (filtered && H.dataset.state !== 'hablando') hablarState('filtro');
+      if (filtered) return;
+      const rec = await store.keep({ kind: 'charla', q, a: spoken.a, tool }).catch(() => null);
+      if (turn === ctl) explain(q, spoken.a, rec);
     } catch (e) {
       if (turn !== ctl && !e?.code) return;
       out.stop();
       if (e?.name === 'AbortError' || e?.code === 'aborted') return;
       fault(e, 'hablar');
     }
+  }
+
+  /**
+   * A picture that explains the answer (owner, 2026-12-01: «cuando le preguntes, que cree imágenes de lo que le está
+   * preguntando, muy gráficas para niños, que se lo expliquen»): drawn like Dibujar's, from the question and the start
+   * of the answer, while Fus reads it. Kept with the talk in Mis cosas. Only where Dibujar is allowed and can draw now;
+   * anything that stops it leaves the answer as it is (no «¡Ups!» for a picture nobody asked for).
+   */
+  let picture = null; // AbortController of the picture being made for an answer
+  async function explain(q, a, rec) {
+    if (tools().dibujar === false || !canDraw()) return;
+    picture?.abort();
+    const ctl = new AbortController();
+    picture = ctl;
+    const fig = $('kids-explica');
+    fig.classList.remove('aparece');
+    fig.replaceChildren(Object.assign(document.createElement('div'), { className: 'blanco', innerHTML: `<span class="pincel" aria-hidden="true">${icon('pincel')}</span>` }));
+    fig.hidden = false;
+    H.dataset.dibujo = 'pintando';
+    // The question and the first sentences of the answer: what is explained, not only what was asked.
+    const words = `${q.replace(/[¿?¡!]/g, '')}. ${a}`.replace(/\s+/g, ' ').slice(0, 240);
+    const seed = Math.floor(Math.random() * 2 ** 31);
+    try {
+      let r;
+      if (solo) {
+        if (refused('dibujar', words, true)) throw Object.assign(new Error('no'), { code: 'refused' });
+        r = await solo.draw({ prompt: words, seed, signal: ctl.signal });
+        solo.touch();
+      } else r = await link().task({ task: 'text-to-image', prompt: words, tool: 'dibujar', seed }, { signal: ctl.signal });
+      if (picture !== ctl || !r?.png) return;
+      const im = document.createElement('img');
+      im.alt = `Dibujo: ${q}`;
+      im.src = URL.createObjectURL(new Blob([r.png], { type: 'image/png' }));
+      fig.replaceChildren(im);
+      fig.classList.add('aparece');
+      H.dataset.dibujo = 'listo';
+      if (rec) await store.update(rec.id, { png: r.png }).catch(() => {});
+    } catch {
+      if (picture !== ctl) return;
+      fig.hidden = true;
+      delete H.dataset.dibujo;
+    } finally {
+      if (picture === ctl) picture = null;
+    }
+  }
+  function explainReset() {
+    picture?.abort();
+    picture = null;
+    $('kids-explica').hidden = true;
+    $('kids-explica').replaceChildren();
+    delete H.dataset.dibujo;
   }
 
   /** What the Central (or the device) refused, in the child's words. */
@@ -564,6 +658,9 @@ export function mountKids(env) {
     $('kids-dimelo').hidden = s !== 'elegir';
     $('kids-guardar').hidden = s !== 'listo';
     $('kids-otra-dibujo').hidden = !['listo', 'aviso'].includes(s);
+    // With the picture made, Fus can be talked to again from here (owner, 2026-12-01: «una vez dibuja no le puedo
+    // volver a hablar»): the one yellow of this screen.
+    $('kids-dib-hablar').hidden = s !== 'listo' || tools().hablar === false;
   }
   function openDibujar() {
     stopAll();
@@ -655,13 +752,22 @@ export function mountKids(env) {
         b.setAttribute('aria-label', `Dibujo: ${rec.idea || ''}`);
       } else {
         const c = document.createElement('span');
-        c.className = 'charla';
+        c.className = rec.png ? 'charla con-dibujo' : 'charla';
         const p = document.createElement('p');
         p.textContent = rec.q || '';
         const f = document.createElement('img');
-        f.src = img('fus-habla');
+        if (rec.png) {
+          // The talk's own picture, with the question under it.
+          const u = URL.createObjectURL(store.pictureOf(rec));
+          urls.push(u);
+          f.src = u;
+          f.className = 'dib';
+          c.append(f, p);
+        } else {
+          f.src = img('fus-habla');
+          c.append(p, f);
+        }
         f.alt = '';
-        c.append(p, f);
         b.append(c);
         b.setAttribute('aria-label', `Charla: ${rec.q || ''}`);
       }
@@ -736,6 +842,13 @@ export function mountKids(env) {
     const fig = $('kids-ver-dibujo');
     const ch = $('kids-ver-charla');
     const pq = $('kids-ver-pregunta');
+    const ex = $('kids-ver-explica');
+    ex.hidden = !(rec.kind === 'charla' && rec.png);
+    $('kids-ver').toggleAttribute('data-dibujo', !ex.hidden);
+    if (!ex.hidden) {
+      ex.querySelector('img').src = URL.createObjectURL(store.pictureOf(rec));
+      ex.querySelector('img').alt = `Dibujo: ${rec.q || ''}`;
+    }
     if (rec.kind === 'dibujo' && rec.png) {
       fig.querySelector('img').src = URL.createObjectURL(store.pictureOf(rec));
       fig.querySelector('img').alt = `Dibujo: ${rec.idea || ''}`;
@@ -868,12 +981,15 @@ export function mountKids(env) {
     const ctl = new AbortController();
     turn = ctl;
     $('kids-dimelo').querySelector('span').textContent = T.escucho;
-    voice.listen({ signal: ctl.signal, silenceMs: silence() }).done.then(({ text }) => {
+    const l = voice.listen({ signal: ctl.signal, silenceMs: silence(), onPhase: (ph) => turn === ctl && (ph === 'escuchando' ? meter(l, $('kids-dib-voz')) : meterStop()) });
+    l.done.then(({ text }) => {
+      meterStop();
       $('kids-dimelo').querySelector('span').textContent = T.dimelo;
       if (turn !== ctl) return;
       if (!text) return say(T.noOi);
       draw({ label: text.replace(/[.!?¡¿]+$/g, ''), prompt: text });
     }, (e) => {
+      meterStop();
       $('kids-dimelo').querySelector('span').textContent = T.dimelo;
       if (e?.code === 'asr-missing') return prepare();
       if (turn === ctl && e?.name !== 'AbortError') say(T.ups);
@@ -886,6 +1002,10 @@ export function mountKids(env) {
     shownDrawing = await store.update(shownDrawing.id, { fav });
   });
   $('kids-otra-dibujo').addEventListener('click', () => (lastIdea ? draw(lastIdea) : openDibujar()));
+  $('kids-dib-hablar').addEventListener('click', () => {
+    H.dataset.tool = 'hablar';
+    startListening('hablar');
+  });
   $('kids-ver-fav').addEventListener('click', async () => {
     if (!verRec) return;
     const fav = $('kids-ver-fav').getAttribute('aria-pressed') !== 'true';

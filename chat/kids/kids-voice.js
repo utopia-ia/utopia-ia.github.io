@@ -25,6 +25,77 @@ export function sentences(text) {
   return [...ss.push(`${String(text).replace(/\s+/g, ' ').trim()} `), ...ss.end()];
 }
 
+/**
+ * Takes out of an answer what is not said to a child: stage directions written in it, «*se ríe*», «(Fus se pone
+ * colorado)», «[sonríe]» (owner, 2026-12-01: «da detalles como "cara colorada" que sobran cuando habla»). Markdown
+ * bold («**así**») keeps its words. Streaming: push(tok) → the text to show; end() → the rest. An opening mark that is
+ * never closed within `maxHidden` characters was not a stage direction: its text comes back.
+ */
+export function stageFilter(maxHidden = 160) {
+  let mode = null; // null, or the mark that closes what is being left out: ')' ']' '*'
+  let hidden = '';
+  let star = false; // a '*' waiting for the next character: '**' is bold, '*' a stage direction
+  const release = () => {
+    const h = hidden;
+    hidden = '';
+    mode = null;
+    return h;
+  };
+  function step(ch) {
+    if (star) {
+      star = false;
+      if (ch === '*') return '';
+      if (mode === '*') release();
+      else if (!mode) mode = '*';
+      else hidden += '*';
+    }
+    if (ch === '*') {
+      star = true;
+      return '';
+    }
+    if (!mode) {
+      if (ch !== '(' && ch !== '[') return ch;
+      mode = ch === '(' ? ')' : ']';
+      return '';
+    }
+    if (ch === mode) {
+      release();
+      return '';
+    }
+    hidden += ch;
+    return hidden.length > maxHidden ? release() : '';
+  }
+  return {
+    push(tok) {
+      let out = '';
+      for (const ch of String(tok)) out += step(ch);
+      return out;
+    },
+    end() {
+      if (star) step(' ');
+      return mode && mode !== '*' ? release() : (release(), '');
+    },
+  };
+}
+
+/** A sentence once what was left out is gone: no doubled spaces, no space before its punctuation. '' if nothing is left. */
+export function tidy(s) {
+  const t = String(s).replace(/\s+/g, ' ').replace(/\s+([.,;:!?…»”)])/g, '$1').replace(/([¡¿«(])\s+/g, '$1').trim();
+  return /[\p{L}\p{N}]/u.test(t) ? t : '';
+}
+
+/**
+ * What the voice says of a sentence: no emoji (a device's voice reads their names, «cara sonrojada»), no markdown
+ * marks. The screen keeps the emoji.
+ */
+export function speakable(s) {
+  return String(s)
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
+    .replace(/[*_#~`>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** Pulls whole sentences out of a token stream: push(tok) → [new sentences]; end() → the rest. */
 export function sentenceStream() {
   let buf = '';
@@ -101,7 +172,17 @@ export function createKidsVoice(hooks) {
       }
       const k = i++;
       speaking = true;
-      const u = new SpeechSynthesisUtterance(queue[k]);
+      const said = speakable(queue[k]);
+      if (!said) {
+        // Only emoji: lit, not said.
+        onSay(k);
+        setTimeout(() => {
+          speaking = false;
+          next();
+        }, 400);
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(said);
       u.lang = 'es-ES';
       if (v) u.voice = v;
       u.rate = rate;
@@ -160,7 +241,7 @@ export function createKidsVoice(hooks) {
       micP = Promise.reject(e);
     }
     let finish = null;
-    let stream = null, node = null, src = null, mute = null, timer = 0;
+    let stream = null, node = null, src = null, mute = null, an = null, timer = 0;
     const ep = createEndpointer({ silenceMs, maxMs: 15000 });
     const done = new Promise((resolve, reject) => {
       const close = () => {
@@ -169,6 +250,7 @@ export function createKidsVoice(hooks) {
           node?.disconnect();
           src?.disconnect();
           mute?.disconnect();
+          an?.disconnect();
         } catch {
           /* gone */
         }
@@ -202,6 +284,16 @@ export function createKidsVoice(hooks) {
         if (settled) return close();
         if (ctx.state !== 'running') await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
         src = ctx.createMediaStreamSource(s);
+        // The shape of the voice on the screen while it listens (owner, 2026-12-01: «se debería ver la forma de la
+        // voz para entender que está escuchando»).
+        try {
+          an = ctx.createAnalyser();
+          an.fftSize = 512;
+          an.smoothingTimeConstant = 0.55;
+          src.connect(an);
+        } catch {
+          an = null;
+        }
         const onSamples = (x) => {
           for (const ev of ep.push(resampleTo16k(x, ctx.sampleRate))) if (ev.type === 'end') finish(ev.audio);
         };
@@ -233,7 +325,27 @@ export function createKidsVoice(hooks) {
       /** End now: what was said so far is used (a second tap on Fus). */
       stop: () => finish?.(ep.end()?.audio ?? null),
       level: () => ep.level,
+      /** n values from 0 to 1: the voice's loudness in n bands from low to high (80 Hz to 4 kHz), now. */
+      bands: (n) => voiceBands(an, ctx.sampleRate, n, ep.level),
     };
+  }
+
+  const bins = new Map();
+  function voiceBands(an, rate, n, level) {
+    if (!an) return Array.from({ length: n }, (_, i) => level * (0.6 + 0.4 * Math.sin((i + 1) * 1.7 + performance.now() / 160)));
+    let buf = bins.get(an);
+    if (!buf) bins.set(an, (buf = new Uint8Array(an.frequencyBinCount)));
+    an.getByteFrequencyData(buf);
+    const hz = rate / an.fftSize;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const lo = Math.max(1, Math.floor((80 * (4000 / 80) ** (i / n)) / hz));
+      const hi = Math.max(lo + 1, Math.floor((80 * (4000 / 80) ** ((i + 1) / n)) / hz));
+      let sum = 0;
+      for (let k = lo; k < hi && k < buf.length; k++) sum += buf[k];
+      out.push(Math.min(1, ((sum / (hi - lo)) / 255) * 1.5));
+    }
+    return out;
   }
 
   return { listen, reader, unlockSpeech, sentences, coarse };
