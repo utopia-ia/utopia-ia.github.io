@@ -316,6 +316,16 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 #kids .preparar progress[hidden] { display: none; }
 #kids .preparar .fila { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
 
+/* ---------- the door of the Elffuss Kids app (door.js): for the parent, before the device is a child's ---------- */
+html.kids-puerta, html.kids-puerta body { background: #7fb35a; overflow: hidden; }
+html.kids-puerta body > *:not(#kids):not(#link-sheet):not(svg) { display: none !important; }
+html.kids-puerta .link-sheet { z-index: 200; }
+#kids .preparar h1 { margin: 0; font-size: clamp(30px, 5vw, 42px); font-weight: 900; }
+#kids .puerta-caja { width: min(90vw, 560px); }
+#kids .puerta-caja .sub { color: var(--tinta-2); }
+#kids .puerta-caja .padres p { text-wrap: pretty; }
+#kids .puerta-caja .padres .nota { font-weight: 700; color: var(--tinta); }
+
 /* ---------- the parents' pause: the adult chat, with a way back ---------- */
 .kids-back { position: fixed; z-index: 70; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 112px); translate: -50% 0; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border: 0; border-radius: 999px; background: #ffd43d; color: #4a3200; font: 800 17px/1 "Grandstander", ui-rounded, system-ui, sans-serif; box-shadow: 0 10px 24px rgba(0, 0, 0, .3); cursor: pointer; }
 .kids-back[hidden] { display: none; }

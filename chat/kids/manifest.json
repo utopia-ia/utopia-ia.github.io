@@ -1,0 +1,17 @@
+{
+  "name": "Elffuss Kids",
+  "short_name": "Elffuss Kids",
+  "description": "Elffuss for children: talk with Fus, draw and keep their things, under the rules a parent sets on their Central.",
+  "id": "./",
+  "start_url": "../../?kids=1",
+  "scope": "../../",
+  "display": "standalone",
+  "lang": "es",
+  "background_color": "#7fb35a",
+  "theme_color": "#7fb35a",
+  "icons": [
+    { "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

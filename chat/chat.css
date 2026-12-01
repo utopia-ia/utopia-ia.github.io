@@ -886,3 +886,6 @@ button.sheet-central { width: 100%; margin: 0 0 var(--ef-s2); border: 0; backgro
 /* Elffuss Kids: the chat stays out of sight from the first paint on a child's device (kids/kids.css does the rest). */
 html.kids #app { display: none; }
 html.kids, html.kids body { background: #7fb35a; }
+/* The Elffuss Kids app (?kids=1) on a device that is not a child's yet: its door, never the adult chat behind it. */
+html.kids-puerta #app { display: none; }
+html.kids-puerta, html.kids-puerta body { background: #7fb35a; }

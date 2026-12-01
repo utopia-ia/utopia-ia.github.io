@@ -16,4 +16,22 @@
   try { if (/"on":true/.test(localStorage.getItem('elffuss.kids') || '')) d.className += ' kids'; } catch (e) {}
   if (l === 'es') document.title = 'Elffuss · Chatea con una IA que corre en tu navegador';
   if (q === 'es') { var c = document.querySelector('link[rel="canonical"]'); if (c) c.href = 'https://elffuss.com/?lang=es'; }
+  // The Elffuss Kids app (kids.elffuss.com → /?kids=1): its own name and icon, so «Add to Home Screen» makes the
+  // children's app, and its door from the first paint (chat/kids/door.js) unless this device is already a child's.
+  var k = null;
+  try { k = new URLSearchParams(location.search).get('kids'); } catch (e) {}
+  if (k === '1') {
+    if (!/(^|\s)kids(\s|$)/.test(d.className)) d.className += ' kids-puerta';
+    document.title = 'Elffuss Kids';
+    var swap = function () {
+      var m = document.querySelector('link[rel="manifest"]'); if (m && m.getAttribute('href') !== 'chat/kids/manifest.json') m.setAttribute('href', 'chat/kids/manifest.json');
+      var a = document.querySelector('link[rel="apple-touch-icon"]'); if (a) a.setAttribute('href', 'chat/kids/img/icon-180.png');
+      var t = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (t) t.setAttribute('content', 'Elffuss Kids');
+      var h = document.querySelector('meta[name="theme-color"]'); if (h) h.setAttribute('content', '#7fb35a');
+    };
+    // The head is still being parsed: change each tag as it arrives, before the browser reads it.
+    var mo = new MutationObserver(swap);
+    mo.observe(d, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', function () { swap(); mo.disconnect(); });
+  }
 })();

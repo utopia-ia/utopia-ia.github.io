@@ -47,6 +47,9 @@ import * as feedback from './feedback.js';
 import * as linkTaint from './link/taint.js';
 
 const $ = (id) => document.getElementById(id);
+// The Elffuss Kids app (kids.elffuss.com → /?kids=1, chat/kids/manifest.json): kids mode, or its door until the Central
+// gives this device to a child (see the end of this file).
+const kidsApp = (() => { try { return new URLSearchParams(location.search).get('kids') === '1'; } catch { return false; } })();
 
 offerInstall();
 
@@ -3451,7 +3454,7 @@ function applyLang(value) {
   lang = value;
   root.lang = value;
   memory.setLang(value);
-  document.title = t('title');
+  document.title = kidsApp ? 'Elffuss Kids' : t('title');
   for (const b of document.querySelectorAll('[data-set-lang]')) b.setAttribute('aria-pressed', String(b.dataset.setLang === value));
   for (const el of document.querySelectorAll(`[data-aria-${value}]`)) el.setAttribute('aria-label', el.getAttribute(`data-aria-${value}`));
   for (const el of document.querySelectorAll(`[data-ph-${value}]`)) el.setAttribute('placeholder', el.getAttribute(`data-ph-${value}`));
@@ -4002,6 +4005,7 @@ function kidsEnv(state) {
 }
 async function kidsOn(s) {
   kidsKeep(s);
+  kidsDoorHide();
   if (kidsAdult) return;                      // the parents' pause: kids mode comes back when it ends
   kidsCss();
   document.documentElement.classList.add('kids');
@@ -4022,6 +4026,30 @@ function kidsOff() {
   document.getElementById('kids-back')?.remove();
   const app = document.getElementById('app');
   if (app) app.inert = false;
+  kidsDoorShow();                             // the Elffuss Kids app goes back to its door
+}
+// The door of the Elffuss Kids app (kids/door.js), for the parent: connect to the Central, then «Dárselo a…» there.
+let kidsDoor = null;
+async function kidsDoorShow() {
+  if (!kidsApp || !linkOn || kids || kidsCached()) return;
+  document.documentElement.classList.add('kids-puerta');
+  kidsCss();
+  const app = document.getElementById('app');
+  if (app) app.inert = true;
+  if (kidsDoor) return kidsDoor.refresh();
+  const mod = await import('./kids/door.js');
+  if (kidsDoor || kids || kidsCached()) return;
+  kidsDoor = mod.mountDoor({
+    installed: isInstalled,
+    central: () => link?.status.hub || null,
+    paired: () => { try { return localStorage.getItem(LINK_FLAG) === '1'; } catch { return false; } },
+    connect: () => openLinkSheet(),
+  });
+}
+function kidsDoorHide() {
+  kidsDoor?.destroy();
+  kidsDoor = null;
+  document.documentElement.classList.remove('kids-puerta');
 }
 function kidsToAdult() {
   if (!kids || !kidsMod) return;
@@ -4053,11 +4081,16 @@ function kidsLinkEvent(e) {
     return;
   }
   kids?.refresh();
+  kidsDoor?.refresh();
 }
 const kidsAtBoot = linkOn ? kidsCached() : null;
 if (kidsAtBoot) {
   kidsOn(kidsAtBoot).catch((e) => console.warn('[chat] kids mode did not start', e));
   ensureLink().catch(() => {});
+} else if (kidsApp && linkOn) {
+  kidsDoorShow().catch((e) => { kidsDoorHide(); console.warn('[chat] the kids door did not open', e); });
+} else {
+  document.documentElement.classList.remove('kids-puerta');   // no Link here (?link=0, a copy): the chat as usual
 }
 
 boot().catch(showBootError);
