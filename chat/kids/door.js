@@ -12,6 +12,10 @@
 //   connected       what is left is at the Central: «Dárselo a…» next to this device; «Aceptar» then appears here.
 //
 // When the Central gives the device to a child, kids mode takes over (chat.js); when it takes it back, the door returns.
+//
+// Without a Central (owner, 2026-12-01): on a device that can run the models itself (a graphics card the chat can use),
+// «Usar solo en este aparato» sets it up here (solo.js). On an iPad only once installed: the Home Screen app keeps its
+// own storage, so rules set in a Safari tab would not be there.
 
 const img = (name) => new URL(`img/${name}.webp`, import.meta.url).href;
 
@@ -27,10 +31,17 @@ export function installHow() {
   return 'En Chrome o Edge, pulsa el icono de instalar de la barra de direcciones. Después, ábrela desde su icono.';
 }
 
+/** Whether «Usar solo en este aparato» is offered: models that run here, and (iPad, iPhone) the installed app. */
+export function soloOffered({ installed, deviceCan }) {
+  return !!deviceCan && (!ios() || !!installed);
+}
+
 /**
- * @param {{ installed: () => boolean, central: () => ({ name?: string } | null), paired: () => boolean, connect: () => void }} env
+ * @param {{ installed: () => boolean, central: () => ({ name?: string } | null), paired: () => boolean, connect: () => void,
+ *           soloCan?: () => boolean, solo?: () => void }} env
  *   central()  the Central this device is connected to now (Link status), or null; paired(): it was paired before
  *   connect()  opens the Link sheet: the scanner, or the panel once paired
+ *   soloCan()  this device can run Fus by itself (soloOffered); solo() opens its setup
  */
 export function mountDoor(env) {
   const root = document.createElement('div');
@@ -43,7 +54,7 @@ export function mountDoor(env) {
   <div class="preparar puerta-caja">
     <img src="${img('fus-habla')}" alt="">
     <h1 id="kids-puerta-t" tabindex="-1">Elffuss Kids</h1>
-    <p class="sub">Hablar con Fus, dibujar y guardar sus cosas, con las normas que pones tú en tu Central.</p>
+    <p class="sub">Hablar con Fus, dibujar y guardar sus cosas, con las normas que pones tú.</p>
     <div class="padres">
       <p id="kids-puerta-txt"></p>
       <p class="nota" id="kids-puerta-nota" hidden></p>
@@ -52,12 +63,17 @@ export function mountDoor(env) {
       <button class="pildora amarillo" id="kids-puerta-conectar" type="button" hidden><span>Conectar con tu Central</span></button>
       <button class="pildora" id="kids-puerta-central" type="button" hidden><span>Tu Central</span></button>
     </div>
+    <div class="padres puerta-solo" id="kids-puerta-solo-caja" hidden>
+      <p>¿Sin Central? Este aparato puede con Fus: oye, habla y dibuja aquí mismo.</p>
+      <button class="pildora" id="kids-puerta-solo" type="button"><span>Usar solo en este aparato</span></button>
+    </div>
   </div>
 </section>`;
   document.body.append(root);
   const $ = (id) => root.querySelector(`#${id}`);
   $('kids-puerta-conectar').addEventListener('click', () => env.connect());
   $('kids-puerta-central').addEventListener('click', () => env.connect());
+  $('kids-puerta-solo').addEventListener('click', () => env.solo?.());
 
   function paint() {
     const txt = $('kids-puerta-txt'), nota = $('kids-puerta-nota');
@@ -69,6 +85,7 @@ export function mountDoor(env) {
     root.dataset.paso = step;
     $('kids-puerta-conectar').hidden = step !== 'conectar';
     $('kids-puerta-central').hidden = step !== 'conectada';
+    $('kids-puerta-solo-caja').hidden = step === 'conectada' || !env.soloCan?.();
     nota.hidden = step !== 'instalar';
     if (step === 'instalar') {
       txt.textContent = 'Para conectarla con tu Central, tiene que estar instalada como app.';

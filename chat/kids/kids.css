@@ -326,6 +326,68 @@ html.kids-puerta .link-sheet { z-index: 200; }
 #kids .puerta-caja .padres p { text-wrap: pretty; }
 #kids .puerta-caja .padres .nota { font-weight: 700; color: var(--tinta); }
 
+/* ---------- without a Central (solo.js): the parent's setup, «Preparar», the keypad and its menu ---------- */
+#kids .puerta-solo { justify-items: center; text-align: center; }
+#kids .puerta-solo p { text-wrap: balance; }
+#kids .kids-solo { z-index: 30; }
+#kids .solo-hoja { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; padding: calc(env(safe-area-inset-top, 0px) + 24px) 16px calc(env(safe-area-inset-bottom, 0px) + 32px); }
+#kids .preparar.solo-caja { position: relative; left: auto; top: auto; translate: none; margin: 0 auto; width: min(100%, 640px); gap: 16px; }
+#kids .solo-caja .solo-fus { height: 110px; }
+#kids .solo-caja .sub { color: var(--tinta-2); text-wrap: pretty; }
+#kids .solo-prueba { justify-items: center; text-align: center; }
+#kids .solo-grupo { display: grid; gap: 10px; width: 100%; min-width: 0; margin: 0; padding: 16px 18px 20px; border-radius: 22px; background: #f3ecd8; text-align: left; }
+#kids .solo-grupo h2 { margin: 0 0 2px; font-size: clamp(21px, 3.2vw, 25px); font-weight: 900; color: var(--tinta); }
+#kids .solo-prueba .pildora { font-size: clamp(19px, 2.9vw, 25px); line-height: 1.15; padding-block: 10px; text-wrap: balance; }
+/* a grown-up's trial has no name: the animal alone, round */
+#kids .yo:has(#kids-name:empty) { padding-right: 6px; }
+#kids .solo-grupo .k-label, #kids .solo-grupo label { margin: 6px 0 0; font-size: clamp(16px, 2.3vw, 18px); font-weight: 700; color: var(--tinta-2); }
+#kids .solo-grupo .nota { margin: 0; font-size: clamp(16px, 2.3vw, 18px); font-weight: 600; color: var(--tinta-2); text-wrap: pretty; }
+#kids .solo-grupo input[type=text], #kids .solo-grupo input[type=password], #kids .solo-grupo input[type=time] {
+  min-height: 60px; padding: 0 16px; border: 2px solid rgb(var(--sombra) / .2); border-radius: 16px; background: var(--papel);
+  color: var(--tinta); font: 800 clamp(19px, 2.8vw, 22px) var(--fuente);
+}
+#kids .solo-grupo input:focus-visible { outline: 4px solid var(--sol); outline-offset: 2px; }
+#kids .solo-grupo input[type=text] { width: 100%; }
+#kids .solo-opciones { display: flex; flex-wrap: wrap; gap: 10px; }
+#kids .solo-opcion { margin: 0 !important; cursor: pointer; }
+#kids .solo-opcion input, #kids .solo-animal input { position: absolute; opacity: 0; pointer-events: none; }
+#kids .solo-opcion span {
+  display: inline-flex; align-items: center; min-height: 60px; padding: 0 20px; border-radius: 999px; background: var(--papel);
+  color: var(--tinta); font-weight: 800; font-size: clamp(17px, 2.4vw, 20px); box-shadow: 0 4px 10px rgb(var(--sombra) / .15), inset 0 -4px 0 rgb(var(--sombra) / .07);
+}
+#kids .solo-opcion:has(input:checked) span { background: #44613a; color: var(--papel); box-shadow: 0 4px 10px rgb(var(--sombra) / .25); }
+#kids .solo-opcion:has(input:focus-visible) span, #kids .solo-animal:has(input:focus-visible) { outline: 4px solid var(--sol); outline-offset: 2px; }
+#kids .solo-animales { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+#kids .solo-animal { position: relative; display: grid; justify-items: center; gap: 4px; margin: 0 !important; padding: 8px 4px 6px; border-radius: 18px; background: var(--papel); cursor: pointer; color: var(--tinta-2); font-size: 15px; font-weight: 700; }
+#kids .solo-animal img { width: 60px; height: 60px; border-radius: 50%; object-fit: cover; object-position: 50% 30%; background: #f6e2c8; }
+#kids .solo-animal:has(input:checked) { background: #44613a; color: var(--papel); }
+#kids .solo-horas, #kids .solo-codigos { display: grid; grid-template-columns: max-content max-content; justify-content: start; align-items: center; gap: 10px 14px; }
+#kids .solo-horas label, #kids .solo-codigos label { margin: 0; }
+#kids .solo-codigos input { width: 9.5em; letter-spacing: .3em; }
+#kids .solo-caja .solo-error { margin: 0; width: 100%; padding: 12px 16px; border-radius: 16px; background: #fde4dc; color: #8a2a17; font-weight: 800; font-size: clamp(17px, 2.4vw, 20px); text-align: left; }
+#kids .solo-caja .solo-error[hidden] { display: none; }
+#kids .solo-capa { z-index: 40; }
+#kids .solo-teclado, #kids .solo-menu { gap: 16px; }
+#kids .solo-teclado > p:first-child, #kids .solo-menu > p:first-child { font-size: clamp(24px, 3.8vw, 30px); font-weight: 900; }
+#kids .solo-puntos { display: flex; gap: 14px; }
+#kids .solo-puntos i { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--tinta); }
+#kids .solo-puntos i.lleno { background: var(--tinta); }
+#kids .solo-puntos.mal { animation: k-no .4s ease-in-out; }
+@keyframes k-no { 20%, 60% { translate: -10px 0; } 40%, 80% { translate: 10px 0; } }
+#kids .solo-aviso { min-height: 1.3em; margin: 0; font-size: clamp(17px, 2.4vw, 20px) !important; font-weight: 700 !important; color: #8a2a17; }
+#kids .solo-teclas { display: grid; grid-template-columns: repeat(3, 76px); gap: 12px 18px; }
+#kids .solo-teclas button { width: 76px; height: 76px; border-radius: 50%; background: #f3ecd8; font-size: 30px; font-weight: 800; box-shadow: inset 0 -4px 0 rgb(var(--sombra) / .1); }
+#kids .solo-teclas button:active { background: #e6dcc0; }
+#kids .solo-menu .pildora { width: 100%; }
+#kids .solo-menu .nota { margin: 0; font-size: clamp(16px, 2.3vw, 18px); font-weight: 600; color: var(--tinta-2); text-wrap: balance; }
+#kids .salir-prueba { min-height: 64px; padding: 0 22px 0 10px; gap: 10px; font-size: clamp(18px, 2.6vw, 22px); }
+@media (max-aspect-ratio: 3/5) {
+  #kids .salir-prueba { padding: 0 9px; }
+  #kids .salir-prueba .largo { display: none; }
+  #kids .solo-animales { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #kids .solo-grupo { padding-inline: 14px; }
+}
+
 /* ---------- the parents' pause: the adult chat, with a way back ---------- */
 .kids-back { position: fixed; z-index: 70; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 112px); translate: -50% 0; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border: 0; border-radius: 999px; background: #ffd43d; color: #4a3200; font: 800 17px/1 "Grandstander", ui-rounded, system-ui, sans-serif; box-shadow: 0 10px 24px rgba(0, 0, 0, .3); cursor: pointer; }
 .kids-back[hidden] { display: none; }

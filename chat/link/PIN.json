@@ -2,7 +2,7 @@
   "schema": "elffuss-home/link-pin@1",
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show); node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "72ce2ba11a40b36b67a2a535eb381ed3b2f0734d",
+  "commit": "63fffb4e87c4897b879cc034e9866e4160cdb637",
   "files": [
     {
       "from": "client/link-client.js",
@@ -40,9 +40,19 @@
       "sha256": "2285cfc612c709f6989b73dc5a9733fe3c0487911583f69fdc96c23e64a6d5ad"
     },
     {
+      "from": "core/kids-schedule.js",
+      "to": "core/kids-schedule.js",
+      "sha256": "6591876a0836ad3156c25e246d11052ece40a4b7df9bd5fa5f29eba6a44c97c5"
+    },
+    {
       "from": "proto/kids-data/filter-es.starter.txt",
       "to": "proto/kids-data/filter-es.starter.txt",
       "sha256": "facb2a20d90e9b35309eb375641bb0c3a12f5464b129ad8c750ddc9231ef5743"
+    },
+    {
+      "from": "proto/kids-data/filter-es-dibujo.starter.txt",
+      "to": "proto/kids-data/filter-es-dibujo.starter.txt",
+      "sha256": "4cd7218b664b4fe16b6282b36c620b5e1174f4f219110c753b06d3295443aee9"
     }
   ]
 }

@@ -3894,6 +3894,10 @@ async function boot() {
     // Whatever happened above, a turn never waits forever for the start, and the voice control appears.
     markDetected(); markChecked();
     if (device.ok) startVoice();
+    // Elffuss Kids: now it is known whether this device can run Fus by itself (the door's «Usar solo en este
+    // aparato», what sleeps on the clearing).
+    kidsDoor?.refresh();
+    kids?.refresh();
   }
 }
 
@@ -3952,17 +3956,22 @@ async function kidsLocalLoad() {
   if (!kidsLocalKit) {
     kidsLocalKit = (async () => {
       const [kf, kp] = await Promise.all([import('./link/proto/kids-filter.js'), import('./link/proto/kids-prompts.js')]);
-      const bytes = new Uint8Array(await (await fetch(new URL('./link/proto/kids-data/filter-es.starter.txt', import.meta.url))).arrayBuffer());
+      const list = async (f) => new Uint8Array(await (await fetch(new URL(`./link/proto/kids-data/${f}`, import.meta.url))).arrayBuffer());
+      const bytes = await list('filter-es.starter.txt');
       const h = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
       const sha = btoa(String.fromCharCode(...h)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      return { ...kf, ...kp, filter: kf.makeFilter(bytes), sha };
+      // The extra list for pictures (words a child may talk about but a picture must not show): without a Central,
+      // this device checks a drawing's words against both, as the Central does.
+      const pictures = await list('filter-es-dibujo.starter.txt').then((b) => kf.makeFilter(b), () => null);
+      return { ...kf, ...kp, filter: kf.makeFilter(bytes), pictureFilter: pictures, sha };
     })().catch(() => null);
   }
   return kidsLocalKit;
 }
 let kidsKit = null;
 function kidsEnv(state) {
-  kidsLocalLoad().then((k) => { kidsKit = k; });
+  // Once the prompts and the word lists are here, what this device can answer by itself may wake on the clearing.
+  kidsLocalLoad().then((k) => { kidsKit = k; kids?.refresh(); });
   return {
     state,
     link: () => link,
@@ -3985,7 +3994,9 @@ function kidsEnv(state) {
       },
     },
     kidsLocal: () => {
-      const st = kidsCached() || state;
+      // Without a Central the rules are this device's own (kids/solo-rules.js), and so is the word list.
+      const st = kidsSolo ? { state: 'valid', offline: { local_model: true }, filterSha256: kidsKit?.sha, child: kidsSolo.trial ? { age_band: '6-8' } : kidsSolo.rules.child }
+        : (kidsCached() || state);
       if (!kidsKit || st.state !== 'valid' || !st.offline?.local_model || st.filterSha256 !== kidsKit.sha) return null;
       const band = st.child?.age_band || '6-8';
       const prompt = kidsKit.KIDS_PROMPTS[`kids-es-${band}@1`]?.text;
@@ -4004,7 +4015,13 @@ function kidsEnv(state) {
   };
 }
 async function kidsOn(s) {
+  // A Central takes the device over: its rules replace the ones set here; «Mis cosas» stays (kids-store.js is one
+  // store for both).
+  if (kidsSolo) await soloStop();
   kidsKeep(s);
+  return kidsMount(s);
+}
+async function kidsMount(s, solo = null) {
   kidsDoorHide();
   if (kidsAdult) return;                      // the parents' pause: kids mode comes back when it ends
   kidsCss();
@@ -4014,7 +4031,7 @@ async function kidsOn(s) {
   if (kids) return kids.update(s);
   kidsMod ||= await import('./kids/kids.js');
   if (kids) return kids.update(s);
-  kids = kidsMod.mountKids(kidsEnv(s));
+  kids = kidsMod.mountKids({ ...kidsEnv(s), ...(solo ? { solo, openExit: () => soloExit() } : {}) });
 }
 function kidsOff() {
   kidsKeep(null);
@@ -4031,19 +4048,21 @@ function kidsOff() {
 // The door of the Elffuss Kids app (kids/door.js), for the parent: connect to the Central, then «Dárselo a…» there.
 let kidsDoor = null;
 async function kidsDoorShow() {
-  if (!kidsApp || !linkOn || kids || kidsCached()) return;
+  if (!kidsApp || !linkOn || kids || kidsCached() || kidsSolo) return;
   document.documentElement.classList.add('kids-puerta');
   kidsCss();
   const app = document.getElementById('app');
   if (app) app.inert = true;
   if (kidsDoor) return kidsDoor.refresh();
   const mod = await import('./kids/door.js');
-  if (kidsDoor || kids || kidsCached()) return;
+  if (kidsDoor || kids || kidsCached() || kidsSolo) return;
   kidsDoor = mod.mountDoor({
     installed: isInstalled,
     central: () => link?.status.hub || null,
     paired: () => { try { return localStorage.getItem(LINK_FLAG) === '1'; } catch { return false; } },
     connect: () => openLinkSheet(),
+    soloCan: () => mod.soloOffered({ installed: isInstalled(), deviceCan: soloDeviceCan() }),
+    solo: () => soloSetup().catch((e) => { console.warn('[chat] kids: the setup did not open', e); kidsDoorShow(); }),
   });
 }
 function kidsDoorHide() {
@@ -4067,7 +4086,9 @@ function kidsToAdult() {
   } });
 }
 function kidsLinkEvent(e) {
-  if (e.type === 'kids') return e.on ? kidsOn(e) : (!e.unknown && (kids || kidsCached()) ? kidsOff() : null);
+  // «Not a child's device» from the frame says nothing about kids mode without a Central: only a Central that gives
+  // the device to a child (on: true) ends it.
+  if (e.type === 'kids') return e.on ? kidsOn(e) : (!e.unknown && !kidsSolo && (kids || kidsCached()) ? kidsOff() : null);
   if (e.type === 'kids-exit') {
     document.getElementById('link-sheet')?.classList.remove('open');
     if (e.ok) kidsToAdult();
@@ -4083,10 +4104,300 @@ function kidsLinkEvent(e) {
   kids?.refresh();
   kidsDoor?.refresh();
 }
+// ---------- Elffuss Kids on this device alone (kids/solo-rules.js, kids/solo.js) ----------
+// Owner, 2026-12-01: without a Central, on a device that can run the models itself; and if it is connected to a
+// Central later, nothing the child made is lost. Only in the Elffuss Kids app (?kids=1): elffuss.com in the same
+// browser stays the adult chat. The parent's rules live in this browser under a 6-digit code; Fus talks with the
+// chat's own model and draws with the picture maker of media-tools.js. A Central that takes the device over replaces
+// the rules (kidsOn); «Mis cosas» is one store for both.
+const KIDS_SOLO_KEY = 'elffuss.kids.solo';
+let kidsSolo = null;                         // { rules, trial, draw } while this mode is on
+let soloMods = null, soloR = null;
+function soloLoad() {
+  soloMods ||= Promise.all([import('./kids/solo-rules.js'), import('./kids/solo.js'), import('./kids/kids-store.js')])
+    .then(([rules, ui, store]) => (soloR = rules, { rules, ui, store }));
+  soloMods.catch(() => { soloMods = null; });
+  return soloMods;
+}
+const soloSaved = () => { try { return !!localStorage.getItem(KIDS_SOLO_KEY); } catch { return false; } };
+const soloDeviceCan = () => device.ok === true && !device.cpu;
+const soloPaired = () => { try { return localStorage.getItem(LINK_FLAG) === '1'; } catch { return false; } };
+function soloRoot() {
+  document.getElementById('kids')?.remove();
+  const root = document.createElement('div');
+  root.id = 'kids';
+  root.className = 'puerta';
+  root.setAttribute('lang', 'es');
+  document.body.append(root);
+  return root;
+}
+const soloStorageOk = () => { try { localStorage.setItem(`${KIDS_SOLO_KEY}.t`, '1'); localStorage.removeItem(`${KIDS_SOLO_KEY}.t`); return true; } catch { return false; } };
+
+/** From the door: who it is for, the hours, the code; or a grown-up's trial. */
+async function soloSetup() {
+  const { rules: R, ui } = await soloLoad();
+  kidsDoorHide();
+  document.documentElement.classList.add('kids-puerta');
+  kidsCss();
+  const root = soloRoot();
+  const scr = ui.setupScreen({
+    onBack: () => { root.remove(); kidsDoorShow(); },
+    onTrial: () => { root.remove(); soloPrepare({ trial: true }); },
+    onSave: async ({ rules, code }) => {
+      if (!soloStorageOk()) return false;
+      const full = { ...rules, code: await R.sealCode(code) };
+      root.remove();
+      soloPrepare({ rules: full });
+      return true;
+    },
+  });
+  root.append(scr.el);
+  scr.focus();
+}
+
+/** What is still to download here: { chat, voice, draw, drawFits, bytes }. Nothing is downloaded to know. */
+async function soloNeed() {
+  for (let i = 0; i < 100 && modelState === 'checking'; i++) await new Promise((r) => setTimeout(r, 100));
+  const chat = modelState === 'missing' ? (model()?.bytes || 0) : 0;
+  let voice = 0;
+  try {
+    const mod = await media.voiceKit.asr(); const e = await media.voiceKit.env();
+    const est = await mod.SpeechToText.estimate({ store: e.store });
+    voice = est.fits ? (est.missingBytes ?? est.downloadBytes ?? 0) : 0;
+  } catch { /* it cannot hear here: Preguntar's topics still work */ }
+  let draw = 0, drawFits = false;
+  try {
+    const mod = await media.voiceKit.module('text-to-image'); const e = await media.voiceKit.env();
+    const est = await mod.TextToImage.estimate({ store: e.store });
+    drawFits = !!est.fits;
+    draw = drawFits ? (est.missingBytes ?? est.downloadBytes ?? 0) : 0;
+  } catch { drawFits = false; }
+  return { chat, voice, draw, drawFits, bytes: chat + voice + draw };
+}
+
+const pctOf = (p) => {
+  if (p && typeof p === 'object') return Number.isFinite(p.pct) ? p.pct : p.total ? (100 * p.loaded) / p.total : NaN;
+  const m = /(\d+(?:[.,]\d+)?)\s*%/.exec(String(p ?? ''));
+  return m ? Number(m[1].replace(',', '.')) : NaN;
+};
+
+/** The parent's «Preparar»: the chat model, Whisper and the picture maker, each once; then kids mode. */
+async function soloPrepare({ rules = null, trial = false }) {
+  const { ui } = await soloLoad();
+  const need = await soloNeed();
+  const start = () => soloStart({ rules, trial, draw: need.drawFits });
+  if (!need.bytes) return start();
+  const root = soloRoot();
+  const scr = ui.prepareScreen({
+    need: { bytes: need.bytes, draw: need.drawFits },
+    onBack: () => { root.remove(); kidsDoorShow(); },
+    onPrepare: async (progress) => {
+      const steps = [need.chat && 'chat', need.voice && 'voice', need.draw && 'draw'].filter(Boolean);
+      const of = steps.length;
+      const WHAT = { chat: 'Guardando lo que necesita para hablar', voice: 'Guardando lo que necesita para oír', draw: 'Fus prueba sus pinceles' };
+      kidsAsr.allow = true;                   // the parent said yes: these downloads ask nothing else
+      try {
+        for (const [i, s] of steps.entries()) {
+          const tell = (p) => progress({ step: i + 1, of, what: WHAT[s], pct: pctOf(p) });
+          tell(null);
+          if (s === 'chat') await prefetchChatModel(tell);
+          else if (s === 'voice') {
+            const r = await media.transcribe(new Float32Array(16000), { language: 'es', lang: 'es', onProgress: tell });
+            if (r?.error != null || r?.reason) return false;
+          } else await soloDraw({ prompt: 'un zorrito que saluda en un claro del bosque', onProgress: tell });
+        }
+      } catch (e) {
+        console.warn('[chat] kids: preparing this device', e);
+        return false;
+      } finally {
+        kidsAsr.allow = false;
+      }
+      root.remove();
+      start();
+      return true;
+    },
+  });
+  root.append(scr.el);
+  scr.focus();
+}
+
+/** Kids mode on this device's rules (or a grown-up's trial: nothing kept). */
+async function soloStart({ rules = null, trial = false, draw = true }) {
+  const { rules: R, store } = await soloLoad();
+  if (!trial) {
+    rules = { ...rules, tools: { ...rules.tools, dibujar: rules.tools.dibujar !== false && draw } };
+    if (!R.save(rules)) console.warn('[chat] kids: the rules could not be kept in this browser');
+  }
+  store.memoryOnly(trial);
+  kidsSolo = { rules, trial, draw };
+  const s = R.kidsState(rules, { trial });
+  if (trial) s.tools.dibujar = draw;
+  await kidsMount(s, soloEnv());
+  if (soloPaired()) ensureLink().catch(() => {});   // a Central's «Dárselo a…» can still reach this device
+}
+
+/** Back after a reload: the rules kept here. */
+async function soloResume() {
+  const { rules: R } = await soloLoad();
+  const rules = R.load();
+  if (!rules) return kidsDoorShow();
+  return soloStart({ rules, draw: true });
+}
+
+/** Out of this mode. The rules go unless `keepRules`; «Mis cosas» always stays (a trial's lived in memory only). */
+async function soloStop({ keepRules = false } = {}) {
+  const was = kidsSolo;
+  kidsSolo = null;
+  if (!was) return;
+  const { rules: R, store } = await soloLoad();
+  if (!keepRules && !was.trial) R.clear();
+  store.memoryOnly(false);
+  kids?.destroy();
+  kids = null;
+  document.documentElement.classList.remove('kids');
+  const app = document.getElementById('app');
+  if (app) app.inert = false;
+}
+
+/** Hours, time a day (not in a trial) and the word lists, as the Central checks them. */
+function soloCheck(tool, text, picture = false) {
+  if (!kidsSolo || !soloR) return { code: 'policy' };
+  if (!kidsSolo.trial) {
+    const g = soloR.gate(kidsSolo.rules);
+    if (g) return g;
+  }
+  if (text == null) return null;
+  if (!kidsKit?.filter) return { code: tool === 'dibujar' ? 'unavailable' : 'sin-modelo' };
+  if (kidsKit.filter.check(text) || (picture && kidsKit.pictureFilter?.check(text))) return { code: 'filtered' };
+  return null;
+}
+
+/**
+ * A picture by this device's picture maker (the SDK's TextToImage, as media-tools.js runs it: the chat model steps
+ * aside, the task, dispose(), the model back), in the kids style around the child's words (the Central's
+ * kidsImagePrompt). It never enters the adult chat's media store: the bytes go to «Mis cosas» (kids-store.js keeps
+ * them as an ArrayBuffer; WebKit refuses Blobs in IndexedDB in private sessions). A child is never asked to download:
+ * only the parent's «Preparar» may (kidsAsr.allow). → { png: ArrayBuffer }
+ */
+async function soloDraw({ prompt, seed = null, signal, onProgress = () => {} }) {
+  const kit = await kidsLocalLoad();
+  const full = kit?.kidsImagePrompt ? kit.kidsImagePrompt(prompt) : prompt;
+  const no = (code) => Object.assign(new Error(code), { code });
+  let mod, e;
+  try { mod = await media.voiceKit.module('text-to-image'); e = await media.voiceKit.env(); } catch { throw no('unavailable'); }
+  const est = await mod.TextToImage.estimate({ store: e.store }).catch(() => ({ fits: false }));
+  if (!est.fits) throw no('unavailable');
+  if ((est.missingBytes ?? est.downloadBytes ?? 0) > 0 && !kidsAsr.allow) throw no('unavailable');
+  const llmWasUp = modelState === 'ready' || modelState === 'loading';
+  await unloadLlm();
+  const task = new mod.TextToImage({ store: e.store, runtime: e.runtime, onProgress: (p) => {
+    try { onProgress(p?.status === 'running' && p.steps ? { pct: (100 * p.step) / p.steps } : p?.total ? { pct: (100 * p.loaded) / p.total } : null); } catch { /* painting */ }
+  } });
+  try {
+    const out = await task.generate({ prompt: full, aspect: '1:1', ...(seed != null ? { seed } : {}) }, { signal });
+    return { png: await out.blob.arrayBuffer() };
+  } catch (err) {
+    if (signal?.aborted || err?.code === 'aborted' || err?.name === 'AbortError') throw Object.assign(new Error('stopped'), { name: 'AbortError' });
+    throw no('failed');
+  } finally {
+    try { await task.dispose(); } catch { /* releasing */ }
+    if (llmWasUp && device.ok) loadEngine().catch(() => { /* the next answer loads it */ });
+  }
+}
+
+function soloEnv() {
+  return {
+    get trial() { return !!kidsSolo?.trial; },
+    check: soloCheck,
+    touch: () => { if (kidsSolo?.rules && !kidsSolo.trial) soloR?.touch(kidsSolo.rules); },
+    canDraw: () => !!kidsSolo?.draw && soloDeviceCan(),
+    draw: ({ onProgress, ...o }) => soloDraw({ ...o, onProgress: (p) => { const pct = pctOf(p); if (Number.isFinite(pct)) onProgress?.({ step: pct, steps: 100 }); } }),
+    exitTrial: () => soloStop().then(() => kidsDoorShow()),
+  };
+}
+
+/** The lock, without a Central: the code typed here, then what a grown-up can do. */
+async function soloExit() {
+  const { rules: R, ui } = await soloLoad();
+  const root = kids?.root;
+  if (!root || !kidsSolo?.rules) return;
+  let pad = null, menu = null;
+  const close = () => { pad?.destroy(); menu?.destroy(); pad = menu = null; };
+  pad = ui.codePad({
+    check: async (code) => {
+      const wait = R.waitMs();
+      if (wait) return { wait };
+      if (await R.codeMatches(code, kidsSolo.rules.code)) { R.rightCode(); return 'ok'; }
+      const w = R.wrongCode();
+      return w ? { wait: w } : 'wrong';
+    },
+    onBack: close,
+    onOk: () => {
+      close();
+      menu = ui.parentsMenu({
+        name: kidsSolo.rules.child.name,
+        onBack: close,
+        onRules: () => { close(); soloEditRules(); },
+        onConnect: () => { close(); soloConnect(); },
+        onLeave: () => { close(); soloStop().then(() => kidsDoorShow()); },
+      });
+      root.append(menu.el);
+      menu.focus();
+    },
+  });
+  root.append(pad.el);
+  pad.focus();
+}
+
+/** «Cambiar las normas»: the same form, filled in; the new rules count at once. */
+async function soloEditRules() {
+  const { rules: R, ui } = await soloLoad();
+  const root = kids?.root;
+  if (!root || !kidsSolo?.rules) return;
+  const scr = ui.setupScreen({
+    rules: kidsSolo.rules,
+    onBack: () => scr.destroy(),
+    onSave: async ({ rules, code }) => {
+      const next = { ...rules, code: code ? await R.sealCode(code) : kidsSolo.rules.code };
+      if (!R.save(next)) return false;
+      kidsSolo.rules = next;
+      scr.destroy();
+      kids?.update(R.kidsState(next));
+      return true;
+    },
+  });
+  root.append(scr.el);
+  scr.focus();
+}
+
+/**
+ * «Conectar con tu Central»: the Link sheet, over the door's look for a moment (kids mode hides the sheet's own close
+ * button). Closed without a Central taking the device, back to Fus; when the Central gives it to a child, kidsOn().
+ */
+function soloConnect() {
+  const html = document.documentElement;
+  kids?.hide();
+  html.classList.remove('kids');
+  html.classList.add('kids-puerta');
+  const sheet = document.getElementById('link-sheet');
+  const obs = new MutationObserver(() => {
+    if (sheet.classList.contains('open')) return;
+    obs.disconnect();
+    html.classList.remove('kids-puerta');
+    if (!kidsSolo || !kids) return;          // a Central took it meanwhile
+    html.classList.add('kids');
+    kids.showAgain();
+  });
+  if (sheet) obs.observe(sheet, { attributes: true, attributeFilter: ['class'] });
+  openLinkSheet();
+}
+
 const kidsAtBoot = linkOn ? kidsCached() : null;
 if (kidsAtBoot) {
   kidsOn(kidsAtBoot).catch((e) => console.warn('[chat] kids mode did not start', e));
   ensureLink().catch(() => {});
+} else if (kidsApp && linkOn && soloSaved()) {
+  soloResume().catch((e) => { console.warn('[chat] kids (this device alone) did not start', e); kidsDoorShow().catch(() => {}); });
 } else if (kidsApp && linkOn) {
   kidsDoorShow().catch((e) => { kidsDoorHide(); console.warn('[chat] the kids door did not open', e); });
 } else {

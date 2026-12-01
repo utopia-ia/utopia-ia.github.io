@@ -17,6 +17,11 @@
 //   Mis cosas  everything made, newest first; a tap opens it; a long press offers the bin with «Sí» and «No».
 //   The lock   small and grey in a corner; held 3 s it opens the parents' keypad, drawn by the Link frame.
 //
+// Without a Central (solo-rules.js, solo.js): the same screens on rules the parent set on this device. Hablar and
+// Preguntar use this device's model, Dibujar its picture maker; the hours, the time a day and the word lists are
+// checked here before each request, the Central's way. In a grown-up's trial nothing is kept and «Salir de la prueba»
+// stands where the lock was.
+//
 // Never: links, downloads, technical words, error codes, requests for personal data. Every fault is «¡Ups!».
 
 import { createKidsVoice, sentenceStream } from './kids-voice.js';
@@ -209,8 +214,10 @@ export function template() {
  *   allowAsr(on)     the parent said «Preparar»: the next Whisper download needs no other question
  *   local            { available(): boolean, turn({system, history, onTok, signal}) → answer text } (no Central)
  *   kidsLocal()      { prompt, gate(onText, onHit), maxChars } for the device's model, or null (rules, list hash)
- *   openExit()       the parents' keypad (Link frame, full screen)
+ *   openExit()       the parents' keypad (Link frame, full screen; without a Central, solo.js's)
  *   onAdult()        the right code was typed: the adult chat, for a while
+ *   solo             without a Central (chat.js): { trial, check(tool, text?, picture?) → null | {code, resume?},
+ *                    touch(), canDraw(), draw({prompt, seed, signal, onProgress}) → {png: ArrayBuffer}, exitTrial() }
  */
 export function mountKids(env) {
   let state = env.state;
@@ -228,7 +235,8 @@ export function mountKids(env) {
 
   // ---------------- screens
   function show(id) {
-    for (const s of root.querySelectorAll('.kids-screen')) s.hidden = s.id !== id;
+    // The parents' screens over the clearing (solo.js) are theirs to close.
+    for (const s of root.querySelectorAll('.kids-screen:not(.kids-solo)')) s.hidden = s.id !== id;
     current = id;
     root.querySelector(`#${id} [tabindex="-1"]`)?.focus({ preventScroll: true });
   }
@@ -258,8 +266,15 @@ export function mountKids(env) {
   const online = () => link()?.status?.status === 'online' && !!link()?.status?.hub?.use_hub;
   const hubModel = () => link()?.status?.hub?.models?.[0] ?? null;
   const tools = () => state.tools || {};
-  const canTalk = () => (online() && !!hubModel()) || (!!env.kidsLocal() && env.local.available());
-  const canDraw = () => online() && !!link()?.status?.hub?.draw;
+  const solo = env.solo || null;
+  const localTalk = () => !!env.kidsLocal() && env.local.available();
+  const canTalk = () => (solo ? localTalk() : (online() && !!hubModel()) || localTalk());
+  const canDraw = () => (solo ? solo.canDraw() : online() && !!link()?.status?.hub?.draw);
+  /** Without a Central, this device says no the way the Central would (hours, time a day, the word lists). */
+  const refused = (tool, text, picture = false) => {
+    const r = solo?.check(tool, text, picture);
+    return r ? Object.assign(new Error(r.code), r) : null;
+  };
   const silence = () => SILENCE_MS[state.child?.age_band] ?? 1300;
 
   async function paintInicio() {
@@ -455,10 +470,12 @@ export function mountKids(env) {
     };
     let filtered = false;
     try {
-      if (online() && hubModel()) {
+      if (!solo && online() && hubModel()) {
         const r = await link().llm({ model: hubModel(), system: '', history: [{ role: 'user', content: q }], tool, maxTokens: 300, reason: false }, { onTok, signal: ctl.signal });
         filtered = !!r.filtered;
       } else {
+        const no = refused(tool, q);
+        if (no) throw no;
         const k = env.kidsLocal();
         if (!k || !env.local.available()) throw Object.assign(new Error('no model'), { code: 'sin-modelo' });
         let gateHit = false;
@@ -478,6 +495,7 @@ export function mountKids(env) {
         }
         gate.end();
         filtered = gateHit;
+        solo?.touch();
       }
       if (turn !== ctl) return;
       for (const s of ss.end()) out.push(s);
@@ -578,14 +596,19 @@ export function mountKids(env) {
     $('kids-paso').textContent = T.pasos[0];
     say(T.pasos[0]);
     try {
-      const r = await link().task({ task: 'text-to-image', prompt: idea.prompt, tool: 'dibujar', seed: Math.floor(Math.random() * 2 ** 31) }, {
-        signal: ctl.signal,
-        onProgress: (p) => {
-          if (turn !== ctl || !p.steps) return;
-          const k = Math.min(T.pasos.length - 1, Math.floor((p.step / p.steps) * T.pasos.length));
-          $('kids-paso').textContent = T.pasos[k];
-        },
-      });
+      const seed = Math.floor(Math.random() * 2 ** 31);
+      const onProgress = (p) => {
+        if (turn !== ctl || !p.steps) return;
+        const k = Math.min(T.pasos.length - 1, Math.floor((p.step / p.steps) * T.pasos.length));
+        $('kids-paso').textContent = T.pasos[k];
+      };
+      let r;
+      if (solo) {
+        const no = refused('dibujar', idea.prompt, true);
+        if (no) throw no;
+        r = await solo.draw({ prompt: idea.prompt, seed, signal: ctl.signal, onProgress });
+        solo.touch();
+      } else r = await link().task({ task: 'text-to-image', prompt: idea.prompt, tool: 'dibujar', seed }, { signal: ctl.signal, onProgress });
       if (turn !== ctl) return;
       const png = new Blob([r.png], { type: 'image/png' });
       const rec = await store.keep({ kind: 'dibujo', png: r.png, idea: idea.label, prompt: idea.prompt });
@@ -753,7 +776,7 @@ export function mountKids(env) {
     // A tap says nothing and does nothing (NOTAS: «Al tocarlo no dice nada»).
     btn.addEventListener('click', (e) => e.preventDefault());
   }
-  root.querySelectorAll('.candado').forEach(lockable);
+  if (!solo?.trial) root.querySelectorAll('.candado').forEach(lockable);
 
   // ---------------- getting ready (with a parent): the listening model, once
   async function prepare() {
@@ -906,6 +929,20 @@ export function mountKids(env) {
     return b;
   }
 
+  // ---------------- without a Central
+  // A grown-up's trial: no lock (there are no rules to guard); where it was, on every screen, the way out.
+  if (solo?.trial) {
+    root.classList.add('prueba');
+    for (const b of root.querySelectorAll('.candado')) {
+      b.className = 'pildora salir-prueba';
+      b.setAttribute('aria-label', 'Salir de la prueba');
+      b.innerHTML = `<span class="disco d-volver">${icon('volver')}</span><span class="largo">Salir de la prueba</span>`;
+      b.addEventListener('click', () => (stopAll(), solo.exitTrial()));
+    }
+  }
+  // Nobody sends new rules when the hours open again or a new day starts: this device looks every half minute.
+  const restWatch = solo ? setInterval(() => current === 'kids-descanso' && !solo.check(null) && home(), 30_000) : 0;
+
   // ---------------- start
   const startup = async () => {
     paintInicio();
@@ -918,7 +955,12 @@ export function mountKids(env) {
   return {
     /** The frame sent the kids state again (rules changed, or the Central came back). */
     update(next) {
+      const hours = JSON.stringify(state?.schedule ?? null);
       state = next;
+      // The parent changed the hours or the time a day at the Central: the rest screen was for the old ones, so back
+      // to Inicio (what the child asks for next is checked against the new ones). Only on a change of the schedule:
+      // the frame sends the state again when the Central comes back, too.
+      if (current === 'kids-descanso' && JSON.stringify(next?.schedule ?? null) !== hours) return home();
       if (current === 'kids-inicio') paintInicio();
     },
     /** The Central came or went: what sleeps may wake. */
@@ -935,8 +977,11 @@ export function mountKids(env) {
     },
     destroy() {
       stopAll();
+      clearInterval(restWatch);
       root.remove();
     },
+    /** The element the parents' screens go into (solo.js), over the clearing. */
+    root,
   };
 }
 

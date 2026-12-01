@@ -15,6 +15,13 @@ const DB = 'elffuss-kids';
 const STORE = 'cosas';
 let dbp = null;
 const mem = new Map();
+// A grown-up trying Elffuss Kids (solo.js «Probarlo sin crear nada»): what is made lives in memory only and goes when
+// the trial ends; the child's own things in IndexedDB are neither shown nor touched meanwhile.
+let memOnly = false;
+export function memoryOnly(on) {
+  memOnly = !!on;
+  mem.clear();
+}
 
 function open() {
   if (!dbp) {
@@ -34,6 +41,7 @@ function open() {
 }
 
 async function tx(mode, fn) {
+  if (memOnly) return fn(null);
   const db = await open();
   if (!db) return fn(null);
   return new Promise((resolve, reject) => {

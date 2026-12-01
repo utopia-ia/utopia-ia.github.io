@@ -1,0 +1,52 @@
+# Elffuss Kids: words a child may TALK about but that a PICTURE must not show (starter list, to be reviewed).
+#
+# Applied by the Central to «Dibujar» requests only, after the general list (filter-es.starter.txt), which still
+# applies to everything. A question about blood or a gun is answered with care in a conversation (the kids prompt
+# sends delicate topics to papá or mamá); a picture of them is not made. Same format as the general list: "[category]"
+# starts a block; an entry is a whole word, a prefix ending in "*", or a phrase of several words. Matching ignores
+# case, accents and digit/symbol swaps.
+#
+# Known gaps: synonyms and other languages; it is a floor under the kids style and the negative prompt the Central
+# adds, and under the safety classifier of the registry once it exists (SECURITY.md §11).
+
+[violence]
+sangre*
+sangrient*
+herid*
+muert*
+cadaver*
+ensangrentad*
+pelea*
+matar*
+mato
+zombi*
+gore
+
+[weapons]
+pistola*
+revolver*
+rifle*
+escopeta*
+cuchillo*
+navaja*
+puñal*
+granada*
+disparo*
+dispar*
+bala
+balas
+
+[fear]
+terror*
+terrorific*
+diabl*
+demonio*
+fantasma ensangrentado
+payaso asesino
+
+[body]
+desnud*
+culo*
+teta*
+pene*
+vagina*
