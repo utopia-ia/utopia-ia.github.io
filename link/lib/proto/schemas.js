@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 UtopiaIA
+//
+// Closed schemas for every message on `ctl` and `rpc` (§8.4, §8.5, §10.3).
+// A message with an unknown type, a missing field, an extra field or a field
+// of the wrong shape is a protocol violation: bye{protocol}, close, strike.
+// The direction is part of the schema: a satellite cannot send a hub message.
+
+import { LinkError } from '../core/bytes.js';
+
+const str = (max, re) => (v) => typeof v === 'string' && v.length <= max && (!re || re.test(v));
+const int = (lo, hi) => (v) => Number.isSafeInteger(v) && v >= lo && v <= hi;
+const oneOf = (...xs) => (v) => xs.includes(v);
+const b64 = (bytes) => str(Math.ceil((bytes * 4) / 3), /^[A-Za-z0-9_-]*$/);
+const opt = (f) => Object.assign((v) => f(v), { optional: true });
+const arr = (max, f) => (v) => Array.isArray(v) && v.length <= max && v.every(f);
+const obj = (shape) => (v) => check(shape, v);
+const any = () => true;
+const jsonish = (maxLen) => (v) => {
+  try {
+    return JSON.stringify(v).length <= maxLen;
+  } catch {
+    return false;
+  }
+};
+
+function check(shape, v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  for (const k of Object.keys(v)) if (!(k in shape)) return false;
+  for (const [k, f] of Object.entries(shape)) {
+    if (!(k in v)) {
+      if (f.optional) continue;
+      return false;
+    }
+    if (!f(v[k])) return false;
+  }
+  return true;
+}
+
+const NEAR = oneOf('near', 'far', 'unknown');
+const ID = str(64, /^[a-z2-7]{1,64}$/);
+const JOB = b64(16);
+const ANIMAL = oneOf('zorro', 'gato', 'rana', 'oso', 'conejo', 'buho');
+const ROLE = oneOf('system', 'user', 'assistant');
+const MSG = obj({ role: ROLE, content: str(512 * 1024) });
+const CAPS = obj({
+  v: int(1, 1),
+  hub: obj({ name: str(40), fp: str(200) }),
+  gpu: oneOf('webgpu', 'cpu'),
+  llm: arr(16, obj({ key: str(64, /^[a-z0-9._-]+$/i), ctx: int(0, 1 << 22), remoteCtx: int(0, 1 << 22), maxOut: int(0, 1 << 16), loaded: (v) => typeof v === 'boolean' })),
+  // What the Central can make besides text (§10.2): today only pictures, for the kids' «Dibujar».
+  media: opt(arr(8, obj({ task: oneOf('text-to-image'), fits: (v) => typeof v === 'boolean' }))),
+  scopes: arr(16, str(32)),
+});
+const KIND = oneOf('owner', 'adult', 'child');
+
+// sat→hub (S), hub→sat (H), both (B)
+export const CTL = {
+  hello: ['S', { bind: b64(32), near: NEAR, app_ver: str(32), installed: (v) => typeof v === 'boolean', rtt: opt(int(0, 60_000)) }],
+  'hello.hub': ['H', { bind: b64(32) }],
+  'pair.ok': ['S', {}],
+  'pair.decline': ['S', {}],
+  'pair.approved': ['H', { device_id: ID, hub_name: str(40), rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42), caps: CAPS, scopes: arr(16, str(32)), profile: obj({ id: b64(16), kind: oneOf('owner'), name: str(32) }) }],
+  'pair.denied': ['H', { code: str(32) }],
+  'ratchet.commit': ['H', { gen: int(1, 0xffffffff) }],
+  'ratchet.ack': ['S', { gen: int(1, 0xffffffff) }],
+  'rv.ids': ['H', { rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42) }],
+  caps: ['H', { caps: CAPS }],
+  ping: ['B', { n: int(0, 0xffffffff) }],
+  pong: ['B', { n: int(0, 0xffffffff) }],
+  superseded: ['H', {}],
+  'superseded.ack': ['S', {}],
+  'dev.revoked': ['H', {}],
+  'dev.suspended': ['H', { reason: str(64) }],
+  // §21.2: a move to another profile needs the holder's yes on the device itself.
+  'profile.offer': ['H', { offer: b64(16), profile: obj({ name: str(32), kind: KIND }) }],
+  'profile.answer': ['S', { offer: b64(16), ok: (v) => typeof v === 'boolean' }],
+  // The device's profile or its kids rules changed: ask policy.get again.
+  'policy.changed': ['H', {}],
+  bye: ['B', { code: str(32) }],
+};
+
+const CID = int(1, 0xffffffff);
+const DAY = str(10, /^\d{4}-\d{2}-\d{2}$/);
+const MS = int(0, 2 ** 40);
+
+export const RPC = {
+  'llm.start': ['S', {
+    cid: CID, model: str(64, /^[a-z0-9._-]+$/i), system: str(256 * 1024), history: arr(512, MSG),
+    sampling: obj({ reason: (v) => v === null || typeof v === 'boolean', temperature: opt((v) => typeof v === 'number' && v >= 0 && v <= 2) }),
+    maxTokens: int(1, 1 << 16), reserveTokens: opt(int(0, 1 << 20)), ifFull: opt(oneOf('trim', 'error')),
+    // F5: the kids tool a request is for (§27.2 step 1). Any short token: unknown ones are refused as `policy` on the Central.
+    tool: opt(str(32, /^[a-z_]+$/)),
+  }],
+  'llm.ack': ['H', { cid: CID, job: JOB }],
+  'llm.prefill': ['H', { job: JOB, phase: oneOf(0, 25, 50, 75, 100) }],
+  'llm.tok': ['H', { job: JOB, seq: int(0, 0xffffffff), text: str(64 * 1024) }],
+  'llm.end': ['H', { job: JOB, answer: str(1 << 20), tokens: obj({ in: int(0, 1 << 24), out: int(0, 1 << 24) }), filtered: opt((v) => v === true) }],
+  'llm.err': ['H', {
+    cid: opt(CID), job: opt(JOB),
+    code: oneOf('busy', 'quota', 'model-missing', 'too-long', 'aborted', 'hub-gone', 'internal', 'suspended', 'scope', 'context-full', 'policy', 'schedule', 'daily-limit', 'filtered'),
+    message: str(300), promptTokens: opt(int(0, 1 << 24)), contextTokens: opt(int(0, 1 << 24)), answerTokens: opt(int(0, 1 << 24)),
+    resume: opt(str(5, /^\d\d:\d\d$/)),
+  }],
+  'llm.abort': ['S', { job: JOB }],
+  // F5 kids (§9.4): child devices only; others get kids.err{not-found}.
+  'policy.get': ['S', { cid: CID }],
+  'policy.cur': ['H', {
+    cid: CID, policy: str(16 * 1024), sig: b64(64), pub: b64(65),
+    // What the kids screens show (not rules, so not in the signed text): the child's name and animal, and how the
+    // app names the parents. Inside the authenticated session, like everything here.
+    child: obj({ name: str(32), avatar: (v) => v === null || ANIMAL(v), age_band: oneOf('3-5', '6-8', '9-12') }),
+    family: arr(4, obj({ label: str(16), avatar: ANIMAL })),
+  }],
+  'kids.usage': ['S', { cid: CID, days: arr(31, obj({ day: DAY, offline_ms: int(0, 86_400_000) })), exit_fails: int(0, 10_000) }],
+  'kids.usage.ok': ['H', { cid: CID, today: DAY, limit_ms: MS, used_ms: MS, carry_next_ms: MS, exit_reset: (v) => typeof v === 'boolean' }],
+  'kids.err': ['H', { cid: CID, code: oneOf('not-found', 'protocol'), message: str(300) }],
+  // Pictures made by the Central (§10.4 subset: prompt in, PNG out; no input blobs). Child devices only for now.
+  'task.run': ['S', { cid: CID, task: oneOf('text-to-image'), prompt: str(1000), tool: opt(str(32, /^[a-z_]+$/)), seed: opt(int(0, 0xffffffff)) }],
+  'task.ack': ['H', { cid: CID, tid: JOB }],
+  'task.progress': ['H', { tid: JOB, step: int(0, 1000), steps: int(1, 1000) }],
+  'task.part': ['H', { tid: JOB, seq: int(0, 1024), data: b64(256 * 1024) }],
+  'task.end': ['H', { tid: JOB, mime: oneOf('image/png'), size: int(1, 8 * 1024 * 1024), sha256: b64(32), width: int(1, 2048), height: int(1, 2048) }],
+  'task.err': ['H', {
+    cid: opt(CID), tid: opt(JOB),
+    code: oneOf('busy', 'scope', 'policy', 'schedule', 'daily-limit', 'filtered', 'unavailable', 'aborted', 'hub-gone', 'internal', 'suspended'),
+    message: str(300), resume: opt(str(5, /^\d\d:\d\d$/)),
+  }],
+  'task.cancel': ['S', { tid: JOB }],
+};
+
+/**
+ * Validate a decoded message `m` received from `from` ('S' satellite, 'H' hub)
+ * on channel `ch` ('ctl' | 'rpc'). Returns m or throws LinkError('protocol').
+ */
+export function validate(ch, from, m) {
+  const table = ch === 'ctl' ? CTL : ch === 'rpc' ? RPC : null;
+  if (!table || !m || typeof m !== 'object' || typeof m.t !== 'string' || !Object.hasOwn(table, m.t)) throw new LinkError('protocol', `unknown message on ${ch}`);
+  const [dir, shape] = table[m.t];
+  if (dir !== 'B' && dir !== from) throw new LinkError('protocol', `${m.t} in the wrong direction`);
+  if (!check({ t: any, ...shape }, m)) throw new LinkError('protocol', `bad ${m.t}`);
+  return m;
+}
+
+export { jsonish };

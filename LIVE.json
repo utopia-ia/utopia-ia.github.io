@@ -1,6 +1,6 @@
 {
   "schema": "elffuss-home/live@1",
-  "source": "94b714a550100d2efcf4dcf17b9b7c8e5b930439",
+  "source": "a7272606230e4139074902223805bc0d0d05d3f1",
   "engine": "66a122208dcfa0757c9e7a7a06a3c2b8d3181a7c",
   "claw": "07acdf992d744d571cf607f6c7eebdb374ef8ac7",
   "served": [
@@ -8,6 +8,7 @@
     "chat/",
     "apps/",
     "coi-sw.js",
-    "vendor/"
+    "vendor/",
+    "link/"
   ]
 }

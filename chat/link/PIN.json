@@ -1,13 +1,13 @@
 {
   "schema": "elffuss-home/link-pin@1",
-  "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show); node link-sync.mjs --check verifies them.",
+  "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show), and frame/ is what its deploy/product-frame.mjs builds at that commit, served at /link/; node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "63fffb4e87c4897b879cc034e9866e4160cdb637",
+  "commit": "4dc77d6c3a00429d5ecd33bda89522011407ee2e",
   "files": [
     {
       "from": "client/link-client.js",
       "to": "link-client.js",
-      "sha256": "c3485582cb72ae4dc2ead62418f1aa46ab9a8189fb82f73b6de2e1ef0507b0ff"
+      "sha256": "7fb5754f2809183a05360e4ab751373419b37a0e7f7ee1240dd310388b8d5a78"
     },
     {
       "from": "client/provider-remote.js",
@@ -54,5 +54,219 @@
       "to": "proto/kids-data/filter-es-dibujo.starter.txt",
       "sha256": "4cd7218b664b4fe16b6282b36c620b5e1174f4f219110c753b06d3295443aee9"
     }
-  ]
+  ],
+  "frame": {
+    "dir": "site-chat/link",
+    "base": "/link",
+    "files": [
+      {
+        "to": "LINK-FRAME.json",
+        "sha256": "d93d17a4b43a51d87d0ad71ceddf1420ad45e822dca929849c701b980a6c1823"
+      },
+      {
+        "to": "frame.css",
+        "sha256": "169e7024d4b3d8c2d69ec94a9746df6abc090111dec5e2df2da29261f741b527"
+      },
+      {
+        "to": "frame.html",
+        "sha256": "eb67dfdf4786291007e2d72c9c8ee9330d67c603a93162e03692bef16b5cfeae"
+      },
+      {
+        "to": "frame.js",
+        "sha256": "d2c06d22a78d6ab73c84e7ea967d7b5d6fbd9a3287dda1f05693c9725d0770ff"
+      },
+      {
+        "to": "lib/core/bytes.js",
+        "sha256": "2285cfc612c709f6989b73dc5a9733fe3c0487911583f69fdc96c23e64a6d5ad"
+      },
+      {
+        "to": "lib/core/canon.js",
+        "sha256": "3ed29feee9ae911df4d8620fe0bc08d8e28ff925fef564229e8d33880d3688a7"
+      },
+      {
+        "to": "lib/core/framing.js",
+        "sha256": "eef22a11e164644cce9c36e439e8c8b70401533a8b0066acf5562b44f5145ab2"
+      },
+      {
+        "to": "lib/core/index.js",
+        "sha256": "49537b0df61cda04b26fc6ea80844c901b7356dff140ab4e7fab919195e0a390"
+      },
+      {
+        "to": "lib/core/keys.js",
+        "sha256": "e96d4b2d365e52b7ed63610ee95e0ab360a896710bc27648ca8c0f07a4e4d91b"
+      },
+      {
+        "to": "lib/core/kids-clock.js",
+        "sha256": "ae81aff1742be72b56272e3bded3a515b52aa96a9bdc6c6878c42cd3806b598f"
+      },
+      {
+        "to": "lib/core/kids-exit.js",
+        "sha256": "9d947740b1a0e49ac1e573869f2b5cdd7b5502ccd2776ce1ee16e850f4faa6af"
+      },
+      {
+        "to": "lib/core/kids-schedule.js",
+        "sha256": "6591876a0836ad3156c25e246d11052ece40a4b7df9bd5fa5f29eba6a44c97c5"
+      },
+      {
+        "to": "lib/core/noise.js",
+        "sha256": "f98bdc0c3453ed1c87038d57787865742da5e82696c7d99ccf64c3bb774204f6"
+      },
+      {
+        "to": "lib/core/oplog.js",
+        "sha256": "0beca59da8c56ca619012549539d970e6f9448c6b92b99741b4a176f8a31d6b8"
+      },
+      {
+        "to": "lib/core/policy-verify.js",
+        "sha256": "d1bbc5f6b7aa7fd57ec48facf2fd567369550ab375326c50712143fe26a7711f"
+      },
+      {
+        "to": "lib/core/policy.js",
+        "sha256": "38f1edcc2bfcae8cc6f0c83db4aa74d7913937a160e794c4b51fdf9fec4e3738"
+      },
+      {
+        "to": "lib/core/primitives.js",
+        "sha256": "cc8108fc8217f571367b1a08f3dc1e9793f27caa6bd637cb5de37d2ca43d14c9"
+      },
+      {
+        "to": "lib/core/profile-keys.js",
+        "sha256": "d9f670a2396da718da54f49528de51df448aa6acbb4896c3a704b53524794fad"
+      },
+      {
+        "to": "lib/core/qr.js",
+        "sha256": "7e91b396c1eca6f729836cc2db256363909fa0056c29a6c723a5075c8150553c"
+      },
+      {
+        "to": "lib/core/ratchet.js",
+        "sha256": "76b1e65bb3a799a41be4d687e77170effb5333e295e2fabbc0373f34ab00cc9e"
+      },
+      {
+        "to": "lib/core/replay.js",
+        "sha256": "bb27b64faa280160fa94e8ab9681332aaa39101a943359fc988bd879f1b7aa26"
+      },
+      {
+        "to": "lib/core/schedule.js",
+        "sha256": "0c86ba2bbbe0fc91f3e3a2d88422506c45726bc0e2dc3d3cc2bd85b276950897"
+      },
+      {
+        "to": "lib/core/seal.js",
+        "sha256": "02a7109e8163a9bace47a94ade8fd5e52cc41621f7c51d5c923ec1e8aa90cf1c"
+      },
+      {
+        "to": "lib/core/session.js",
+        "sha256": "212af85bfdd48e80d1252c2d2b45d1e47e537429b533da68bf9d693e92243ee6"
+      },
+      {
+        "to": "lib/proto/channel.js",
+        "sha256": "fa07a765e919a3b80067d9e2635deff1bb8abbbfcbc9d1759c228e1d2dc900bf"
+      },
+      {
+        "to": "lib/proto/common.js",
+        "sha256": "0c1a3b9f47cd8aeab717a4282f128015969d9a433748ac6eb90bb933fd725535"
+      },
+      {
+        "to": "lib/proto/hub.js",
+        "sha256": "76fcc1e43ca8bbd25236db39a489f3588c14f0aaa77226079a65a8e7d9d95040"
+      },
+      {
+        "to": "lib/proto/kids-data/filter-es-dibujo.starter.txt",
+        "sha256": "4cd7218b664b4fe16b6282b36c620b5e1174f4f219110c753b06d3295443aee9"
+      },
+      {
+        "to": "lib/proto/kids-data/filter-es.starter.txt",
+        "sha256": "facb2a20d90e9b35309eb375641bb0c3a12f5464b129ad8c750ddc9231ef5743"
+      },
+      {
+        "to": "lib/proto/kids-filter.js",
+        "sha256": "55467d0b86ee42c7898ffeff5d6784fad133e2a36d4346ddf70b5b1f95736696"
+      },
+      {
+        "to": "lib/proto/kids-prompts.js",
+        "sha256": "c731f45611628d09c6578f4048ca517a01055a9b28dd684dd6cada7fcf865f1d"
+      },
+      {
+        "to": "lib/proto/kids.js",
+        "sha256": "b06e511c9e5ea549134d59b19167ae99a812b399e8568df7f77f9eb0092214da"
+      },
+      {
+        "to": "lib/proto/near.js",
+        "sha256": "7dbe493cca9eca761ca0cd22646f1c52335d981ef8ce9709328fa59af3dfa73e"
+      },
+      {
+        "to": "lib/proto/sat.js",
+        "sha256": "77d78436e1642c17af154a13b12c565af494058c9a2d23ff39baa86d480e1788"
+      },
+      {
+        "to": "lib/proto/scheduler.js",
+        "sha256": "048e764b7de8f2fc09170a585e4121f540f5aacd78252c7d76b0d0591bc668d3"
+      },
+      {
+        "to": "lib/proto/schemas.js",
+        "sha256": "86acb6adce9a734d55eab72d87798588a55fb10b9288bc0db7ef7d525fd97989"
+      },
+      {
+        "to": "lib/proto/sdp.js",
+        "sha256": "6af90e3a60313cb37ecd89729af86727f8e56b850082cc3e2d990529dab24879"
+      },
+      {
+        "to": "lib/proto/wordlist-es.js",
+        "sha256": "0664b7ad798ca323a81479e3c3f40b5a96a9936d6ad3eec18cf83145f1538bfb"
+      },
+      {
+        "to": "lib/rv/wire.js",
+        "sha256": "2ba85bff23c29caa6500ab80414063bc7c060021f53cbc2d18eba53d1bc393b2"
+      },
+      {
+        "to": "lib/transport/rtc.js",
+        "sha256": "e5ae1bdeed3f59abfba29c3657ca83f52610564d7bd3f2c2f1bea23d7aa28149"
+      },
+      {
+        "to": "lib/transport/rv-client.js",
+        "sha256": "b201f05ca5810df68251e193a61707f06c5a2aebb40124e7bd708f347dcc3ce4"
+      },
+      {
+        "to": "scan.js",
+        "sha256": "69d57bdbecbb398b1ce6797aba2e062323d5d4a44cd98d59b11d88118c96b488"
+      },
+      {
+        "to": "shared/dom.js",
+        "sha256": "69906c35c5c3a28328ceca7d903076b77fafd510177ddb26379abaf8e80e3bfe"
+      },
+      {
+        "to": "shared/fonts/OFL-Archivo.txt",
+        "sha256": "108b4e57c9c796d3d38d0428ca7ee39de47ad93187302718d9b2d8864b9b716b"
+      },
+      {
+        "to": "shared/fonts/OFL-Grandstander.txt",
+        "sha256": "c98642ce049ee94f1868c47db44dbdc69e1800e2cf3edb539f030ac4abc22ceb"
+      },
+      {
+        "to": "shared/fonts/archivo-latin-ext.woff2",
+        "sha256": "a75c792f980dc1dbe0e85efb721808267e32d2e7ef6c4a99d525c842d8712a08"
+      },
+      {
+        "to": "shared/fonts/archivo-latin.woff2",
+        "sha256": "4c98b9d490d1698ec95f2ff17a6c7d0e72691864c0c5d7bc2a2c161b45afe5ad"
+      },
+      {
+        "to": "shared/fonts/fonts.css",
+        "sha256": "3a25ab4eedf3c2ff4f7a3b605af8de67e49b3a67e50336737f6a3ff057c98898"
+      },
+      {
+        "to": "shared/fonts/grandstander-latin.woff2",
+        "sha256": "1bb44f8aae120ac89a6f9c9b611b670063aaaf45bc644c63604520e24e19e4a4"
+      },
+      {
+        "to": "shared/link.css",
+        "sha256": "9ae730fbfff1f0daebc64e79ed9b288227efa1e22a1b9c45eb7637c085f77e87"
+      },
+      {
+        "to": "vendor/jsqr-1.4.0/LICENSE",
+        "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+      },
+      {
+        "to": "vendor/jsqr-1.4.0/jsQR.js",
+        "sha256": "bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859"
+      }
+    ]
+  }
 }

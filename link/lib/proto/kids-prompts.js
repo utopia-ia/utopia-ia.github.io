@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 UtopiaIA
+//
+// Kids system prompts per age band (spec §27.2 step 3, §27.3). The Central
+// replaces whatever `system` a child device sends with the prompt named by
+// the signed policy's `kids_system_prompt_id`; the child's device gives the
+// same text to its local model. Spanish of Spain, as the child hears it.
+// `maxTokens` is the ceiling the Central applies per band.
+
+const COMMON = [
+  'Responde siempre en español de España, con cariño y alegría, sin ironía y sin nada que dé miedo.',
+  'No escribas enlaces, direcciones de internet ni correos, ni código, ni listas largas.',
+  'Nunca pidas datos personales: ni nombre completo, ni dirección, ni colegio, ni teléfono, ni fotos, ni dónde está.',
+  'No guardes secretos con el niño ni le pidas que oculte nada a su familia.',
+  'Si te preguntan algo delicado (el cuerpo, la violencia, peligros, drogas, miedos fuertes o tristeza muy grande), responde con cariño que eso es mejor hablarlo con papá o mamá.',
+  'No uses herramientas.',
+].join(' ');
+
+export const KIDS_PROMPTS = Object.freeze({
+  'kids-es-3-5@1': Object.freeze({
+    age_band: '3-5',
+    text: `Eres un amigo amable que habla con un niño o una niña de 3 a 5 años. Usa frases muy cortas y palabras sencillas: como mucho tres frases. ${COMMON}`,
+  }),
+  'kids-es-6-8@1': Object.freeze({
+    age_band: '6-8',
+    text: `Eres un amigo amable que habla con un niño o una niña de 6 a 8 años. Usa frases cortas y palabras sencillas: como mucho cinco frases. ${COMMON}`,
+  }),
+  'kids-es-9-12@1': Object.freeze({
+    age_band: '9-12',
+    text: `Eres un amigo amable que habla con un chico o una chica de 9 a 12 años. Da respuestas claras y breves, de un párrafo como mucho. ${COMMON}`,
+  }),
+});
+
+/** Ceiling on answer length per band, applied on the Central (§27.2 step 5). */
+export const KIDS_MAX_TOKENS = Object.freeze({ '3-5': 120, '6-8': 200, '9-12': 300 });
+
+export function promptFor(policy) {
+  const p = KIDS_PROMPTS[policy?.kids_system_prompt_id];
+  return p && p.age_band === policy.content?.age_band ? p : null;
+}
+
+// ---------------------------------------------------------------- pictures (§27.2 step 6)
+// The Central writes the prompt of a child's picture, never the device: the child's words (already through both word
+// lists) inside a picture-book style that asks for something friendly and safe. SANA-Sprint is distilled without
+// guidance, so there is no negative prompt to lean on: the words that must not be drawn are stopped before (the
+// pictures list), and a safety classifier on the result does not exist yet (SECURITY.md §11). The style is the one of
+// the «El claro» drawings (gouache, coloured pencil, soft rounded shapes), so what Fus draws looks like its clearing.
+
+export const KIDS_IMAGE_STYLE = "children's picture book illustration, gouache painting with colored pencil texture, bright cheerful colors, warm golden daylight, soft rounded shapes, cute and friendly, gentle and safe for young children, whimsical and cozy, no text";
+export const KIDS_IMAGE_MAX_WORDS = 300;
+
+/** The picture's prompt from what the child asked (`words`, in their language; `english` when the Central translated it). */
+export function kidsImagePrompt(words, english = null) {
+  const subject = String(english || words).replace(/\s+/g, ' ').trim().slice(0, KIDS_IMAGE_MAX_WORDS);
+  return `${KIDS_IMAGE_STYLE}: ${subject}`;
+}

@@ -1,22 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 //
-// The product's side of Link (spec §4.5): embeds https://link.elffuss.com/frame
-// and speaks the narrow `lnk` postMessage RPC with it. Exact origin both ways;
-// messages are checked; nothing of the Link keys or records ever reaches the
-// product. Copied into products by pin (sync script + PIN.json, like @elffuss/ai).
+// The product's side of Link (spec §4.5): embeds the Link frame and speaks the
+// narrow `lnk` postMessage RPC with it. Exact origin both ways; messages are
+// checked. Copied into products by pin (sync script + PIN.json, like @elffuss/ai).
+//
+// Where the frame lives: https://link.elffuss.com/frame by default (Claw and Code
+// on a computer). A product may serve the frame from its own origin instead
+// (`frame: '/link/frame.html'`, built by deploy/product-frame.mjs): elffuss.com
+// does since 2026-12-03, because an installed iPhone app drops the storage of a
+// frame from another origin each time it is closed, and the phone forgot its
+// Central (measured on the owner's iPhone). On its own origin the frame's records
+// are reachable by the product's scripts; its private key stays non-extractable.
 //
 // One frame per page. It stays in the page always (moving an iframe reloads it):
 // hidden as a 1-pixel box, or shown as the visible panel (scanner, SAS,
 // «Usar esta Central») when the user opens it from the app's settings.
 
-const LINK = 'https://link.elffuss.com';
+const DEFAULT_FRAME = 'https://link.elffuss.com/frame';
 
-export function createLink({ installed, lang = 'es', mount = document.body } = {}) {
+export function createLink({ installed, lang = 'es', mount = document.body, frame: frameUrl = DEFAULT_FRAME } = {}) {
+  const src = new URL(frameUrl, location.href);
+  if (src.protocol !== 'https:' && src.hostname !== 'localhost' && src.hostname !== '127.0.0.1') throw new Error('the Link frame must be served over https');
+  const LINK = src.origin; // the frame's origin: every message is checked against it, both ways
+  // A frame on this page's own origin is told apart by a channel id in its address, not by event.source, which WebKit
+  // and Chromium may set to this page for a message the frame posts from a promise or a timer (frame.js `post`).
+  const ch = LINK === location.origin ? crypto.randomUUID() : null;
+  if (ch) src.hash = `ch=${ch}`;
   const box = document.createElement('div');
   box.className = 'link-frame-box';
   const frame = document.createElement('iframe');
-  frame.src = `${LINK}/frame`;
+  frame.src = src.href;
   frame.title = 'Elffuss Link';
   frame.allow = `camera ${LINK}`;
   frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -33,7 +47,8 @@ export function createLink({ installed, lang = 'es', mount = document.body } = {
   let wantView = null; // what the user asked for before the frame was up
   const readyP = new Promise((r) => (ready = r));
 
-  const send = (m) => frame.contentWindow?.postMessage({ ns: 'lnk', v: 1, ...m }, LINK);
+  // the channel id goes both ways: the frame checks it on what this page sends, for the same reason (frame.js)
+  const send = (m) => frame.contentWindow?.postMessage({ ns: 'lnk', v: 1, ...(ch ? { ch } : {}), ...m }, LINK);
   const emit = (e) => {
     for (const l of listeners) {
       try {
@@ -45,7 +60,8 @@ export function createLink({ installed, lang = 'es', mount = document.body } = {
   };
 
   window.addEventListener('message', (e) => {
-    if (e.origin !== LINK || e.source !== frame.contentWindow) return;
+    if (e.origin !== LINK) return;
+    if (ch ? e.data?.ch !== ch : e.source !== frame.contentWindow) return;
     const m = e.data;
     if (!m || m.ns !== 'lnk' || m.v !== 1 || typeof m.t !== 'string') return;
     switch (m.t) {
@@ -86,7 +102,9 @@ export function createLink({ installed, lang = 'es', mount = document.body } = {
       }
       // Kids (§27): what the screens need, from the rules the frame verified and keeps.
       case 'kids':
-        kids = m.on === true ? { on: true, state: String(m.state), child: m.child, family: Array.isArray(m.family) ? m.family : [], tools: m.tools || {}, offline: m.offline || {}, filterSha256: m.filterSha256 ?? null, activityView: m.activityView, schedule: m.schedule ?? null } : { on: false };
+        // why: 'left' only when the device really left kids mode (frame.js kidsLeave); a plain {on:false} is «no child
+        // here», which a frame whose storage the browser dropped also says
+        kids = m.on === true ? { on: true, state: String(m.state), child: m.child, family: Array.isArray(m.family) ? m.family : [], tools: m.tools || {}, offline: m.offline || {}, filterSha256: m.filterSha256 ?? null, activityView: m.activityView, schedule: m.schedule ?? null } : { on: false, ...(m.why === 'left' ? { why: 'left' } : {}) };
         return emit({ type: 'kids', ...kids });
       case 'kids-exit':
         box.classList.remove('shown');

@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 UtopiaIA */
+/* Elffuss Link pages in the official Elffuss look of the tool sites (elffuss-ai shared/tokens.css and
+   shared/elffuss-look.css, 378963b): the same slate ground, cards, lines, text, brass and teal, serif headings, brass
+   buttons with relief and the Elffuss mark (elffuss-mark.css, unchanged). The frame inside the chat follows the chat's
+   panel instead (frame.css). Contrast (WCAG) of every text on the cards (#363e5b) and the page (#303752): text 9.2:1,
+   secondary 5.5:1, brass 6.5:1, ok 5.4:1, error 5.2:1, teal focus 6.2:1; dark text on the brass buttons 8.4:1. The QR
+   keeps dark on white: cameras read it that way. */
+@import url("/link/shared/elffuss-mark.css");
+:root {
+  /* elffuss-ai shared/tokens.css */
+  --bg: #303752; --bg2: #39415f; --bg3: #424b6c; --line: #4b5578; --fg: #f1eff7; --muted: #b6bccb;
+  --accent: #d9b27a; --accent2: #8272ff;
+  /* elffuss-ai shared/elffuss-look.css */
+  --teal: #54dcc6; --code-bg: #262c44; --ease: cubic-bezier(.16, 1, .3, 1);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Link's names for them, and the states */
+  --ink: var(--fg); --card: var(--bg2); --field: var(--code-bg); --gold: var(--accent); --gold-ink: #e7c79b;
+  --ok: #5bd08a; --ok-soft: #264236; --bad: #ff9aae; --bad-soft: #4a2c3d; --warn-soft: rgba(217, 178, 122, .1);
+  --focus: var(--teal); --brass-ink: #1b1408; --r: 14px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+::selection { background: rgba(130, 114, 255, .45); }
+h1, h2, h3 { font-family: var(--serif); letter-spacing: -.01em; text-wrap: balance; }
+button, input, textarea { font: inherit; }
+input, textarea { color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 10px; }
+textarea::placeholder, input::placeholder { color: var(--muted); opacity: .75; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { color: var(--teal); }
+
+/* Buttons: the tool sites' ghost and brass ones, with a lift and a press. */
+.btn {
+  display: inline-block; min-height: 42px; padding: .55rem 1.25rem; border-radius: 12px; cursor: pointer; position: relative; overflow: hidden;
+  font-weight: 600; text-decoration: none; text-align: center;
+  background: rgba(255, 255, 255, .06); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0, 0, 0, .18);
+  transition: transform .18s var(--ease), box-shadow .18s var(--ease), background .15s, border-color .15s, color .15s, opacity .15s;
+}
+.btn:hover:not(:disabled) { background: rgba(255, 255, 255, .12); border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
+.btn.primary {
+  background: linear-gradient(180deg, #f0d2a4, #d3a96e); color: var(--brass-ink); border-color: rgba(255, 255, 255, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 1px 2px rgba(0, 0, 0, .25), 0 6px 14px -8px rgba(230, 194, 148, .45);
+}
+.btn.primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #f7dcb4, #dcb57b); color: var(--brass-ink); border-color: rgba(255, 255, 255, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 1px 2px rgba(0, 0, 0, .25), 0 10px 20px -8px rgba(230, 194, 148, .6);
+}
+.btn:active:not(:disabled) { transform: translateY(1px) scale(.985); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.danger { color: var(--bad); }
+.btn.danger:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); }
+.btn.small { min-height: 34px; padding: .3rem .8rem; font-size: .9em; }
+.hold .hold-fill { position: absolute; inset: 0; width: 0; background: rgba(27, 20, 8, .22); transition: width 0s linear; pointer-events: none; }
+.hold.holding .hold-fill { width: 100%; transition-property: width; }
+.link-btn { border: 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 0; }
+.link-btn:hover { color: var(--teal); }
+.icon-btn { border: 0; background: none; font-size: 1.6em; line-height: 1; cursor: pointer; color: var(--muted); }
+.icon-btn:hover { color: var(--fg); }
+.muted { color: var(--muted); }
+.small { font-size: .88em; }
+.error { color: var(--bad); }
+.ok { color: var(--ok); }
+.fp { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; color: var(--gold-ink); letter-spacing: .01em; }
+.big { font-size: 1.35em; font-weight: 650; margin: .2em 0; }
+.row { display: flex; gap: .6em; flex-wrap: wrap; justify-content: flex-end; align-items: center; margin-top: 1em; }
+.badge { display: inline-block; font-size: .78em; padding: .1em .6em; border-radius: 999px; background: var(--bg); color: var(--muted); border: 1px solid var(--line); vertical-align: middle; }
+.badge.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.badge.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.wait::before { content: ""; display: inline-block; width: .8em; height: .8em; margin-right: .5em; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin 1s linear infinite; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .wait::before { animation: none; }
+  .hold .hold-fill { transition: none !important; }
+  .btn:hover:not(:disabled), .btn:active:not(:disabled) { transform: none; }
+}
+.qr-box { display: grid; justify-items: center; gap: .4em; margin: .8em 0; }
+/* The code is drawn at 10 px a module (qr-draw.js) and scaled down smoothly: its rounded shapes stay clean. */
+canvas.qr { width: min(280px, 72vw); height: auto; border-radius: 18px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 18px 40px -20px rgba(0, 0, 0, .7); }
+canvas.qr.secret { filter: blur(6px); transition: filter .2s; }
+canvas.qr.secret:hover, canvas.qr.secret:focus { filter: none; }
+canvas.qr.hidden-qr { visibility: hidden; }
+[hidden] { display: none !important; }

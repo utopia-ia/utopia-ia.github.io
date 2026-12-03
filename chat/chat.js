@@ -41,7 +41,9 @@ import { replyLang } from './reply-lang.js';
 import * as improve from './improve.js';
 import * as feedback from './feedback.js';
 // Elffuss Link (F1): the chat on a phone can use the Central's model. The keys, the record and the connection live in
-// the link.elffuss.com frame; the modules of link/ (copied by pin, link-sync.mjs, see link/PIN.json) only speak to it.
+// the Link frame, served by this site at /link/frame.html (built from elffuss-link and pinned by link-sync.mjs, see
+// link/PIN.json) since 2026-12-03: from link.elffuss.com, an installed iPhone app lost the frame's storage every time
+// it was closed and forgot its Central (Link SECURITY.md §14). The modules of link/ only speak to it.
 // Only the taint rules are loaded with the page (pure functions, no network): a conversation that once had the
 // Central's answers keeps asking before every tool, even after Link is turned off. The rest loads with Link (linkOn).
 import * as linkTaint from './link/taint.js';
@@ -552,8 +554,8 @@ let engine = null;
 // On by default on elffuss.com (Kiko, 2026-11-27: the installed app on a phone should offer pairing the first time;
 // an app installed before ?link=1 existed never saw the opt-in, and on an iPhone a Home Screen app keeps its own
 // storage, apart from Safari's). ?link=0 turns it off in this browser (a flag in this origin) and ?link=1 back on;
-// both leave the address clean. Never on the public copy or a fork (mirror.js): the link.elffuss.com frame lets only
-// elffuss.com, Claw and Code frame it. The frame is loaded only once this browser has paired (a flag in this origin,
+// both leave the address clean. Never on the public copy or a fork (mirror.js): Link's mailbox opens only to
+// elffuss.com (and the Central and link.elffuss.com). The frame is loaded only once this browser has paired (a flag in this origin,
 // no secret) or when the user opens «Tu Central»: an unpaired visit fetches no Link module but the taint rules.
 const LINK_ON = 'elffuss-link-on';          // the old opt-in flag: removed when seen
 const LINK_OFF = 'elffuss-link-off';
@@ -582,7 +584,7 @@ function ensureLink() {
   if (!linkOn) return Promise.reject(new Error('Link is off'));
   if (linkLoading) return linkLoading;
   linkLoading = Promise.all([import('./link/link-client.js'), import('./link/provider-remote.js'), import('./link/where.js')]).then(([lc, pr, wh]) => {
-    link = lc.createLink({ installed: isInstalled, lang: document.documentElement.lang === 'es' ? 'es' : 'en', mount: document.getElementById('link-sheet-body') || document.body });
+    link = lc.createLink({ installed: isInstalled, lang: document.documentElement.lang === 'es' ? 'es' : 'en', mount: document.getElementById('link-sheet-body') || document.body, frame: '/link/frame.html' });
     remote = pr.createRemoteProvider(link);
     router = wh.createRouter(link);
     link.on((e) => {

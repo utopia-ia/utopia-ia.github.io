@@ -1,0 +1,605 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 UtopiaIA
+//
+// The satellite side of elffuss-link/v1, F1 (spec §5.3-§5.8, §6.2-§6.5,
+// §10.3, §14.2, §14.4). It lives in the `link.elffuss.com` frame: the device
+// static key, the hub record and its psk never reach the product page, which
+// only gets the narrow lnk.* RPC (pages/link/frame.js).
+//
+// What a satellite never does: pair from anything but the in-app scanner,
+// infer revocation from silence, send a prompt before `use_hub`, or treat the
+// Central's output as instructions (that last rule is client/taint.js).
+
+import { LinkError, b64url, b64urlDecode } from '../core/bytes.js';
+import { sha256 } from '../core/primitives.js';
+import { importPsk } from '../core/noise.js';
+import { parseQr } from '../core/qr.js';
+import { generateStatic } from '../core/keys.js';
+import * as ratchet from '../core/ratchet.js';
+import { RV_FRAME, encodeReconnectMsg1, openFrame, pairingInitiator, pairingOutputs, reconnectInitiator, reconnectOutputs, sealFrame } from '../core/session.js';
+import { computeBindDigests, computePc, pcKey, verifyBindDigests } from '../core/schedule.js';
+import { SecureChannel } from './channel.js';
+import { checkCompact } from './sdp.js';
+import { verdict } from './near.js';
+import { APP_VER, PING_MISSES, PING_MS, SUITE, cleanName, dec, enc, fingerprintWords, hubNameAllowed, nowS, utcDayOf } from './common.js';
+
+const STUN = [{ urls: 'stun:stun.elffuss.com:3478' }];
+const MSG2_FAILS = 3; // §6.5
+
+export class Satellite {
+  /**
+   * @param o.store   key store (core openIdbKeyStore('elffuss-link', ...) or MemoryKeyStore)
+   * @param o.rv      () => RvClient
+   * @param o.rtc     { createPeer }
+   * @param o.device  { name, platform, app, installed }
+   */
+  static async open(o) {
+    const s = new Satellite();
+    Object.assign(s, {
+      store: o.store, rvFactory: o.rv, rtc: o.rtc, device: o.device, now: o.now ?? (() => Date.now()),
+      suite: o.suite ?? SUITE, onEvent: o.onEvent ?? (() => {}),
+    });
+    s.status = 'none';
+    s.session = null;
+    s.cid = 1;
+    s.pending = new Map(); // cid -> call
+    s.jobs = new Map(); // job or tid -> call
+    s.offers = new Map(); // profile offers received in this session: offer id -> {name, kind}
+    s.fails = 0;
+    s.okPings = 0;
+    s.rec = (await s.store.get('hub')) ?? null;
+    s.tomb = (await s.store.get('tombstone')) ?? null;
+    s.setStatus(s.rec ? 'idle' : 'none');
+    return s;
+  }
+
+  setStatus(status, extra = {}) {
+    this.status = status;
+    this.onEvent({ type: 'status', status, ...extra, ...this.summary() });
+  }
+
+  summary() {
+    const r = this.rec;
+    return r ? { hub: { name: r.hub_name, words: r.hub_words, use_hub: r.use_hub, far_ok: r.far_ok, models: (r.caps?.llm ?? []).filter((m) => m.loaded).map((m) => m.key), draw: !!r.caps?.media?.some((m) => m.task === 'text-to-image' && m.fits), device_id: r.device_id } } : { hub: null };
+  }
+
+  async ensureStatic() {
+    let s = await this.store.get('dev');
+    if (!s) {
+      s = { static: await generateStatic(this.suite) };
+      await this.store.put('dev', s);
+    }
+    return s.static;
+  }
+
+  rvOpen() {
+    if (this.rv && !this.rv.closed) return this.rv.opening;
+    this.rv = this.rvFactory();
+    return this.rv.open();
+  }
+
+  // ------------------------------------------------------------------ pairing (§5.4, §14.2)
+
+  /**
+   * Pair from a scanned QR. `ui.onSas({sas, hubName, hubWords})` shows the code;
+   * the holder then calls confirmSas() or declineSas(). Resolves with the record.
+   * A malformed or expired QR fails with no network activity at all.
+   */
+  async pair(text, ui = {}) {
+    const q = parseQr(text, nowS(this.now()));
+    if (!q.ok) throw new LinkError(q.code, q.code === 'qr-expired' ? 'El código ha caducado. Pide uno nuevo en la Central.' : 'Código no válido o caducado');
+    const psk = await importPsk(q.psk);
+    const dev = await this.ensureStatic();
+    const hs = await pairingInitiator({ qr: q, psk, deviceStatic: dev, suite: this.suite });
+    await this.rvOpen();
+    const conv = this.rv.conversation(q.sid);
+    this.setStatus('pairing');
+    let peer = null;
+    try {
+      conv.send(await hs.writeMessage(enc({}), { padTo: RV_FRAME }));
+      const f2 = await conv.next(10_000).catch((e) => {
+        throw new LinkError(e.code === 'away' ? 'qr-used' : 'link-fail', e.code === 'away' ? 'Este código ya se usó.' : 'La Central no responde.');
+      });
+      const p2 = dec(await hs.readMessage(f2, { padTo: RV_FRAME }));
+      const hubName = cleanName(p2.hub_name, 'Central');
+      if (!hubNameAllowed(hubName)) throw new LinkError('hub-name', 'Nombre de Central no permitido');
+      conv.send(await hs.writeMessage(enc({ device_name: this.device.name, platform: this.device.platform, app: this.device.app, app_ver: APP_VER, installed: !!this.device.installed }), { padTo: RV_FRAME }));
+      const f4 = await conv.next(15_000);
+      const session = hs.session;
+      const out = await pairingOutputs(session);
+      const { offer } = dec(await openFrame(session.recv, f4));
+      // Any network (owner's decision, 2026-11-28; SECURITY.md §12): LAN pair first, our STUN otherwise.
+      checkCompact(offer, { lanOnly: false });
+      peer = await this.rtc.createPeer({ iceServers: STUN, lanOnly: false });
+      const answer = await peer.accept(offer);
+      conv.send(await sealFrame(session.send, enc({ answer })));
+      await openFrame(session.recv, await conv.next(15_000));
+      conv.close();
+      await peer.opened().catch(() => {
+        throw new LinkError('no-path', 'No se ha podido conectar con tu Central. Comprueba que el ordenador está encendido, con la Central abierta, y vuelve a probar.');
+      });
+      const hubPub = hs.remoteStatic();
+      const words = await fingerprintWords(hubPub);
+      const waits = { hello: deferred(), approved: deferred() };
+      let confirm;
+      const confirmed = new Promise((r) => (confirm = r));
+      this.confirmSas = () => confirm(true);
+      this.declineSas = () => confirm(false);
+      const channel = await SecureChannel.create({
+        session, dcs: peer.channels, role: 'S',
+        onMessage: (ch, m) => {
+          if (m.t === 'hello.hub') waits.hello.resolve(m);
+          else if (m.t === 'pair.approved' || m.t === 'pair.denied') waits.approved.resolve(m);
+          else if (this.session?.channel === channel) this.sessionHandler(ch, m);
+          else if (m.t === 'ping') channel.send('ctl', { t: 'pong', n: m.n }).catch(() => {});
+        },
+        onClose: (code) => {
+          waits.hello.reject(new LinkError('link-fail', 'La Central cerró la conexión.'));
+          waits.approved.resolve({ t: 'pair.denied', code: code || 'closed' });
+          if (this.session?.channel === channel) this.sessionClose(code);
+        },
+      });
+      const hello = await withTimeout(waits.hello.promise, 15_000);
+      const certs = await peer.certs();
+      if (!(await verifyBindDigests(out.kBind, out.hh, certs.own, certs.remote, b64urlDecode(hello.bind, 32)))) {
+        channel.shut('bind');
+        throw new LinkError('bind-mismatch', 'Conexión no segura: se ha cancelado.');
+      }
+      const sel = await peer.selected();
+      const near = verdict(sel);
+      await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near, app_ver: APP_VER, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
+      this.setStatus('sas');
+      ui.onSas?.({ sas: out.sas, hubName, hubWords: words });
+      const raced = await Promise.race([confirmed, waits.approved.promise.then((m) => ({ early: m }))]);
+      if (raced?.early) throw new LinkError(raced.early.code ?? 'denied', deniedText(raced.early.code));
+      if (!raced) {
+        await channel.send('ctl', { t: 'pair.decline' }).catch(() => {});
+        channel.shut('declined');
+        throw new LinkError('profile-declined', 'Vinculación cancelada.');
+      }
+      await channel.send('ctl', { t: 'pair.ok' });
+      this.setStatus('await-hub');
+      const ap = await withTimeout(waits.approved.promise, 150_000);
+      if (ap.t !== 'pair.approved') throw new LinkError(ap.code, deniedText(ap.code));
+      const now = this.now();
+      this.rec = {
+        hub_static_pub: hubPub, hub_id: b64url(await sha256(hubPub)), hub_name: cleanName(ap.hub_name, hubName), hub_words: words.join(' · '),
+        device_id: ap.device_id, gen: 0, psk: out.psk0, rv_ids: ap.rv_ids, from_day: ap.from_day, expires_at: ap.expires_at,
+        paired_at: now, home_net: null, use_hub: false, far_ok: true, tools_auto: false, profile: ap.profile, caps: ap.caps,
+      };
+      await this.store.put('hub', this.rec);
+      await this.store.delete('tombstone');
+      this.tomb = null;
+      this.attach(channel, peer, null);
+      return this.rec;
+    } catch (e) {
+      peer?.close();
+      conv.close();
+      this.setStatus(this.rec ? 'idle' : 'none', { error: e.code });
+      throw e instanceof LinkError ? e : new LinkError('link-fail', e?.message ?? String(e));
+    }
+  }
+
+  /** «Usar esta Central» after comparing the fingerprint (§5.8). Starts false. */
+  async setUseHub(on) {
+    if (!this.rec) return;
+    this.rec.use_hub = !!on;
+    await this.store.put('hub', this.rec);
+    this.setStatus(this.status);
+  }
+
+  async setFarOk(on) {
+    if (!this.rec) return;
+    this.rec.far_ok = !!on;
+    await this.store.put('hub', this.rec);
+    this.setStatus(this.status);
+  }
+
+  // ------------------------------------------------------------------ reconnection (§6.2, §14.4)
+
+  todayId() {
+    const r = this.rec;
+    const i = utcDayOf(this.now()) - r.from_day;
+    if (i < 0 || i >= r.rv_ids.length || this.now() > r.expires_at) return null;
+    return b64urlDecode(r.rv_ids[i], 16);
+  }
+
+  /** Knock today's id. Resolves when a session is committed; rejects with a code otherwise. */
+  connect() {
+    if (this.connecting) return this.connecting;
+    this.connecting = this.doConnect().finally(() => (this.connecting = null));
+    return this.connecting;
+  }
+
+  async doConnect() {
+    if (!this.rec) throw new LinkError('none', 'Sin Central');
+    if (this.session) return this.session;
+    const rvId = this.todayId();
+    if (!rvId) {
+      this.setStatus('ids-expired');
+      throw new LinkError('ids-expired', `Hace mucho que no conectas con "${this.rec.hub_name}": vuelve a escanear su código.`);
+    }
+    const rec = this.rec;
+    const dev = await this.ensureStatic();
+    this.setStatus('connecting');
+    let peer = null;
+    let conv = null;
+    try {
+      await this.rvOpen();
+      const hs = await reconnectInitiator({ rvId, deviceStatic: dev, hubStaticPub: rec.hub_static_pub, psk: rec.psk, suite: this.suite });
+      const ePub = await hs.localEphemeral();
+      const pc = await computePc(await pcKey(rec.psk), rec.gen, ePub);
+      // Every session may use our STUN, whatever far_ok an older record holds (SECURITY.md §12); ICE still prefers
+      // the LAN pair at home.
+      const path = 'stun';
+      conv = this.rv.conversation(rvId);
+      conv.send(await hs.writeMessage(encodeReconnectMsg1({ app_ver: APP_VER, gen: rec.gen, path, pc, ts: nowS(this.now()) }), { padTo: RV_FRAME }));
+      const f2 = await conv.next(8000);
+      let p2;
+      try {
+        p2 = dec(await hs.readMessage(f2, { padTo: RV_FRAME }));
+      } catch {
+        // A msg2 that does not authenticate: the connection fails or someone interferes (§6.5). Never «revoked».
+        if (++this.fails >= MSG2_FAILS) throw new LinkError('link-fail', `No se puede conectar con "${rec.hub_name}": la conexión falla o alguien interfiere. Seguimos con el modelo de este móvil.`);
+        throw new LinkError('retry', 'msg2');
+      }
+      this.fails = 0;
+      if (p2.err?.code === 'clock') throw new LinkError('clock', 'La hora de este móvil no coincide con la de tu Central. Revisa la fecha y hora.');
+      if (p2.err?.code === 'suspended') {
+        this.setStatus('suspended');
+        throw new LinkError('suspended', 'Tu Central ha suspendido este aparato.');
+      }
+      checkCompact(p2.offer, { lanOnly: path === 'lan' });
+      const session = hs.session;
+      peer = await this.rtc.createPeer({ iceServers: path === 'stun' ? STUN : [], lanOnly: path === 'lan' });
+      const answer = await peer.accept(p2.offer);
+      conv.send(await sealFrame(session.send, enc({ answer })));
+      await openFrame(session.recv, await conv.next(8000));
+      conv.close();
+      const out = await reconnectOutputs(session);
+      await peer.opened(12_000);
+      const waits = { hello: deferred() };
+      let early = [];
+      const channel = await SecureChannel.create({
+        session, dcs: peer.channels, role: 'S',
+        onMessage: (ch, m) => (m.t === 'hello.hub' ? waits.hello.resolve(m) : this.sessionHandler ? this.sessionHandler(ch, m) : early.push([ch, m])),
+        onClose: (code) => {
+          waits.hello.reject(new LinkError('hub-gone', 'closed'));
+          this.sessionClose?.(code);
+        },
+      });
+      const hello = await withTimeout(waits.hello.promise, 10_000);
+      const certs = await peer.certs();
+      if (!(await verifyBindDigests(out.kBind, out.hh, certs.own, certs.remote, b64urlDecode(hello.bind, 32)))) {
+        channel.shut('bind');
+        throw new LinkError('bind-mismatch', 'posible intermediario');
+      }
+      const sel = await peer.selected();
+      await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near: verdict(sel), app_ver: APP_VER, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
+      this.attach(channel, peer, out.x);
+      for (const [ch, m] of early) this.sessionHandler(ch, m);
+      early = [];
+      return this.session;
+    } catch (e) {
+      conv?.close();
+      peer?.close();
+      if (!this.session) this.setStatus(this.status === 'suspended' ? 'suspended' : e.code === 'ids-expired' ? 'ids-expired' : e.code === 'link-fail' ? 'link-fail' : 'away', { error: e.code });
+      throw e instanceof LinkError ? e : new LinkError(e?.code === 'away' || e?.code === 'timeout' || e?.code === 'rv-down' ? 'away' : 'hub-gone', e?.message ?? String(e));
+    }
+  }
+
+  attach(channel, peer, x) {
+    const sess = { channel, peer, x, lastPing: this.now(), state: 'committed' };
+    this.session = sess;
+    this.okPings = 0;
+    this.sessionHandler = (ch, m) => this.onMessage(sess, ch, m);
+    this.sessionClose = (code) => this.onClose(sess, code);
+    peer.onclose = () => channel.shut('transport');
+    sess.watch = setInterval(() => {
+      if (this.now() - sess.lastPing > PING_MS * PING_MISSES) channel.shut('away');
+    }, PING_MS);
+    this.setStatus('online');
+  }
+
+  onClose(sess, code) {
+    clearInterval(sess.watch);
+    sess.x?.fill(0);
+    if (this.session !== sess) return;
+    this.session = null;
+    this.sessionHandler = null;
+    this.sessionClose = null;
+    for (const c of [...this.pending.values(), ...this.jobs.values()]) c.fail(new LinkError('hub-gone', 'Se perdió la conexión con tu Central'));
+    this.pending.clear();
+    this.jobs.clear();
+    this.offers.clear();
+    if (this.status === 'online') this.setStatus('away', { code });
+  }
+
+  async onMessage(sess, ch, m) {
+    if (ch === 'ctl') {
+      switch (m.t) {
+        case 'ping':
+          sess.lastPing = this.now();
+          this.okPings += 1;
+          this.onEvent({ type: 'ping', okPings: this.okPings });
+          return sess.channel.send('ctl', { t: 'pong', n: m.n }).catch(() => {});
+        case 'pong':
+          return;
+        case 'ratchet.commit': {
+          // Persist the new generation BEFORE acknowledging (§6.4 step 2).
+          if (!sess.x) return sess.channel.shut('protocol');
+          const { rec, ack } = await ratchet.satApplyCommit({ gen: this.rec.gen, psk: this.rec.psk }, m.gen, sess.x);
+          sess.x.fill(0);
+          sess.x = null;
+          this.rec = { ...this.rec, gen: rec.gen, psk: rec.psk };
+          await this.store.put('hub', this.rec);
+          return sess.channel.send('ctl', { t: 'ratchet.ack', gen: ack.gen });
+        }
+        case 'rv.ids':
+          this.rec = { ...this.rec, rv_ids: m.rv_ids, from_day: m.from_day, expires_at: m.expires_at };
+          return this.store.put('hub', this.rec);
+        case 'caps':
+          this.rec = { ...this.rec, caps: m.caps };
+          await this.store.put('hub', this.rec);
+          return this.setStatus(this.status);
+        case 'superseded':
+          await sess.channel.send('ctl', { t: 'superseded.ack' }).catch(() => {});
+          return sess.channel.shut('superseded');
+        case 'dev.revoked':
+          // Authenticated, in a live session: wipe the record (§6.8).
+          await this.wipe('revoked');
+          return sess.channel.shut('revoked');
+        case 'dev.suspended':
+          this.setStatus('suspended');
+          return sess.channel.shut('suspended');
+        case 'profile.offer':
+          // §21.2: the frame shows whose this device would be; only the holder's tap answers (answerOffer).
+          this.offers.set(m.offer, m.profile);
+          return this.onEvent({ type: 'profile-offer', offer: m.offer, profile: { name: m.profile.name, kind: m.profile.kind } });
+        case 'policy.changed':
+          return this.onEvent({ type: 'policy-changed' });
+        case 'bye':
+          return sess.channel.shut('bye');
+        default:
+          return sess.channel.shut('protocol');
+      }
+    }
+    if (ch === 'rpc') {
+      const call = m.cid ? this.pending.get(m.cid) : this.jobs.get(m.job ?? m.tid);
+      if (!call) return;
+      switch (m.t) {
+        case 'llm.ack':
+          this.pending.delete(m.cid);
+          call.job = m.job;
+          this.jobs.set(m.job, call);
+          if (call.abortWanted) sess.channel.send('rpc', { t: 'llm.abort', job: m.job }).catch(() => {});
+          return;
+        case 'llm.prefill':
+          return call.onPrefill?.(m.phase);
+        case 'llm.tok':
+          if (m.seq !== call.seq) return sess.channel.shut('protocol');
+          call.seq += 1;
+          call.partial += m.text;
+          return call.onTok?.(m.text);
+        case 'llm.end':
+          this.jobs.delete(m.job);
+          return call.done({ answer: m.answer, tokens: m.tokens, ...(m.filtered ? { filtered: true } : {}) });
+        case 'llm.err':
+          this.pending.delete(m.cid);
+          this.jobs.delete(m.job);
+          return call.fail(Object.assign(new LinkError(m.code === 'context-full' ? 'context-full' : m.code, m.message), { promptTokens: m.promptTokens, contextTokens: m.contextTokens, answerTokens: m.answerTokens, ...(m.resume ? { resume: m.resume } : {}) }));
+        case 'policy.cur':
+        case 'kids.usage.ok':
+          this.pending.delete(m.cid);
+          return call.done(m);
+        case 'kids.err':
+          this.pending.delete(m.cid);
+          return call.fail(new LinkError(m.code, m.message));
+        case 'task.ack':
+          this.pending.delete(m.cid);
+          call.tid = m.tid;
+          this.jobs.set(m.tid, call);
+          if (call.abortWanted) sess.channel.send('rpc', { t: 'task.cancel', tid: m.tid }).catch(() => {});
+          return;
+        case 'task.progress':
+          return call.onProgress?.({ step: m.step, steps: m.steps });
+        case 'task.part': {
+          if (m.seq !== call.parts.length) return sess.channel.shut('protocol');
+          const part = b64urlDecode(m.data);
+          call.size += part.length;
+          if (call.size > MAX_PICTURE) {
+            this.jobs.delete(m.tid);
+            sess.channel.send('rpc', { t: 'task.cancel', tid: m.tid }).catch(() => {});
+            return call.fail(new LinkError('bad-result', 'El dibujo no ha llegado bien.'));
+          }
+          call.parts.push(part);
+          return;
+        }
+        case 'task.end': {
+          this.jobs.delete(m.tid);
+          const bytes = new Uint8Array(call.size);
+          let off = 0;
+          for (const p of call.parts) (bytes.set(p, off), (off += p.length));
+          call.parts = [];
+          const shape = pngShape(bytes);
+          if (bytes.length !== m.size || !shape || shape.width !== m.width || shape.height !== m.height || b64url(await sha256(bytes)) !== m.sha256) {
+            return call.fail(new LinkError('bad-result', 'El dibujo no ha llegado bien.'));
+          }
+          return call.done({ mime: 'image/png', bytes, width: m.width, height: m.height });
+        }
+        case 'task.err':
+          this.pending.delete(m.cid);
+          this.jobs.delete(m.tid);
+          return call.fail(Object.assign(new LinkError(m.code, m.message), m.resume ? { resume: m.resume } : {}));
+      }
+    }
+  }
+
+  /** One request/answer RPC by `cid` (kids control plane: no prompt content). */
+  rpcCall(m) {
+    const sess = this.session;
+    if (!sess) return Promise.reject(new LinkError('hub-gone', 'Tu Central no está conectada.'));
+    return new Promise((resolve, reject) => {
+      const cid = this.cid++;
+      this.pending.set(cid, { done: resolve, fail: reject });
+      sess.channel.send('rpc', { ...m, cid }).catch((e) => {
+        this.pending.delete(cid);
+        reject(new LinkError('hub-gone', e.message));
+      });
+    });
+  }
+
+  /**
+   * Child devices (§27.2): the signed policy and the Central's policy_pub, for core/policy-verify.js, and what the
+   * kids screens show (child: {name, avatar, age_band}, family: [{label, avatar}]), which are not rules.
+   */
+  async kidsPolicy() {
+    const r = await this.rpcCall({ t: 'policy.get' });
+    return { policy: r.policy, sig: r.sig, pub: r.pub, child: r.child, family: r.family };
+  }
+
+  /** The holder's answer to a profile offer (§21.2). Only offers this session received; each answered once. */
+  async answerOffer(offer, ok) {
+    const sess = this.session;
+    if (!this.offers.has(offer)) throw new LinkError('not-found', 'Esa propuesta ya no está.');
+    this.offers.delete(offer);
+    if (!sess) throw new LinkError('hub-gone', 'Tu Central no está conectada.');
+    await sess.channel.send('ctl', { t: 'profile.answer', offer, ok: !!ok });
+  }
+
+  /**
+   * A picture made by the Central (§10.4 subset): `{task: 'text-to-image', prompt, tool?, seed?}` →
+   * `{mime: 'image/png', bytes, width, height}`. The bytes are checked here before anyone sees them: PNG signature,
+   * IHDR within 2048 px and equal to what the Central declared, size ≤ 8 MiB, sha256. Rejects with LinkError codes
+   * scope, policy, schedule (+resume), daily-limit, filtered, unavailable, busy, hub-gone, internal, bad-result, or an
+   * AbortError when `signal` stops it (the Central is told).
+   */
+  task(req, { onProgress, signal } = {}) {
+    if (!this.rec?.use_hub) return Promise.reject(new LinkError('use-hub-off', 'La Central no está activada en este aparato.'));
+    const sess = this.session;
+    if (!sess) return Promise.reject(new LinkError('hub-gone', 'Tu Central no está conectada.'));
+    return new Promise((resolve, reject) => {
+      const cid = this.cid++;
+      const call = {
+        cid, parts: [], size: 0, onProgress,
+        done: (v) => (cleanup(), resolve(v)),
+        fail: (e) => (cleanup(), reject(e)),
+      };
+      const onAbort = () => {
+        if (call.tid) sess.channel.send('rpc', { t: 'task.cancel', tid: call.tid }).catch(() => {});
+        else call.abortWanted = true;
+        this.pending.delete(cid);
+        if (call.tid) this.jobs.delete(call.tid);
+        call.fail(Object.assign(new Error('stopped'), { name: 'AbortError', code: 'aborted' }));
+      };
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.pending.set(cid, call);
+      sess.channel
+        .send('rpc', { t: 'task.run', cid, task: req.task, prompt: String(req.prompt ?? '').slice(0, 1000), ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}) })
+        .catch((e) => {
+          this.pending.delete(cid);
+          call.fail(new LinkError('hub-gone', e.message));
+        });
+    });
+  }
+
+  /** Child devices (§27.3): report offline usage and exit-code failures; returns the Central's view of today. */
+  async kidsUsage({ days, exit_fails = 0 }) {
+    const { t: _t, cid: _c, ...rest } = await this.rpcCall({ t: 'kids.usage', days, exit_fails });
+    return rest;
+  }
+
+  /**
+   * One remote text turn (§10.3). Never sent before use_hub. Rejects with
+   * LinkError codes: busy, model-missing, too-long, context-full, hub-gone,
+   * suspended, scope, aborted (as AbortError with .partial).
+   */
+  llm(req, { onTok, onPrefill, signal } = {}) {
+    if (!this.rec?.use_hub) return Promise.reject(new LinkError('use-hub-off', 'La Central no está activada en este aparato.'));
+    const sess = this.session;
+    if (!sess) return Promise.reject(new LinkError('hub-gone', 'Tu Central no está conectada.'));
+    return new Promise((resolve, reject) => {
+      const cid = this.cid++;
+      const call = {
+        cid, seq: 0, partial: '', onTok, onPrefill,
+        done: (v) => (cleanup(), resolve(v)),
+        fail: (e) => (cleanup(), reject(Object.assign(e, { partial: call.partial }))),
+      };
+      const onAbort = () => {
+        if (call.job) sess.channel.send('rpc', { t: 'llm.abort', job: call.job }).catch(() => {});
+        else call.abortWanted = true;
+        this.pending.delete(cid);
+        if (call.job) this.jobs.delete(call.job);
+        call.fail(Object.assign(new Error('stopped'), { name: 'AbortError', code: 'aborted' }));
+      };
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.pending.set(cid, call);
+      sess.channel
+        .send('rpc', { t: 'llm.start', cid, model: req.model, system: req.system ?? '', history: req.history, sampling: { reason: req.reason ?? null }, maxTokens: req.maxTokens ?? 3000, ...(req.ifFull ? { ifFull: req.ifFull } : {}), ...(req.tool ? { tool: req.tool } : {}) })
+        .catch((e) => {
+          this.pending.delete(cid);
+          call.fail(new LinkError('hub-gone', e.message));
+        });
+    });
+  }
+
+  /** Phone «Desvincular» (§6.8): tell the hub if reachable (F1: no message), always wipe. */
+  async wipe(why = 'forget') {
+    this.session?.channel.shut('forget');
+    this.rec = null;
+    await this.store.delete('hub');
+    if (why === 'revoked') {
+      this.tomb = { at: this.now(), why };
+      await this.store.put('tombstone', this.tomb);
+    }
+    this.setStatus('none', { why });
+  }
+
+  close() {
+    this.session?.channel.shut('close');
+    this.rv?.close();
+  }
+}
+
+const MAX_PICTURE = 8 * 1024 * 1024;
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** {width, height} of a PNG whose first chunk is a well-formed IHDR within 2048 px, else null. Nothing is decoded. */
+export function pngShape(b) {
+  if (!(b instanceof Uint8Array) || b.length < 33 || b.length > MAX_PICTURE) return null;
+  for (let i = 0; i < 8; i++) if (b[i] !== PNG_SIG[i]) return null;
+  const u32 = (o) => ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3];
+  if (u32(8) !== 13 || String.fromCharCode(b[12], b[13], b[14], b[15]) !== 'IHDR') return null;
+  const width = u32(16), height = u32(20);
+  if (width < 1 || height < 1 || width > 2048 || height > 2048) return null;
+  return { width, height };
+}
+
+function deniedText(code) {
+  return (
+    {
+      'sas-mismatch': 'El código no coincide. Pide uno nuevo en la Central.',
+      // Only a Central page opened before the any-network release still sends it.
+      'not-near': 'Tu Central lleva una versión antigua que solo vincula en la misma wifi. Recarga la Central en el ordenador y vuelve a probar.',
+      crowd: 'Alguien más ha escaneado el código. Por seguridad se ha cancelado.',
+      'window-closed': 'La Central cerró la vinculación.',
+    }[code] ?? 'La Central no ha aprobado la vinculación.'
+  );
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((a, b) => ((resolve = a), (reject = b)));
+  promise.catch(() => {});
+  return { promise, resolve, reject };
+}
+
+function withTimeout(p, ms) {
+  let t;
+  return Promise.race([p, new Promise((_, reject) => (t = setTimeout(() => reject(new LinkError('timeout', 'timeout')), ms)))]).finally(() => clearTimeout(t));
+}

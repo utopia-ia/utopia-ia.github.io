@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The frame shows inside the chat's «Tu Central» sheet, so it takes the chat's own look (elffuss-home site-chat
+   chat/slate.css): its panel #272c44 under the same slate tokens, and Archivo, the chat's type, for text and headings.
+   Text contrast on the panel: 12:1 text, 7.2:1 secondary, 6.8:1 error, 7:1 ok. /p, a page of its own, wears it too. */
+@import url("/link/shared/link.css");
+@import url("/link/shared/fonts/fonts.css");
+:root { --card: #272c44; --font: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+html, body { background: var(--card); font-size: 15px; line-height: 1.5; }
+h1, h2, h3 { font-family: var(--font); font-weight: 700; font-stretch: 108%; letter-spacing: 0; }
+.pane { padding: 18px 20px 22px; max-width: 520px; margin: 0 auto; }
+.pane h2 { font-size: 1.15em; margin: .2em 0 .7em; }
+.pane input[type=text] { width: 100%; padding: .55em .7em; margin: .3em 0 .2em; }
+.sas { font-size: 2.6em; font-weight: 700; letter-spacing: .12em; text-align: center; margin: .2em 0 .4em; font-variant-numeric: tabular-nums; }
+/* The reader: the camera over the whole frame, a square to aim at with brass corners, the rest dimmed; the title on top
+   and the line and «Cancelar» at the foot, each over a shade of the panel so they read on any picture. */
+.scanner { position: fixed; inset: 0; overflow: hidden; background: #0b0d14; color: #f1eff7; }
+.scanner video.cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #0b0d14; }
+.scan-shade { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.scan-window { position: relative; width: min(72vw, 62vh, 340px); aspect-ratio: 1; border-radius: 26px; box-shadow: 0 0 0 100vmax rgba(11, 13, 20, .5); }
+.scan-corner { position: absolute; width: 46px; height: 46px; border: 4px solid var(--accent); }
+.scan-corner.tl { top: -4px; left: -4px; border-right: 0; border-bottom: 0; border-top-left-radius: 30px; }
+.scan-corner.tr { top: -4px; right: -4px; border-left: 0; border-bottom: 0; border-top-right-radius: 30px; }
+.scan-corner.bl { bottom: -4px; left: -4px; border-right: 0; border-top: 0; border-bottom-left-radius: 30px; }
+.scan-corner.br { bottom: -4px; right: -4px; border-left: 0; border-top: 0; border-bottom-right-radius: 30px; }
+@media (prefers-reduced-motion: no-preference) {
+  .scan-window { animation: scan-breathe 2.4s ease-in-out infinite; }
+  @keyframes scan-breathe { 50% { transform: scale(1.025); } }
+}
+.scan-top { position: absolute; inset: 0 0 auto; padding: 18px 20px 48px; background: linear-gradient(rgba(11, 13, 20, .82), rgba(11, 13, 20, 0)); }
+.scan-top h2 { margin: 0; font-size: 1.15em; color: #f1eff7; }
+.scan-foot { position: absolute; inset: auto 0 0; display: grid; justify-items: center; gap: 14px; padding: 56px 20px calc(22px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(rgba(11, 13, 20, 0), rgba(11, 13, 20, .88)); }
+.scan-note { margin: 0; max-width: 34em; text-align: center; color: #f1eff7; }
+.scan-note.warn { padding: 10px 14px; border: 1px solid var(--accent); border-radius: 12px; background: rgba(39, 44, 68, .92); }
+.scan-foot .btn { min-width: 10em; background: rgba(241, 239, 247, .12); border-color: rgba(241, 239, 247, .4); color: #f1eff7; }
+.steps { padding-left: 1.2em; }
+.steps li { margin: .3em 0; }
+/* A computer's two roles: be the Central, or use another one. The first is the usual case and carries the brass button. */
+.choice { display: grid; gap: .5em; justify-items: start; padding: 14px 16px 16px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
+.choice h3 { font-size: 1.02em; margin: 0; }
+.choice p { margin: 0; }
+#choose-central { border-color: var(--accent); }
+/* /p: the Elffuss mark above its two cases; only this device's steps (p.js names the platform on <html>). */
+.p-head { margin: 0 0 1rem; }
+.pane h1 { font-size: 1.45rem; line-height: 1.25; margin: 0 0 .5rem; }
+.pane .lead { color: var(--muted); margin: 0 0 1.1rem; }
+.choice h2 { font-size: 1.05rem; margin: 0; }
+.choice .steps { margin: 0; }
+html[data-plat="ios"] [data-only]:not([data-only="ios"]),
+html[data-plat="android"] [data-only]:not([data-only="android"]),
+html[data-plat="desktop"] [data-only]:not([data-only="desktop"]) { display: none; }
+
+/* ---------- Elffuss Kids: the parents' lock (§27.5) over «El claro» ----------
+   Drawn by this frame over the kids screens: warm paper, the clearing's ink, Grandstander. It is for the parents, so
+   it is calm and plain: no animal, no yellow (the kids' «touch me» colour), keys of 72 px. Ink on paper 12.9:1. */
+.kids-pane {
+  position: fixed; inset: 0; overflow: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  padding: calc(env(safe-area-inset-top, 0px) + 24px) 20px calc(env(safe-area-inset-bottom, 0px) + 24px);
+  background: radial-gradient(120% 80% at 50% 0%, #fffdf7, #f4efe0);
+  color: #1d3a1a; font-family: "Grandstander", ui-rounded, "Arial Rounded MT Bold", system-ui, sans-serif;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.kids-pane .k-title { font-family: inherit; font-size: clamp(26px, 4.6vw, 34px); font-weight: 800; margin: 0; }
+.kids-pane .k-title:focus { outline: none; }
+.k-dots { display: flex; gap: 14px; margin: 4px 0 2px; }
+.k-dots i { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #44613a; }
+.k-dots i.on { background: #1d3a1a; border-color: #1d3a1a; }
+@media (prefers-reduced-motion: no-preference) {
+  .k-dots.shake { animation: k-shake .32s ease-in-out; }
+  @keyframes k-shake { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+}
+.k-note { margin: 0; min-height: 1.5em; font-size: 19px; font-weight: 600; color: #44613a; text-align: center; max-width: 30ch; }
+.k-note.wrong { color: #7a3d12; }
+.k-note.locked { color: #1d3a1a; }
+.k-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px; margin-top: 6px; }
+.k-key {
+  width: 72px; height: 72px; border-radius: 50%; border: 0; cursor: pointer;
+  font: 800 30px/1 "Grandstander", ui-rounded, system-ui, sans-serif; color: #1d3a1a;
+  background: #fffdf7; box-shadow: 0 6px 14px rgb(28 54 18 / .16), inset 0 -4px 0 rgb(28 54 18 / .07);
+}
+.k-key:active { transform: scale(.94); }
+.k-key.del { font-size: 26px; color: #44613a; }
+.k-key:focus-visible, .k-back:focus-visible { outline: 4px solid #44613a; outline-offset: 3px; }
+.k-back {
+  margin-top: 10px; min-height: 64px; padding: 0 30px; border: 0; border-radius: 999px; cursor: pointer;
+  font: 800 22px/1 "Grandstander", ui-rounded, system-ui, sans-serif; color: #1d3a1a;
+  background: #fffdf7; box-shadow: 0 6px 14px rgb(28 54 18 / .16);
+}
+.panel-note { margin: .6em 0; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 12px; }

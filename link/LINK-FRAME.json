@@ -1,0 +1,28 @@
+{
+  "schema": "elffuss-link/product-frame@1",
+  "base": "/link",
+  "page": "/link/frame.html",
+  "inline": "'sha256-HNqqmG0+gY5w97GFYI39HnP5B1FOlafNu6oliQBprEQ='",
+  "csp": [
+    "default-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "object-src 'none'",
+    "require-trusted-types-for 'script'",
+    "script-src 'self' 'sha256-HNqqmG0+gY5w97GFYI39HnP5B1FOlafNu6oliQBprEQ='",
+    "style-src 'self'",
+    "font-src 'self'",
+    "img-src 'self' blob: data:",
+    "media-src 'self' blob:",
+    "connect-src 'self' wss://rv.elffuss.com",
+    "worker-src 'self'",
+    "frame-src https://view.elffuss.com",
+    "trusted-types link",
+    "frame-ancestors 'self'"
+  ],
+  "headers": {
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "accelerometer=(), autoplay=(), bluetooth=(), camera=(self), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(self), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()",
+    "Integrity-Policy-Report-Only": "blocked-destinations=(script)"
+  }
+}
