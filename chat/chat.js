@@ -4010,6 +4010,9 @@ function kidsEnv(state) {
       };
     },
     openExit: () => {
+      // A frame that lost the child's record (or its Central: nothing paired any more) has no parents' code either:
+      // connecting again is the way.
+      if (kidsOrphan || (link && link.status?.status !== 'loading' && !link.status?.hub)) return connectOverKids();
       const sheet = document.getElementById('link-sheet');
       if (sheet) { sheet.hidden = false; sheet.classList.add('open'); }
       ensureLink().then((l) => l.kidsExit()).catch(() => sheet?.classList.remove('open'));
@@ -4087,10 +4090,31 @@ function kidsToAdult() {
     kids.showAgain();
   } });
 }
+// Only a frame that said «a child's device» in this page's life may end kids mode with «not a child's» (its kidsLeave:
+// the Central took the device out of the profile, or unlinked it; it held the child's record, so it said «on» first).
+// A frame whose storage was wiped says «not a child's» without ever saying «a child's»: WebKit keeps the storage of
+// another origin's frame as transient in an installed web app (measured 2026-12-03 on an iPhone: all of
+// link.elffuss.com's IndexedDB gone after closing the app). Kids mode then stays, on what this browser kept, never the
+// adult chat; the lock offers connecting again, which only the Central's owner can complete.
+let kidsFrameSaidOn = false;
+let kidsOrphan = false;
 function kidsLinkEvent(e) {
   // «Not a child's device» from the frame says nothing about kids mode without a Central: only a Central that gives
   // the device to a child (on: true) ends it.
-  if (e.type === 'kids') return e.on ? kidsOn(e) : (!e.unknown && !kidsSolo && (kids || kidsCached()) ? kidsOff() : null);
+  if (e.type === 'kids') {
+    if (e.on) {
+      kidsFrameSaidOn = true;
+      kidsOrphan = false;
+      return kidsOn(e);
+    }
+    if (e.unknown || kidsSolo || !(kids || kidsCached())) return null;
+    if (!kidsFrameSaidOn) {
+      if (!kidsOrphan) console.warn('[chat] kids: the Link frame has no child record (its storage was lost?): kids mode stays');
+      kidsOrphan = true;
+      return null;
+    }
+    return kidsOff();
+  }
   if (e.type === 'kids-exit') {
     document.getElementById('link-sheet')?.classList.remove('open');
     if (e.ok) kidsToAdult();
@@ -4373,10 +4397,12 @@ async function soloEditRules() {
 }
 
 /**
- * «Conectar con tu Central»: the Link sheet, over the door's look for a moment (kids mode hides the sheet's own close
- * button). Closed without a Central taking the device, back to Elffuss; when the Central gives it to a child, kidsOn().
+ * «Conectar con tu Central» from inside kids mode (this device alone, or a frame that lost its child's record): the
+ * Link sheet, over the door's look for a moment (kids mode hides the sheet's own close button); the adult chat stays
+ * hidden and inert all along. Closed without a Central taking the device, back to Elffuss; when the Central gives it
+ * to a child, kidsOn().
  */
-function soloConnect() {
+function connectOverKids() {
   const html = document.documentElement;
   kids?.hide();
   html.classList.remove('kids');
@@ -4386,13 +4412,14 @@ function soloConnect() {
     if (sheet.classList.contains('open')) return;
     obs.disconnect();
     html.classList.remove('kids-puerta');
-    if (!kidsSolo || !kids) return;          // a Central took it meanwhile
+    if (!kids) return;
     html.classList.add('kids');
     kids.showAgain();
   });
   if (sheet) obs.observe(sheet, { attributes: true, attributeFilter: ['class'] });
   openLinkSheet();
 }
+const soloConnect = connectOverKids;
 
 const kidsAtBoot = linkOn ? kidsCached() : null;
 if (kidsAtBoot) {
