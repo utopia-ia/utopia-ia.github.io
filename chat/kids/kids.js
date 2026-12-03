@@ -5,12 +5,12 @@
 // pantallas/NOTAS.md, the look of estilos/a-claro). The kids mode of the chat on a device that the Central has put
 // in a child profile. The Central decides (rules, filters, time, the prompts); this screen shows.
 //
-//   Inicio     the clearing: the child's name and animal; Fus is «Hablar» (one tap and he listens); the places
+//   Inicio     the clearing: the child's name and animal; Elffuss is «Hablar» (one tap and he listens); the places
 //              are Dibujar (the easel), Preguntar (the telescope), Mis cosas (the chest). An activity that is off
 //              by the rules is not there; one that cannot be done now sleeps under a moon and says so.
 //   Hablar     listen (Whisper here) → the Central answers under the kids rules (tool «hablar»; without the
 //              Central, the device's own model with the signed kids prompt and the word list, if the rules allow)
-//              → Fus reads it aloud, sentence by sentence, the one being said lit.
+//              → Elffuss reads it aloud, sentence by sentence, the one being said lit.
 //   Preguntar  topics with their question ready; then as Hablar.
 //   Dibujar    an idea (pictures) or said aloud → the Central draws it (image.generate on the Central's GPU: an
 //              iPad cannot hold the model) → kept in Mis cosas by itself; the heart marks a favourite.
@@ -25,6 +25,7 @@
 // Never: links, downloads, technical words, error codes, requests for personal data. Every fault is «¡Ups!».
 
 import { createKidsVoice, sentenceStream, stageFilter, tidy } from './kids-voice.js';
+import { createElffuss } from './elffuss-anim.js';
 import * as store from './kids-store.js';
 
 const VOZ_BARS = 9;
@@ -103,7 +104,7 @@ export function template() {
   <a class="sitio" data-act="miscosas" href="#" role="button" aria-label="${T.miscosas}"><img class="obj" src="${img('cofre')}" alt=""><span class="cartel">${T.miscosas}</span></a>
   <button class="fus" id="kids-fus" type="button" aria-label="${T.hablar}">
     <span class="halo" aria-hidden="true"></span>
-    <img class="fus-img" src="${img('fus-habla')}" alt="">
+    <img class="fus-img" data-elffuss src="${img('fus-habla')}" alt="">
     <span class="boton-hablar amarillo">${icon('micro')}${T.hablar}</span>
   </button>
   <p class="aviso" id="kids-aviso" role="status" hidden></p>
@@ -120,7 +121,7 @@ export function template() {
   <figure class="explica" id="kids-explica" hidden></figure>
   <button class="fus-grande" id="kids-fus-grande" type="button" aria-label="${T.tocaHabla}">
     <span class="ondas" aria-hidden="true"><i></i><i></i><i></i></span>
-    <img src="${img('fus-habla')}" alt="">
+    <img data-elffuss src="${img('fus-habla')}" alt="">
   </button>
   <nav class="mandos" aria-label="Mandos">
     <button class="pildora" id="kids-parar" type="button" hidden><span class="disco d-parar">${icon('parar')}</span><span>${T.parar}</span></button>
@@ -146,7 +147,7 @@ export function template() {
   <div class="chispas" id="kids-chispas" aria-hidden="true" hidden>
     <svg style="left:10%;top:24%"><use href="#k-chispa"/></svg><svg style="left:86%;top:20%;animation-delay:-.8s"><use href="#k-chispa"/></svg><svg style="left:8%;top:58%;animation-delay:-1.6s;width:24px;height:24px"><use href="#k-chispa"/></svg>
   </div>
-  <img class="fus-mira" id="kids-fus-mira" src="${img('fus-habla')}" alt="" hidden>
+  <img class="fus-mira" data-elffuss id="kids-fus-mira" src="${img('fus-habla')}" alt="" hidden>
   <div class="dormido" id="kids-dib-dormido" hidden><span class="luna-grande" aria-hidden="true">☾</span><p>${T.duerme}</p></div>
   <div class="voz" id="kids-dib-voz" aria-hidden="true" hidden>${'<i></i>'.repeat(VOZ_BARS)}</div>
   <nav class="acciones" id="kids-dib-acciones">
@@ -181,7 +182,7 @@ export function template() {
   <figure class="ver-dibujo" id="kids-ver-dibujo" hidden><img alt=""></figure>
   <div class="bocadillo" id="kids-ver-charla" hidden><p></p></div>
   <figure class="explica" id="kids-ver-explica" hidden><img alt=""></figure>
-  <img class="fus-mira" id="kids-ver-fus" src="${img('fus-habla')}" alt="" hidden>
+  <img class="fus-mira" data-elffuss id="kids-ver-fus" src="${img('fus-habla')}" alt="" hidden>
   <nav class="acciones"><button class="pildora guardar" id="kids-ver-fav" type="button" aria-pressed="false">${icon('corazon')}<span>${T.meGusta}</span></button></nav>
 </section>
 
@@ -189,7 +190,7 @@ export function template() {
   ${escena(true)}
   <header class="barra"><span></span>${candado()}</header>
   <div class="descanso"><span class="reloj" aria-hidden="true">🕔</span><p id="kids-descanso-txt" tabindex="-1"></p></div>
-  <img class="fus-duerme" src="${img('fus-habla')}" alt="">
+  <img class="fus-duerme" data-elffuss src="${img('fus-habla')}" alt="">
 </section>
 
 <section class="kids-screen" id="kids-preparar" hidden>
@@ -198,7 +199,7 @@ export function template() {
   <div class="preparar">
     <img src="${img('fus-habla')}" alt="">
     <h2 id="kids-preparar-t" tabindex="-1">Antes de empezar</h2>
-    <p id="kids-preparar-nino">Fus se está preparando para oírte. Pídeselo a papá o mamá.</p>
+    <p id="kids-preparar-nino">Elffuss se está preparando para oírte. Pídeselo a papá o mamá.</p>
     <div class="padres">
       <p id="kids-preparar-txt"></p>
       <progress id="kids-preparar-barra" max="100" hidden></progress>
@@ -235,10 +236,13 @@ export function mountKids(env) {
   document.body.append(root);
   const $ = (id) => root.querySelector(`#${id}`);
   const voice = createKidsVoice({ transcribe: env.transcribe });
+  // Elffuss alive on the screen in sight (elffuss-anim.js); without WebGL the picture stays as it was.
+  const elf = createElffuss({ src: img('fus-habla') });
+  const alive = () => elf.attach(root.querySelector(`#${current} img[data-elffuss]:not([hidden])`));
   let current = 'kids-inicio';
   let turn = null; // AbortController of what is running (listening, answering, drawing)
   let read = null; // the reader of the answer being said
-  const spoken = { q: '', a: '' };
+  const spoken = { q: '', a: '', readQ: false }; // readQ: the question was a topic's, and Elffuss says it too
 
   // ---------------- screens
   function show(id) {
@@ -246,6 +250,8 @@ export function mountKids(env) {
     for (const s of root.querySelectorAll('.kids-screen:not(.kids-solo)')) s.hidden = s.id !== id;
     current = id;
     root.querySelector(`#${id} [tabindex="-1"]`)?.focus({ preventScroll: true });
+    elf.mood(id === 'kids-descanso' ? 'sleep' : 'idle');
+    alive();
   }
   function stopAll() {
     turn?.abort();
@@ -257,7 +263,7 @@ export function mountKids(env) {
     picture = null;
   }
 
-  // ---------------- the shape of the voice while Fus listens: bars that follow what the microphone hears
+  // ---------------- the shape of the voice while Elffuss listens: bars that follow what the microphone hears
   let meterRaf = 0, meterEl = null;
   function meter(handle, el) {
     meterStop();
@@ -267,6 +273,7 @@ export function mountKids(env) {
     const tick = () => {
       const b = handle.bands?.(bars.length) || [];
       // The middle bars a little taller: the voice reads as a shape, not a row of equal sticks.
+      elf.level(Math.max(0, ...b));
       bars.forEach((x, i) => x.style.setProperty('--v', String(Math.max(0.08, Math.min(1, (b[i] || 0) * (1.15 - Math.abs(i - (bars.length - 1) / 2) / bars.length))))));
       meterRaf = requestAnimationFrame(tick);
     };
@@ -279,19 +286,8 @@ export function mountKids(env) {
     meterEl = null;
   }
   const home = () => (stopAll(), paintInicio(), show('kids-inicio'));
-  /** One word, said: a tap on a place says its name (§27.7 «voice first»). */
-  function say(text) {
-    try {
-      const s = globalThis.speechSynthesis;
-      if (!s) return;
-      s.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'es-ES';
-      s.speak(u);
-    } catch {
-      /* no voice */
-    }
-  }
+  /** One word, said: a tap on a place says its name (§27.7 «voice first»), in Elffuss's voice. */
+  const say = (text) => voice.say(text);
 
   // ---------------- what can be done now
   const link = () => env.link();
@@ -358,6 +354,7 @@ export function mountKids(env) {
     $('kids-otra').hidden = !(['hablando', 'listo', 'filtro'].includes(s) && spoken.a);
     $('kids-habla-otra').hidden = !['listo', 'no-oido', 'filtro', 'ups', 'sin-modelo', 'permiso'].includes(s) || s === 'sin-modelo';
     $('kids-fus-grande').setAttribute('aria-label', s === 'escuchando' ? T.escucho : T.tocaHabla);
+    elf.mood(s === 'escuchando' ? 'listening' : s === 'pensando' ? 'thinking' : 'idle');
     if (s === 'escuchando' && listening) meter(listening, $('kids-voz'));
     else if (meterEl === $('kids-voz')) meterStop();
   }
@@ -387,13 +384,18 @@ export function mountKids(env) {
     }
   }
 
-  /** Paint and read sentences as they come; returns {push(s), end(), stop()}. */
-  function answerOut() {
+  /**
+   * Paint and read sentences as they come; returns {push(s), end(), stop()}. `question`: said first, before the
+   * answer (a topic's question, owner 2026-12-03: «sale escrita la pregunta pero no la lee… si el niño no sabe leer no
+   * sabe de qué hablan»); it is not in the bubble, so it lights nothing there.
+   */
+  function answerOut(question = null) {
     const p = $('kids-bocadillo').querySelector('p');
     const spans = [];
+    const lit = []; // the reader's sentence k → its span in the bubble, or -1 (the question)
     read?.stop();
     const r = voice.reader({
-      onSay: (i) => light(spans, i),
+      onSay: (i) => (lit[i] >= 0 ? light(spans, lit[i]) : null),
       onDone: () => {
         spans.forEach((sp) => (sp.classList.remove('ahora'), sp.classList.add('dicho')));
         if (read === r) read = null;
@@ -401,6 +403,10 @@ export function mountKids(env) {
       },
     });
     read = r;
+    if (question) {
+      lit.push(-1);
+      r.push(question);
+    }
     return {
       push(s) {
         const sp = document.createElement('span');
@@ -408,6 +414,7 @@ export function mountKids(env) {
         if (spans.length) p.append(' ');
         p.append(sp);
         spans.push(sp);
+        lit.push(spans.length - 1);
         spoken.a += (spoken.a ? ' ' : '') + s;
         $('kids-bocadillo').hidden = false;
         if (H.dataset.state !== 'hablando') hablarState('hablando');
@@ -418,16 +425,17 @@ export function mountKids(env) {
     };
   }
 
-  /** Re-read what Fus said, from a tap. */
-  function readAgain(text, target = $('kids-bocadillo')) {
+  /** Re-read what Elffuss said, from a tap; `question` first, when it was a topic's (or a talk kept in Mis cosas). */
+  function readAgain(text, target = $('kids-bocadillo'), question = null) {
     voice.unlockSpeech();
     const p = target.querySelector('p');
     p.replaceChildren();
     const spans = [];
     read?.stop();
     const parts = voice.sentences(text);
+    const off = question ? 1 : 0;
     const r = voice.reader({
-      onSay: (i) => light(spans, i),
+      onSay: (i) => (i >= off ? light(spans, i - off) : null),
       onDone: () => {
         spans.forEach((sp) => (sp.classList.remove('ahora'), sp.classList.add('dicho')));
         if (read === r) read = null;
@@ -435,6 +443,7 @@ export function mountKids(env) {
       },
     });
     read = r;
+    if (question) r.push(question);
     for (const s of parts) {
       const sp = document.createElement('span');
       sp.textContent = s;
@@ -448,7 +457,7 @@ export function mountKids(env) {
     r.end();
   }
 
-  /** From a tap on Fus: listen now (the iPad gives the microphone only inside the tap), then ask. */
+  /** From a tap on Elffuss: listen now (the iPad gives the microphone only inside the tap), then ask. */
   function startListening(tool = 'hablar') {
     stopAll();
     if (!canTalk()) {
@@ -489,15 +498,16 @@ export function mountKids(env) {
   }
   let listening = null;
 
-  /** Ask Fus: the Central under the kids rules, else this device's model with the signed kids prompt. */
-  async function ask(q, tool, ctl = new AbortController()) {
+  /** Ask Elffuss: the Central under the kids rules, else this device's model with the signed kids prompt. */
+  async function ask(q, tool, ctl = new AbortController(), { readQ = false } = {}) {
     turn = ctl;
     spoken.q = q;
+    spoken.readQ = readQ;
     show('kids-hablar');
     paintQuestion(q);
     answerReset();
     hablarState('pensando');
-    const out = answerOut();
+    const out = answerOut(readQ ? q : null);
     const ss = sentenceStream();
     // What the model writes as stage directions («*se pone colorado*») is neither shown nor said.
     const sf = stageFilter();
@@ -562,7 +572,7 @@ export function mountKids(env) {
   /**
    * A picture that explains the answer (owner, 2026-12-01: «cuando le preguntes, que cree imágenes de lo que le está
    * preguntando, muy gráficas para niños, que se lo expliquen»): drawn like Dibujar's, from the question and the start
-   * of the answer, while Fus reads it. Kept with the talk in Mis cosas. Only where Dibujar is allowed and can draw now;
+   * of the answer, while Elffuss reads it. Kept with the talk in Mis cosas. Only where Dibujar is allowed and can draw now;
    * anything that stops it leaves the answer as it is (no «¡Ups!» for a picture nobody asked for).
    */
   let picture = null; // AbortController of the picture being made for an answer
@@ -573,7 +583,9 @@ export function mountKids(env) {
     picture = ctl;
     const fig = $('kids-explica');
     fig.classList.remove('aparece');
-    fig.replaceChildren(Object.assign(document.createElement('div'), { className: 'blanco', innerHTML: `<span class="pincel" aria-hidden="true">${icon('pincel')}</span>` }));
+    const sheet = paper();
+    fig.replaceChildren(sheet);
+    const steps = painting(sheet);
     fig.hidden = false;
     H.dataset.dibujo = 'pintando';
     // The question and the first sentences of the answer: what is explained, not only what was asked.
@@ -583,9 +595,9 @@ export function mountKids(env) {
       let r;
       if (solo) {
         if (refused('dibujar', words, true)) throw Object.assign(new Error('no'), { code: 'refused' });
-        r = await solo.draw({ prompt: words, seed, signal: ctl.signal });
+        r = await solo.draw({ prompt: words, seed, signal: ctl.signal, onProgress: steps.progress });
         solo.touch();
-      } else r = await link().task({ task: 'text-to-image', prompt: words, tool: 'dibujar', seed }, { signal: ctl.signal });
+      } else r = await link().task({ task: 'text-to-image', prompt: words, tool: 'dibujar', seed }, { signal: ctl.signal, onProgress: steps.progress });
       if (picture !== ctl || !r?.png) return;
       const im = document.createElement('img');
       im.alt = `Dibujo: ${q}`;
@@ -599,6 +611,7 @@ export function mountKids(env) {
       fig.hidden = true;
       delete H.dataset.dibujo;
     } finally {
+      steps.stop();
       if (picture === ctl) picture = null;
     }
   }
@@ -642,6 +655,34 @@ export function mountKids(env) {
     say($('kids-descanso-txt').textContent);
   }
 
+  // ---------------- a picture being painted (owner, 2026-12-03: «cuando se está creando el dibujo no queda muy bien»):
+  // not an empty striped box but paper that fills with watercolour washes, step by step, a big brush moving over it and
+  // three drops that fill in; no numbers. The steps move with the task's progress and, when it says nothing (the first
+  // download, a picture maker that runs in one go), with time, so the paper is never still.
+  function paper() {
+    const d = document.createElement('div');
+    d.className = 'blanco pintando';
+    d.dataset.paso = '0';
+    d.innerHTML = `${'<i class="mancha"></i>'.repeat(5)}<span class="pincel" aria-hidden="true">${icon('pincel')}</span><span class="gotas" aria-hidden="true"><i></i><i></i><i></i></span>`;
+    return d;
+  }
+  function painting(el, onStep = () => {}) {
+    let k = 0;
+    const set = (n) => {
+      n = Math.min(T.pasos.length - 1, n);
+      if (n <= k) return;
+      k = n;
+      el.dataset.paso = String(k);
+      onStep(k);
+    };
+    const t1 = setTimeout(() => set(1), 3000);
+    const t2 = setTimeout(() => set(2), 8000);
+    return {
+      progress: (p) => p?.steps && set(Math.floor((p.step / p.steps) * T.pasos.length)),
+      stop: () => (clearTimeout(t1), clearTimeout(t2)),
+    };
+  }
+
   // ---------------- Dibujar
   const D = $('kids-dibujar');
   let lastIdea = null;
@@ -658,9 +699,10 @@ export function mountKids(env) {
     $('kids-dimelo').hidden = s !== 'elegir';
     $('kids-guardar').hidden = s !== 'listo';
     $('kids-otra-dibujo').hidden = !['listo', 'aviso'].includes(s);
-    // With the picture made, Fus can be talked to again from here (owner, 2026-12-01: «una vez dibuja no le puedo
+    // With the picture made, Elffuss can be talked to again from here (owner, 2026-12-01: «una vez dibuja no le puedo
     // volver a hablar»): the one yellow of this screen.
     $('kids-dib-hablar').hidden = s !== 'listo' || tools().hablar === false;
+    alive();
   }
   function openDibujar() {
     stopAll();
@@ -688,17 +730,16 @@ export function mountKids(env) {
     pet.querySelector('span').textContent = `«${idea.label}»`;
     const lienzo = $('kids-lienzo');
     lienzo.classList.remove('aparece');
-    lienzo.replaceChildren(Object.assign(document.createElement('div'), { className: 'blanco', innerHTML: `<span class="pincel" aria-hidden="true">${icon('pincel')}</span>` }));
+    const sheet = paper();
+    lienzo.replaceChildren(sheet);
     dibujarState('creando');
     $('kids-paso').textContent = T.pasos[0];
-    say(T.pasos[0]);
+    // What is being drawn, said: a child who cannot read the request still knows (owner, 2026-12-03).
+    say(`${idea.label}. ${T.pasos[0]}`);
+    const steps = painting(sheet, (k) => turn === ctl && ($('kids-paso').textContent = T.pasos[k]));
     try {
       const seed = Math.floor(Math.random() * 2 ** 31);
-      const onProgress = (p) => {
-        if (turn !== ctl || !p.steps) return;
-        const k = Math.min(T.pasos.length - 1, Math.floor((p.step / p.steps) * T.pasos.length));
-        $('kids-paso').textContent = T.pasos[k];
-      };
+      const onProgress = (p) => turn === ctl && steps.progress(p);
       let r;
       if (solo) {
         const no = refused('dibujar', idea.prompt, true);
@@ -706,6 +747,7 @@ export function mountKids(env) {
         r = await solo.draw({ prompt: idea.prompt, seed, signal: ctl.signal, onProgress });
         solo.touch();
       } else r = await link().task({ task: 'text-to-image', prompt: idea.prompt, tool: 'dibujar', seed }, { signal: ctl.signal, onProgress });
+      steps.stop();
       if (turn !== ctl) return;
       const png = new Blob([r.png], { type: 'image/png' });
       const rec = await store.keep({ kind: 'dibujo', png: r.png, idea: idea.label, prompt: idea.prompt });
@@ -719,6 +761,7 @@ export function mountKids(env) {
       dibujarState('listo');
       turn = null;
     } catch (e) {
+      steps.stop();
       if (turn !== ctl || e?.name === 'AbortError' || e?.code === 'aborted') return;
       turn = null;
       fault(e, 'dibujar');
@@ -862,7 +905,8 @@ export function mountKids(env) {
       pq.querySelector('img').src = avatar(state.child?.avatar);
       pq.hidden = !rec.q;
       $('kids-ver-fus').hidden = false;
-      readAgain(rec.a || '', ch);
+      alive();
+      readAgain(rec.a || '', ch, rec.q || null);
     }
   }
 
@@ -899,8 +943,8 @@ export function mountKids(env) {
     show('kids-preparar');
     const mb = need > 0 ? Math.max(1, Math.round(need / 1e6)) : 0;
     $('kids-preparar-txt').textContent = need < 0
-      ? 'Este aparato no puede reconocer la voz. Fus seguirá aquí para dibujar y guardar las cosas.'
-      : `Para que Fus entienda lo que le dicen, este aparato guarda un modelo de voz de ${mb} MB una sola vez. Lo que se dice no sale del aparato.`;
+      ? 'Este aparato no puede reconocer la voz. Elffuss seguirá aquí para dibujar y guardar las cosas.'
+      : `Para que Elffuss entienda lo que le dicen, este aparato guarda un modelo de voz de ${mb} MB una sola vez. Lo que se dice no sale del aparato.`;
     $('kids-preparar-nino').hidden = need < 0;
     $('kids-preparar-si').hidden = need < 0;
     $('kids-preparar-nota').textContent = 'Mejor con wifi.';
@@ -930,7 +974,8 @@ export function mountKids(env) {
     }
     const left = await env.asrMissing().catch(() => -1);
     if (left === 0) {
-      say(`¡Hola, ${state.child?.name || ''}! Soy Fus.`);
+      say(`¡Hola, ${state.child?.name || ''}! Soy Elffuss.`);
+      elf.greet();
       home();
       return;
     }
@@ -951,7 +996,7 @@ export function mountKids(env) {
     read = null;
     hablarState('listo');
   });
-  $('kids-otra').addEventListener('click', () => spoken.a && readAgain(spoken.a));
+  $('kids-otra').addEventListener('click', () => spoken.a && readAgain(spoken.a, $('kids-bocadillo'), spoken.readQ ? spoken.q : null));
   for (const a of root.querySelectorAll('#kids-inicio .sitio')) {
     a.addEventListener('click', (e) => {
       e.preventDefault();
@@ -971,7 +1016,7 @@ export function mountKids(env) {
     if (!canTalk()) return startListening('preguntar');
     const n = asked.get(label) ?? 0;
     asked.set(label, n + 1);
-    ask(qs[n % qs.length], 'preguntar');
+    ask(qs[n % qs.length], 'preguntar', undefined, { readQ: true });
   })));
   $('kids-pregunta-tu').addEventListener('click', () => startListening('preguntar'));
   $('kids-ideas').replaceChildren(...IDEAS.map(([emo, label, prompt]) => idea(emo, label, () => draw({ label, prompt }))));
@@ -1067,6 +1112,7 @@ export function mountKids(env) {
   const startup = async () => {
     paintInicio();
     show('kids-inicio');
+    elf.greet();
     const need = await env.asrMissing().catch(() => -1);
     if (need > 0) prepare();
   };
@@ -1097,6 +1143,7 @@ export function mountKids(env) {
     },
     destroy() {
       stopAll();
+      elf.destroy();
       clearInterval(restWatch);
       root.remove();
     },

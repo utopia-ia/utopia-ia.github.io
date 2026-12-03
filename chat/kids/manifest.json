@@ -1,7 +1,7 @@
 {
   "name": "Elffuss Kids",
   "short_name": "Elffuss Kids",
-  "description": "Elffuss for children: talk with Fus, draw and keep their things, under the rules a parent sets on their Central.",
+  "description": "For children: talk with Elffuss, draw and keep their things, under the rules a parent sets on their Central.",
   "id": "./",
   "start_url": "../../?kids=1",
   "scope": "../../",

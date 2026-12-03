@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Elffuss Kids «El claro» (owner's choice of 2026-11-26, style A): a painted clearing where every activity is a
-   place, and Fus, the forest sprite, who listens. Ported from the proposal (_propuestas/2026-11-26-elffuss-kids/
+   place, and Elffuss, the forest sprite, who listens. Ported from the proposal (_propuestas/2026-11-26-elffuss-kids/
    estilos/a-claro). Grandstander (SIL OFL 1.1, fonts/OFL-Grandstander.txt). Pictures by SANA (img/origen in the
    proposal). Calm: one yellow thing per screen (the «touch me» colour, never «Parar»), ink on paper ≥ 7:1, targets
    ≥ 64 px, no countdowns; no red for errors (the heart and the «Parar» disc of the proposal are the only reds). */
@@ -133,7 +133,7 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 }
 #kids .aviso[hidden] { display: none; }
 
-/* Fus: the one who listens. He is the big «Hablar» button. */
+/* Elffuss: the one who listens. He is the big «Hablar» button. */
 #kids .fus { position: absolute; left: var(--x, 50%); top: var(--y); height: var(--h); transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; }
 #kids .fus-img { height: 100%; width: auto; display: block; transform-origin: 50% 94%; filter: drop-shadow(0 14px 14px rgb(var(--sombra) / .32)); animation: k-respira 3.6s ease-in-out infinite; }
 @keyframes k-respira { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.018, .978); } }
@@ -153,14 +153,14 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 #kids .fus:active .fus-img { animation: none; transform: scale(1.06, .9); transition: transform .09s; }
 #kids .fus:active .boton-hablar { transform: translate(-50%, -20%) scale(.94); transition-duration: .09s; }
 
-/* positions, iPad portrait: three places and Fus (an activity that is off goes, and the clearing rearranges) */
+/* positions, iPad portrait: three places and Elffuss (an activity that is off goes, and the clearing rearranges) */
 #kids-inicio { --fila: 0; }
 #kids [data-act="preguntar"] { --x: 77%; --y: 49%; --h: 21%; }
 #kids [data-act="dibujar"]   { --x: 22%; --y: 60%; --h: 24%; }
 #kids [data-act="miscosas"]  { --x: 81%; --y: 93%; --h: 14%; }
 #kids .fus { --y: 86%; --h: 30%; --x: 46%; }
 
-/* ---------- Hablar: Fus close up, the clearing blurred behind ---------- */
+/* ---------- Hablar: Elffuss close up, the clearing blurred behind ---------- */
 #kids .pregunta { position: absolute; z-index: 2; right: clamp(16px, 3vw, 30px); top: calc(env(safe-area-inset-top, 0px) + clamp(104px, 11vh, 132px)); display: flex; align-items: center; gap: 12px; max-width: 78%; }
 #kids .pregunta[hidden] { display: none; }
 #kids .pregunta p { margin: 0; padding: 14px 22px 16px; text-wrap: balance; background: rgb(255 253 247 / .9); border-radius: 26px 26px 8px 26px; font-weight: 700; font-size: clamp(19px, 3vw, 25px); line-height: 1.25; box-shadow: 0 8px 18px rgb(var(--sombra) / .2); }
@@ -172,7 +172,7 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
   background: var(--papel); border-radius: 40px; box-shadow: 0 22px 40px rgb(var(--sombra) / .28), inset 0 -5px 0 rgb(var(--sombra) / .06);
 }
 #kids .bocadillo[hidden] { display: none; }
-/* the tail points down to Fus, who is speaking */
+/* the tail points down to Elffuss, who is speaking */
 #kids #kids-bocadillo::after { content: ""; position: absolute; left: 50%; bottom: -26px; width: 52px; height: 40px; translate: -50% 0; background: var(--papel); clip-path: path("M0 0 H52 C40 8 30 22 24 40 C22 24 14 10 0 0 Z"); }
 #kids .bocadillo p { margin: 0; font-size: clamp(23px, 3.9vw, 34px); line-height: 1.38; font-weight: 600; text-wrap: pretty; max-height: max(5.6em, calc(100dvh - clamp(186px, 21vh, 250px) - min(40vh, 90vw) - 260px)); overflow: auto; }
 #kids .bocadillo span { border-radius: .3em; transition: background-color .35s var(--sale), color .35s; padding: 0 .08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
@@ -190,7 +190,7 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 #kids .ondas i:nth-child(2) { animation-delay: .7s; }
 #kids .ondas i:nth-child(3) { animation-delay: 1.4s; }
 @keyframes k-onda { 0% { scale: .45; opacity: .95; } 100% { scale: 1.25; opacity: 0; } }
-/* the shape of the voice while Fus listens: bars that follow the microphone, under «Te escucho» */
+/* the shape of the voice while Elffuss listens: bars that follow the microphone, under «Te escucho» */
 #kids .voz {
   position: absolute; z-index: 3; left: 50%; translate: -50% 0;
   top: calc(env(safe-area-inset-top, 0px) + clamp(186px, 21vh, 250px) + clamp(88px, 9.5vh, 108px));
@@ -200,7 +200,7 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 #kids .voz[hidden] { display: none; }
 #kids .voz i { width: clamp(10px, 1.5vw, 13px); height: 76%; border-radius: 999px; background: linear-gradient(to top, var(--tinta-2), #79a957); transform: scaleY(var(--v, .08)); transition: transform 80ms linear; }
 #kids-dibujar .voz { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(18px, 3vh, 34px) + 96px); }
-/* a picture that explains the answer: Fus steps aside to the corner (still the button to talk) */
+/* a picture that explains the answer: Elffuss steps aside to the corner (still the button to talk) */
 #kids .explica {
   position: absolute; z-index: 1; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(110px, 12vh, 140px));
   width: min(36vh, 64vw); margin: 0; translate: -50% 0; rotate: -1.4deg; padding: clamp(8px, 1.4vw, 14px); background: #fbf6ea; border-radius: 6px;
@@ -211,6 +211,32 @@ html.kids .link-sheet-head, html.kids .link-sheet-note { display: none; }
 #kids .explica .blanco { display: grid; place-items: center; background: repeating-linear-gradient(135deg, #fbf6ea 0 18px, #f6efdd 18px 36px); }
 #kids .explica .pincel { font-size: clamp(54px, 9vw, 90px); color: var(--tinta-2); animation: k-pinta 1.6s ease-in-out infinite; }
 #kids .explica.aparece { animation: k-aparece .9s var(--sale) both; }
+/* a picture being painted: warm paper that fills with watercolour washes step by step, a big brush, three drops */
+#kids .lienzo .blanco.pintando, #kids .explica .blanco.pintando {
+  position: relative; overflow: hidden; isolation: isolate;
+  background: radial-gradient(130% 100% at 30% 15%, #fffcf3, #f6eedb 70%, #efe3c8);
+}
+#kids .pintando .mancha {
+  position: absolute; z-index: -1; width: 48%; aspect-ratio: 1; border-radius: 58% 42% 55% 45% / 47% 58% 42% 53%;
+  filter: blur(12px); mix-blend-mode: multiply; opacity: 0; scale: .35;
+  transition: opacity 1.8s var(--sale), scale 2.6s var(--sale); animation: k-agua 6s ease-in-out infinite alternate;
+}
+#kids .pintando .mancha:nth-child(1) { left: 4%; top: 2%; width: 56%; background: #9fcfee; }
+#kids .pintando .mancha:nth-child(2) { right: 4%; top: 6%; width: 34%; background: #ffd75c; animation-delay: -2s; }
+#kids .pintando .mancha:nth-child(3) { left: -4%; bottom: -6%; width: 70%; background: #a8d47c; animation-delay: -4s; }
+#kids .pintando .mancha:nth-child(4) { right: 2%; bottom: 8%; width: 42%; background: #f5b3c3; animation-delay: -1s; }
+#kids .pintando .mancha:nth-child(5) { left: 30%; top: 30%; width: 40%; background: #cbb5ee; animation-delay: -3s; }
+#kids .pintando[data-paso] .mancha:nth-child(-n+2) { opacity: .8; scale: 1; }
+#kids .pintando:is([data-paso="1"], [data-paso="2"]) .mancha:nth-child(-n+4) { opacity: .72; scale: 1; }
+#kids .pintando[data-paso="2"] .mancha:nth-child(5) { opacity: .6; scale: 1; }
+@keyframes k-agua { to { translate: 5% -4%; rotate: 10deg; } }
+#kids .pintando .pincel { font-size: clamp(84px, 15vw, 150px); color: var(--tinta); filter: drop-shadow(0 10px 10px rgb(var(--sombra) / .28)); }
+#kids .explica .pintando .pincel { font-size: clamp(60px, 10vw, 104px); }
+#kids .pintando .gotas { position: absolute; left: 50%; bottom: 7%; translate: -50% 0; display: flex; gap: clamp(10px, 1.6vw, 16px); }
+#kids .pintando .gotas i { width: clamp(16px, 2.4vw, 22px); aspect-ratio: 1; border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: rgb(var(--sombra) / .14); box-shadow: inset 0 -2px 0 rgb(0 0 0 / .06); transition: background-color .9s var(--sale), scale .6s var(--muelle); }
+#kids .pintando[data-paso] .gotas i:nth-child(1) { background: #5aa7dc; scale: 1.1; }
+#kids .pintando:is([data-paso="1"], [data-paso="2"]) .gotas i:nth-child(2) { background: #f0b326; scale: 1.1; }
+#kids .pintando[data-paso="2"] .gotas i:nth-child(3) { background: #6fb446; scale: 1.1; }
 #kids-hablar[data-dibujo] .fus-grande { left: auto; right: clamp(4px, 2vw, 24px); translate: none; height: min(22vh, 34vw); z-index: 2; }
 #kids-hablar[data-dibujo] .explica { left: 42%; }
 #kids-ver[data-dibujo] #kids-ver-fus { display: none; }
@@ -465,3 +491,10 @@ html.kids-puerta .link-sheet { z-index: 200; }
   #kids .pildora:active, #kids .kids-volver:active { transform: none; outline: 4px solid var(--sol); }
   #kids .candado.aguantando { background: rgb(29 58 26 / .55); }
 }
+
+/* ---------- Elffuss alive (elffuss-anim.js): the canvas over his picture, which stays for the layout ---------- */
+#kids .elffuss-vivo > img[data-elffuss] { visibility: hidden; animation: none !important; }
+#kids .elffuss-lienzo { position: absolute; pointer-events: none; transform-origin: 50% 92%; transition: transform .45s var(--muelle); }
+#kids .fus:active .elffuss-lienzo, #kids .fus-grande:active .elffuss-lienzo { transform: scale(1.05, .9); transition-duration: .09s; }
+#kids-descanso .elffuss-lienzo { filter: saturate(.7) brightness(.9) drop-shadow(0 14px 14px rgb(var(--sombra) / .3)); }
+#kids .fus .elffuss-lienzo, #kids .fus-grande .elffuss-lienzo, #kids-dibujar .elffuss-lienzo, #kids-ver .elffuss-lienzo { filter: drop-shadow(0 14px 14px rgb(var(--sombra) / .32)); }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 //
-// The voice of Elffuss Kids: Fus listens once and reads its answer aloud, sentence by sentence.
+// The voice of Elffuss Kids: Elffuss listens once and reads its answer aloud, sentence by sentence.
 //
 // Listening: the microphone opens inside the child's tap (an iPad grants the microphone and starts sound only from a
 // tap, and nothing after its awaits), the chat's endpointer (voice-core.js) ends what was said after a pause, and the
@@ -9,7 +9,7 @@
 // turns it into words in this browser. Nothing of the audio leaves the device.
 //
 // Reading: the chat's voice (owner decision 2026-11-28: «la del chat hasta que elija otra»). On a phone or tablet the
-// chat reads with the device's own voice (speechSynthesis, Spain's Spanish), so Fus does too; each sentence is one
+// chat reads with the device's own voice (speechSynthesis, Spain's Spanish), so Elffuss does too; each sentence is one
 // utterance, so the screen can light the sentence being said.
 
 import { createEndpointer, resampleTo16k, isHallucination } from '../voice-core.js';
@@ -26,7 +26,7 @@ export function sentences(text) {
 }
 
 /**
- * Takes out of an answer what is not said to a child: stage directions written in it, «*se ríe*», «(Fus se pone
+ * Takes out of an answer what is not said to a child: stage directions written in it, «*se ríe*», «(Elffuss se pone
  * colorado)», «[sonríe]» (owner, 2026-12-01: «da detalles como "cara colorada" que sobran cuando habla»). Markdown
  * bold («**así**») keeps its words. Streaming: push(tok) → the text to show; end() → the rest. An opening mark that is
  * never closed within `maxHidden` characters was not a stage direction: its text comes back.
@@ -96,6 +96,19 @@ export function speakable(s) {
     .trim();
 }
 
+/**
+ * How Elffuss says a sentence (owner, 2026-12-03: «¿le podemos poner un poco más de emoción?»): a little higher and
+ * warmer than the device's plain voice, brighter in an exclamation, rising in a question, slower when it trails off;
+ * and the silence after it, longer after a question (time to think) or «…». The device's voice does the rest.
+ */
+export function prosody(s) {
+  const t = String(s).trim().replace(/["»”)\s]+$/u, '');
+  if (/(…|\.\.\.)$/.test(t)) return { pitch: 1.06, rate: 0.88, pause: 600 };
+  if (t.endsWith('!')) return { pitch: 1.24, rate: 1.0, pause: 380 };
+  if (t.endsWith('?')) return { pitch: 1.16, rate: 0.95, pause: 460 };
+  return { pitch: 1.1, rate: 0.93, pause: 320 };
+}
+
 /** Pulls whole sentences out of a token stream: push(tok) → [new sentences]; end() → the rest. */
 export function sentenceStream() {
   let buf = '';
@@ -137,10 +150,38 @@ export function createKidsVoice(hooks) {
 
   // ---------------- reading aloud
   const synth = () => globalThis.speechSynthesis;
+  // The richer download of a voice first, when the device has one («Mónica (mejorada)», «… Premium»): it sounds far
+  // less flat than the compact one an iPad comes with.
+  const RICH = /premium|enhanced|mejorad|neural/i;
   function spanishVoice() {
     const all = synth()?.getVoices?.() || [];
     const es = all.filter((v) => (v.lang || '').replace('_', '-') === 'es-ES');
-    return es.find((v) => /m[oó]nica/i.test(v.name)) || es.find((v) => v.localService) || es[0] || all.find((v) => (v.lang || '').startsWith('es')) || null;
+    const rich = (v) => RICH.test(`${v.name} ${v.voiceURI || ''}`);
+    const monica = (v) => /m[oó]nica/i.test(v.name);
+    return es.find((v) => monica(v) && rich(v)) || es.find(rich) || es.find(monica) || es.find((v) => v.localService) || es[0] || all.find((v) => (v.lang || '').startsWith('es')) || null;
+  }
+  /** One utterance in Elffuss's way of saying it (prosody), the emoji and marks left out. */
+  function utterance(text, rate = 1) {
+    const said = speakable(text);
+    const p = prosody(said);
+    const u = new SpeechSynthesisUtterance(said);
+    u.lang = 'es-ES';
+    const v = spanishVoice();
+    if (v) u.voice = v;
+    u.pitch = p.pitch;
+    u.rate = p.rate * rate;
+    return u;
+  }
+  /** A word or two said at once (a place's name, a step while it paints): what was being said stops. */
+  function say(text) {
+    try {
+      const s = synth();
+      if (!s || !speakable(text)) return;
+      s.cancel();
+      s.speak(utterance(text));
+    } catch {
+      /* no voice */
+    }
   }
   /** From a tap: a silent utterance, so the device lets later ones speak (Safari on an iPad). */
   function unlockSpeech() {
@@ -159,8 +200,7 @@ export function createKidsVoice(hooks) {
    */
   function reader({ onSay = () => {}, onDone = () => {}, rate = 1 } = {}) {
     const queue = [];
-    let i = 0, speaking = false, ended = false, stopped = false;
-    const v = spanishVoice();
+    let i = 0, speaking = false, ended = false, stopped = false, gap = 0;
     const next = () => {
       if (stopped || speaking) return;
       if (i >= queue.length) {
@@ -182,14 +222,17 @@ export function createKidsVoice(hooks) {
         }, 400);
         return;
       }
-      const u = new SpeechSynthesisUtterance(said);
-      u.lang = 'es-ES';
-      if (v) u.voice = v;
-      u.rate = rate;
+      const u = utterance(said, rate);
       u.onstart = () => onSay(k);
+      // The silence after a sentence (owner, 2026-12-03: «que respete mejor los silencios»): one utterance ran into
+      // the next with no breath between them.
       const after = () => {
-        speaking = false;
-        next();
+        if (stopped) return;
+        clearTimeout(gap);
+        gap = setTimeout(() => {
+          speaking = false;
+          next();
+        }, prosody(said).pause);
       };
       u.onend = after;
       u.onerror = after;
@@ -212,6 +255,7 @@ export function createKidsVoice(hooks) {
       stop() {
         if (stopped) return;
         stopped = true;
+        clearTimeout(gap);
         try {
           synth()?.cancel();
         } catch {
@@ -322,7 +366,7 @@ export function createKidsVoice(hooks) {
     });
     return {
       done,
-      /** End now: what was said so far is used (a second tap on Fus). */
+      /** End now: what was said so far is used (a second tap on Elffuss). */
       stop: () => finish?.(ep.end()?.audio ?? null),
       level: () => ep.level,
       /** n values from 0 to 1: the voice's loudness in n bands from low to high (80 Hz to 4 kHz), now. */
@@ -348,5 +392,5 @@ export function createKidsVoice(hooks) {
     return out;
   }
 
-  return { listen, reader, unlockSpeech, sentences, coarse };
+  return { listen, reader, say, unlockSpeech, sentences, coarse };
 }

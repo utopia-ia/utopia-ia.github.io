@@ -3,7 +3,7 @@
 //
 // Elffuss Kids on this device alone, without a Central (owner, 2026-12-01: «¿no se puede usar sin Central? en los casos
 // de los que tengan ordenadores o iPads potentes»). The parent sets the rules here, on the device itself, and a 6-digit
-// code keeps them; Fus talks and draws with this device's own models. The rules are the Central's, applied the
+// code keeps them; Elffuss talks and draws with this device's own models. The rules are the Central's, applied the
 // Central's way: the same schedule code (link/core/kids-schedule.js, copied by link-sync.mjs), the same activity
 // minutes (a request counts the gap since the last one when it is at most 5 minutes, else 1 minute) and the same word
 // lists. What differs, and the setup screen says so: the rules live in this browser and only the code guards them.

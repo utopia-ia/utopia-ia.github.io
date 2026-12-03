@@ -9,7 +9,7 @@
 //                    who only wants to see it, «Probarlo sin crear nada». Editing later: the same form, the code optional.
 //   prepareScreen()  what this device keeps once to hear, talk and draw, with one «Preparar».
 //   codePad()        the parents' keypad over kids mode: six digits, a minute's wait after five wrong ones.
-//   parentsMenu()    change the rules, connect to a Central, leave kids mode, or back to Fus. «Mis cosas» stays in
+//   parentsMenu()    change the rules, connect to a Central, leave kids mode, or back to Elffuss. «Mis cosas» stays in
 //                    all of them.
 //
 // Each returns { el, destroy() }; the caller puts `el` in place.
@@ -83,7 +83,7 @@ export function setupScreen({ rules = null, onSave, onTrial = null, onBack }) {
       </div>
       <div class="solo-grupo" role="group" aria-labelledby="kids-solo-g2">
         <h2 id="kids-solo-g2">Horario</h2>
-        <p class="nota">Fuera de estas horas, o cuando se acabe su tiempo del día, Fus le dice que toca descansar.</p>
+        <p class="nota">Fuera de estas horas, o cuando se acabe su tiempo del día, Elffuss le dice que toca descansar.</p>
         <div class="solo-horas">
           <label for="kids-solo-desde">Desde</label><input id="kids-solo-desde" type="time" step="300" value="${w.from}">
           <label for="kids-solo-hasta">Hasta</label><input id="kids-solo-hasta" type="time" step="300" value="${w.to}">
@@ -112,7 +112,7 @@ export function setupScreen({ rules = null, onSave, onTrial = null, onBack }) {
   $('kids-solo-t').textContent = edit ? `Las normas de ${r.child.name}` : 'Solo en este aparato';
   $('kids-solo-sub').textContent = edit
     ? 'Los cambios valen desde ya. Lo que ha hecho se queda en Mis cosas.'
-    : 'Fus oye, habla y dibuja aquí mismo, sin Central. Las normas las pones tú y se guardan en este aparato, protegidas con tu código.';
+    : 'Elffuss oye, habla y dibuja aquí mismo, sin Central. Las normas las pones tú y se guardan en este aparato, protegidas con tu código.';
   $('kids-solo-codigo-nota').textContent = edit
     ? 'Déjalo vacío para no cambiarlo.'
     : 'Con él se cambian estas normas o se sale del modo niños. Si un día conectas este aparato a una Central, lo que haya hecho se queda.';
@@ -179,7 +179,7 @@ export function prepareScreen({ need, onPrepare, onBack }) {
     <h2 id="kids-solo-prep-t" tabindex="-1">Antes de empezar</h2>
     <div class="padres">
       <p id="kids-solo-prep-txt"></p>
-      <p id="kids-solo-prep-dibujo" hidden>En este aparato Fus no puede dibujar. Hablar y preguntar, sí.</p>
+      <p id="kids-solo-prep-dibujo" hidden>En este aparato Elffuss no puede dibujar. Hablar y preguntar, sí.</p>
       <progress id="kids-solo-prep-barra" max="100" hidden></progress>
       <p class="nota" id="kids-solo-prep-nota">Mejor con wifi.</p>
     </div>
@@ -189,7 +189,7 @@ export function prepareScreen({ need, onPrepare, onBack }) {
     </div>
   </div>`;
   const $ = (id) => s.querySelector(`#${id}`);
-  $('kids-solo-prep-txt').textContent = `Fus guarda en este aparato lo que necesita para oír, hablar${need.draw ? ' y dibujar' : ''}: ${sizeText(need.bytes)}, una sola vez. Lo que se dice y se dibuja no sale del aparato.`;
+  $('kids-solo-prep-txt').textContent = `Elffuss guarda en este aparato lo que necesita para oír, hablar${need.draw ? ' y dibujar' : ''}: ${sizeText(need.bytes)}, una sola vez. Lo que se dice y se dibuja no sale del aparato.`;
   $('kids-solo-prep-dibujo').hidden = need.draw;
   $('kids-solo-prep-no').addEventListener('click', () => onBack());
   $('kids-solo-prep-si').addEventListener('click', async () => {
@@ -293,7 +293,7 @@ export function parentsMenu({ name, onRules, onConnect, onLeave, onBack }) {
     <button class="pildora amarillo" type="button" id="kids-solo-seguir"><span></span></button>
     <p class="nota">Lo que ha hecho se queda en Mis cosas, también si conectas este aparato a una Central.</p>
   </div>`;
-  s.querySelector('#kids-solo-seguir span').textContent = name ? `Volver con ${name}` : 'Volver con Fus';
+  s.querySelector('#kids-solo-seguir span').textContent = name ? `Volver con ${name}` : 'Volver con Elffuss';
   s.querySelector('#kids-solo-normas').addEventListener('click', () => onRules());
   s.querySelector('#kids-solo-central').addEventListener('click', () => onConnect());
   s.querySelector('#kids-solo-salir').addEventListener('click', () => onLeave());

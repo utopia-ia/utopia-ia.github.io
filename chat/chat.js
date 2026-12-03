@@ -3894,7 +3894,7 @@ async function boot() {
     // Whatever happened above, a turn never waits forever for the start, and the voice control appears.
     markDetected(); markChecked();
     if (device.ok) startVoice();
-    // Elffuss Kids: now it is known whether this device can run Fus by itself (the door's «Usar solo en este
+    // Elffuss Kids: now it is known whether this device can run Elffuss by itself (the door's «Usar solo en este
     // aparato», what sleeps on the clearing).
     kidsDoor?.refresh();
     kids?.refresh();
@@ -3987,7 +3987,7 @@ function kidsEnv(state) {
     allowAsr: (on) => { kidsAsr.allow = !!on; },
     local: {
       // «loading» too: after a picture made here the model is loaded again, and the answer waits for it (turn()
-      // awaits the same load) instead of Fus saying it cannot talk.
+      // awaits the same load) instead of Elffuss saying it cannot talk.
       available: () => device.ok === true && ['ready', 'cached', 'loading'].includes(modelState),
       turn: async ({ system, history, onTok, signal }) => {
         await loadEngine();
@@ -4109,7 +4109,7 @@ function kidsLinkEvent(e) {
 // ---------- Elffuss Kids on this device alone (kids/solo-rules.js, kids/solo.js) ----------
 // Owner, 2026-12-01: without a Central, on a device that can run the models itself; and if it is connected to a
 // Central later, nothing the child made is lost. Only in the Elffuss Kids app (?kids=1): elffuss.com in the same
-// browser stays the adult chat. The parent's rules live in this browser under a 6-digit code; Fus talks with the
+// browser stays the adult chat. The parent's rules live in this browser under a 6-digit code; Elffuss talks with the
 // chat's own model and draws with the picture maker of media-tools.js. A Central that takes the device over replaces
 // the rules (kidsOn); «Mis cosas» is one store for both.
 const KIDS_SOLO_KEY = 'elffuss.kids.solo';
@@ -4196,7 +4196,7 @@ async function soloPrepare({ rules = null, trial = false }) {
     onPrepare: async (progress) => {
       const steps = [need.chat && 'chat', need.voice && 'voice', need.draw && 'draw'].filter(Boolean);
       const of = steps.length;
-      const WHAT = { chat: 'Guardando lo que necesita para hablar', voice: 'Guardando lo que necesita para oír', draw: 'Fus prueba sus pinceles' };
+      const WHAT = { chat: 'Guardando lo que necesita para hablar', voice: 'Guardando lo que necesita para oír', draw: 'Elffuss prueba sus pinceles' };
       kidsAsr.allow = true;                   // the parent said yes: these downloads ask nothing else
       try {
         for (const [i, s] of steps.entries()) {
@@ -4374,7 +4374,7 @@ async function soloEditRules() {
 
 /**
  * «Conectar con tu Central»: the Link sheet, over the door's look for a moment (kids mode hides the sheet's own close
- * button). Closed without a Central taking the device, back to Fus; when the Central gives it to a child, kidsOn().
+ * button). Closed without a Central taking the device, back to Elffuss; when the Central gives it to a child, kidsOn().
  */
 function soloConnect() {
   const html = document.documentElement;

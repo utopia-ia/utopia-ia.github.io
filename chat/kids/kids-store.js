@@ -6,7 +6,7 @@
 //
 //   {id, kind: 'dibujo', at, fav, png: ArrayBuffer, idea}   a picture made by the Central (bytes, not a Blob:
 //                                                            WebKit refuses Blobs in IndexedDB in private sessions)
-//   {id, kind: 'charla', at, fav, q, a}              a question and Fus's answer
+//   {id, kind: 'charla', at, fav, q, a}              a question and Elffuss's answer
 //
 // Nothing here is sent anywhere. If storage is blocked or refuses a write, the things live in memory until a reload:
 // what was made is never lost from the screen because of the store.

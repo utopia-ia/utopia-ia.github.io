@@ -25,8 +25,8 @@ const macSafari = () => !ios() && /Macintosh/.test(navigator.userAgent) && /Vers
 
 /** How to install it, in this browser. */
 export function installHow() {
-  if (ios()) return 'En Safari, toca Compartir y luego «Añadir a pantalla de inicio». Después, ábrela desde el icono de Fus.';
-  if (android()) return 'Abre el menú ⋮ y elige «Instalar app». Después, ábrela desde el icono de Fus.';
+  if (ios()) return 'En Safari, toca Compartir y luego «Añadir a pantalla de inicio». Después, ábrela desde el icono de Elffuss.';
+  if (android()) return 'Abre el menú ⋮ y elige «Instalar app». Después, ábrela desde el icono de Elffuss.';
   if (macSafari()) return 'En el menú Archivo, elige «Añadir al Dock». Después, ábrela desde el Dock.';
   return 'En Chrome o Edge, pulsa el icono de instalar de la barra de direcciones. Después, ábrela desde su icono.';
 }
@@ -41,7 +41,7 @@ export function soloOffered({ installed, deviceCan }) {
  *           soloCan?: () => boolean, solo?: () => void }} env
  *   central()  the Central this device is connected to now (Link status), or null; paired(): it was paired before
  *   connect()  opens the Link sheet: the scanner, or the panel once paired
- *   soloCan()  this device can run Fus by itself (soloOffered); solo() opens its setup
+ *   soloCan()  this device can run Elffuss by itself (soloOffered); solo() opens its setup
  */
 export function mountDoor(env) {
   const root = document.createElement('div');
@@ -54,7 +54,7 @@ export function mountDoor(env) {
   <div class="preparar puerta-caja">
     <img src="${img('fus-habla')}" alt="">
     <h1 id="kids-puerta-t" tabindex="-1">Elffuss Kids</h1>
-    <p class="sub">Hablar con Fus, dibujar y guardar sus cosas, con las normas que pones tú.</p>
+    <p class="sub">Hablar con Elffuss, dibujar y guardar sus cosas, con las normas que pones tú.</p>
     <div class="padres">
       <p id="kids-puerta-txt"></p>
       <p class="nota" id="kids-puerta-nota" hidden></p>
@@ -64,7 +64,7 @@ export function mountDoor(env) {
       <button class="pildora" id="kids-puerta-central" type="button" hidden><span>Tu Central</span></button>
     </div>
     <div class="padres puerta-solo" id="kids-puerta-solo-caja" hidden>
-      <p>¿Sin Central? Este aparato puede con Fus: oye, habla y dibuja aquí mismo.</p>
+      <p>¿Sin Central? Este aparato puede con Elffuss: oye, habla y dibuja aquí mismo.</p>
       <button class="pildora" id="kids-puerta-solo" type="button"><span>Usar solo en este aparato</span></button>
     </div>
   </div>
