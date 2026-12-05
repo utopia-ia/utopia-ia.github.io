@@ -3963,17 +3963,28 @@ async function kidsLocalLoad() {
       const h = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
       const sha = btoa(String.fromCharCode(...h)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       // The extra list for pictures (words a child may talk about but a picture must not show): without a Central,
-      // this device checks a drawing's words against both, as the Central does.
+      // this device checks a drawing's words against both, as the Central does. Without it, no drawing (soloCheck).
       const pictures = await list('filter-es-dibujo.starter.txt').then((b) => kf.makeFilter(b), () => null);
       return { ...kf, ...kp, filter: kf.makeFilter(bytes), pictureFilter: pictures, sha };
     })().catch(() => null);
   }
-  return kidsLocalKit;
+  // A load that failed (offline, a reload cutting it) is tried again the next time, never kept as «no lists».
+  const mine = kidsLocalKit;
+  mine.then((k) => { if ((!k || !k.pictureFilter) && kidsLocalKit === mine) kidsLocalKit = null; });
+  return mine;
 }
 let kidsKit = null;
+/** The prompts and the word lists into kidsKit; while one is missing (offline, a load cut short), tried again a few
+ *  times, further apart each time. */
+function kidsKitLoad(tries = 0) {
+  kidsLocalLoad().then((k) => {
+    if (k?.filter) { kidsKit = k; kids?.refresh(); }
+    if ((!k?.filter || !k.pictureFilter) && tries < 6) setTimeout(() => kidsKitLoad(tries + 1), 4000 * 2 ** tries);
+  });
+}
 function kidsEnv(state) {
   // Once the prompts and the word lists are here, what this device can answer by itself may wake on the clearing.
-  kidsLocalLoad().then((k) => { kidsKit = k; kids?.refresh(); });
+  kidsKitLoad();
   return {
     state,
     link: () => link,
@@ -4317,8 +4328,13 @@ function soloCheck(tool, text, picture = false) {
     if (g) return g;
   }
   if (text == null) return null;
+  // the lists missing (their load was cut short): load them again for the next time, and say no now
+  if (!kidsKit?.filter || (picture && !kidsKit.pictureFilter)) kidsKitLoad(6);
   if (!kidsKit?.filter) return { code: tool === 'dibujar' ? 'unavailable' : 'sin-modelo' };
-  if (kidsKit.filter.check(text) || (picture && kidsKit.pictureFilter?.check(text))) return { code: 'filtered' };
+  // fail closed: a picture is never drawn here without the pictures' own list (2026-12-05: a load cut short left it
+  // empty and the check passed)
+  if (picture && !kidsKit.pictureFilter) return { code: 'unavailable' };
+  if (kidsKit.filter.check(text) || (picture && kidsKit.pictureFilter.check(text))) return { code: 'filtered' };
   return null;
 }
 

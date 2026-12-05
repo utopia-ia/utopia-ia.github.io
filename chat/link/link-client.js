@@ -118,7 +118,10 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
       case 'task.end': {
         const c = calls.get(m.rid);
         calls.delete(m.rid);
-        return m.png instanceof ArrayBuffer ? c?.resolve({ png: m.png, mime: 'image/png', width: m.width | 0, height: m.height | 0 }) : c?.reject({ code: 'bad-result' });
+        // `png` carries the bytes whatever they are (its name is from before videos): `mime` says what they are, and
+        // `bytes` is the same buffer under a name that fits a video too
+        const mime = ['image/png', 'video/mp4', 'video/webm'].includes(m.mime) ? m.mime : 'image/png';
+        return m.png instanceof ArrayBuffer ? c?.resolve({ png: m.png, bytes: m.png, mime, width: m.width | 0, height: m.height | 0 }) : c?.reject({ code: 'bad-result' });
       }
       case 'task.err': {
         const c = calls.get(m.rid);
@@ -178,7 +181,9 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
     /**
      * A picture made by the Central: {task: 'text-to-image', prompt, tool?, seed?, quick?} or, from a photo,
      * {task: 'image-to-image', style, image: ArrayBuffer, mime: 'image/jpeg'|'image/png', tool?} (≤ 1024 px a side,
-     * ≤ 2 MiB; styles: proto/schemas.js PHOTO_STYLES) → {png: ArrayBuffer, mime, width, height}. The frame checked the bytes (PNG signature, ≤ 2048 px, size, sha256). Rejects with {code,
+     * ≤ 2 MiB; styles: proto/schemas.js PHOTO_STYLES), the kids suite's {task: 'cutout', image, mime} (a PNG with
+     * transparency back) and {task: 'image-to-video', image, mime, move?} (moves: VIDEO_MOVES; a video back) →
+     * {png: ArrayBuffer, bytes (the same), mime: 'image/png'|'video/mp4'|'video/webm', width, height}. The frame checked the bytes (PNG signature, ≤ 2048 px, size, sha256). Rejects with {code,
      * message, resume?}; an AbortError-like {code: 'aborted'} when `signal` stops it.
      */
     task(req, { onProgress, signal } = {}) {
@@ -192,12 +197,13 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
         signal?.addEventListener('abort', () => send({ t: 'task.abort', rid: id }), { once: true });
         // `quick`: the picture with an answer (one step, 512 px). 'image-to-image': `style` and the photo as `image`
         // (an ArrayBuffer, handed over) with its `mime`; the frame and the Central check it before anything decodes it.
-        const photo = req.task === 'image-to-image' && req.image instanceof ArrayBuffer ? req.image : null;
+        const photo = ['image-to-image', 'cutout', 'image-to-video'].includes(req.task) && req.image instanceof ArrayBuffer ? req.image : null;
         readyP.then(() =>
           send(
             {
               t: 'task.run', rid: id, task: req.task, prompt: req.prompt ?? '', ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}),
-              ...(req.quick === true ? { quick: true } : {}), ...(photo ? { style: req.style, image: photo, mime: req.mime } : {}),
+              ...(req.quick === true ? { quick: true } : {}), ...(photo ? { image: photo, mime: req.mime } : {}),
+              ...(req.style ? { style: req.style } : {}), ...(req.move ? { move: req.move } : {}),
             },
             photo ? [photo] : [],
           ),

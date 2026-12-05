@@ -13,7 +13,7 @@ import { ExitLock } from './lib/core/kids-exit.js';
 import { b64urlDecode } from './lib/core/bytes.js';
 import { Satellite } from './lib/proto/sat.js';
 import { SUITE } from './lib/proto/common.js';
-import { MAX_PHOTO, PHOTO_STYLES } from './lib/proto/schemas.js';
+import { MAX_PHOTO, PHOTO_STYLES, PHOTO_TASKS, VIDEO_MOVES } from './lib/proto/schemas.js';
 import { RvClient } from './lib/transport/rv-client.js';
 import { browserRtc } from './lib/transport/rtc.js';
 import { scanQr } from './scan.js';
@@ -183,14 +183,19 @@ window.addEventListener('message', (e) => {
       // A picture by the Central (kids «Dibujar»): the prompt goes as words; the Central writes the real one. `quick`:
       // the picture with an answer. 'image-to-image': a photo (handed over as an ArrayBuffer) and a style from the list;
       // sat.task reads its kind and sides from its header and the Central checks it again.
-      const fromPhoto = m.task === 'image-to-image';
+      // The kids suite (2026-12-05): 'cutout' (the background out) and 'image-to-video' (the photo in 3D, `move`) start
+      // from a photo too.
+      const fromPhoto = PHOTO_TASKS.includes(m.task);
       const okReq = typeof m.rid === 'number' && Number.isSafeInteger(m.rid) && typeof m.prompt === 'string' && m.prompt.length <= 1000 &&
-        (fromPhoto ? m.image instanceof ArrayBuffer && m.image.byteLength <= MAX_PHOTO && PHOTO_STYLES.includes(m.style) && ['image/jpeg', 'image/png'].includes(m.mime) : m.task === 'text-to-image');
+        (fromPhoto
+          ? m.image instanceof ArrayBuffer && m.image.byteLength <= MAX_PHOTO && ['image/jpeg', 'image/png'].includes(m.mime) &&
+            (m.task !== 'image-to-image' || PHOTO_STYLES.includes(m.style)) && (m.task !== 'image-to-video' || m.move == null || VIDEO_MOVES.includes(m.move))
+          : m.task === 'text-to-image');
       if (!okReq) return post({ t: 'task.err', rid: m.rid, code: 'protocol', message: 'petición no válida' });
       const ctl = new AbortController();
       state.calls.set(m.rid, ctl);
       const req = fromPhoto
-        ? { task: 'image-to-image', style: m.style, image: { mime: m.mime, bytes: new Uint8Array(m.image) } }
+        ? { task: m.task, style: m.style, move: m.move, image: { mime: m.mime, bytes: new Uint8Array(m.image) } }
         : { task: 'text-to-image', prompt: m.prompt, seed: Number.isSafeInteger(m.seed) ? m.seed : undefined, quick: m.quick === true };
       sat
         .task({ ...req, tool: typeof m.tool === 'string' ? m.tool : undefined }, {

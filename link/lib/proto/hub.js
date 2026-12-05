@@ -37,11 +37,18 @@ import {
   APP_VER, COOLDOWN_S, PAIR_ROTATE_S, PAIR_WINDOW_S, PING_MISSES, PING_MS, RECORD_DAYS, SUITE,
   cleanName, dec, enc, fingerprintWords, hex, nowS, randomId, utcDayOf,
 } from './common.js';
+import { MAX_RESULT, PHOTO_TASKS } from './schemas.js';
 
 const PAIR_TTL_S = 130;
 const OFFER_TTL_MS = 3 * 60_000; // the device holder has three minutes to answer a profile offer
 const PART_BYTES = 192 * 1024; // a picture travels in parts of this size (base64 in one rpc message ≤ 256 KiB)
 const MAX_PICTURE = 8 * 1024 * 1024;
+const UNAVAILABLE = {
+  'text-to-image': 'Tu Central no puede dibujar ahora.',
+  'image-to-image': 'Tu Central no puede convertir fotos en dibujos ahora.',
+  cutout: 'Tu Central no puede quitar fondos ahora.',
+  'image-to-video': 'Tu Central no puede hacer vídeos ahora.',
+};
 const SUPERSEDE_GRACE_MS = 2000;
 const STUN = [{ urls: 'stun:stun.elffuss.com:3478' }];
 
@@ -64,9 +71,10 @@ export class Hub {
       keys: o.keys, state: o.state, rvFactory: o.rv, rtc: o.rtc, compute: o.compute ?? null,
       onEvent: o.onEvent ?? (() => {}), now: o.now ?? (() => Date.now()), suite: o.suite ?? SUITE,
       name: cleanName(o.name ?? 'Mi Central'), kidsFilterList: o.kids?.filterList ?? null, kidsPictureList: o.kids?.pictureList ?? null,
-      // Whether caps.media says 'image-to-image' (a photo made into a picture). Off until the devices' frames accept it:
-      // caps travel with a closed schema, and a frame of 2026-12-04 or older would cut the session over it.
-      photoCaps: o.photoCaps === true,
+      // Which tasks besides 'text-to-image' caps.media names. A frame from before 2026-12-05 knows only text-to-image
+      // and image-to-image, and cuts the session over any other word; frames from then on ignore what they do not know.
+      // So a task is named here only once the frames that would refuse it are gone (`photoCaps` was the first step).
+      mediaTasks: o.mediaTasks ?? (o.photoCaps === true ? ['image-to-image'] : []),
     });
     h.devices = new Map();
     h.sessions = new Map(); // device_id -> session
@@ -683,7 +691,7 @@ export class Hub {
     return {
       v: 1, hub: { name: this.name, fp: this.words.join(' · ') }, gpu: llm.some((x) => x.gpu === 'cpu') ? 'cpu' : 'webgpu',
       llm: llm.map(({ key, ctx, remoteCtx, maxOut, loaded }) => ({ key, ctx, remoteCtx, maxOut, loaded })),
-      media: media.filter((x) => x.task === 'text-to-image' || (this.photoCaps && x.task === 'image-to-image')).map(({ task, fits }) => ({ task, fits: !!fits })),
+      media: media.filter((x) => x.task === 'text-to-image' || this.mediaTasks.includes(x.task)).map(({ task, fits }) => ({ task, fits: !!fits })),
       scopes: ['compute.llm', ...(media.length ? ['compute.media'] : [])],
     };
   }
@@ -697,10 +705,13 @@ export class Hub {
    */
   async taskRun(sess, m) {
     const err = (code, message, extra = {}) => sess.channel.send('rpc', { t: 'task.err', cid: m.cid, code, message, ...extra }).catch(() => {});
-    // A photo to start from comes with its description and a style, and only then (task 'image-to-image'). Its parts
-    // follow the request at once: they are expected before anything else here, and thrown away if the request is refused.
-    const fromPhoto = m.task === 'image-to-image';
-    if (fromPhoto !== !!m.input || fromPhoto !== !!m.style || (fromPhoto && m.quick)) return sess.channel.shut('protocol');
+    // A task that starts from a photo (the kids suite: a story picture, the background taken out, the photo in 3D)
+    // comes with the photo's description; a story picture with a style, a 3D video perhaps with a move; nothing else
+    // with them. Its parts follow the request at once: they are expected before anything else here, and thrown away
+    // if the request is refused.
+    const fromPhoto = PHOTO_TASKS.includes(m.task);
+    const shapeOk = fromPhoto === !!m.input && (m.task === 'image-to-image') === !!m.style && (!m.move || m.task === 'image-to-video') && (!m.quick || m.task === 'text-to-image');
+    if (!shapeOk) return sess.channel.shut('protocol');
     const upload = fromPhoto ? this.receivePhoto(sess, m) : null;
     const refuse = (code, message, extra) => (upload?.drop(), err(code, message, extra));
     const d = this.devices.get(sess.device_id);
@@ -709,19 +720,23 @@ export class Hub {
     const prof = this.profiles.get(d.profile_id);
     if (!prof) return refuse('scope', 'Este aparato no tiene perfil en la Central.');
     if (!d.scopes['compute.media']) return refuse('scope', 'Este aparato no puede pedir dibujos a la Central.');
-    const look = fromPhoto ? kidsPhotoPrompt(m.style) : null;
-    let prompt = fromPhoto ? look.prompt : m.prompt.replace(/\s+/g, ' ').trim();
+    const look = m.task === 'image-to-image' ? kidsPhotoPrompt(m.style) : null;
+    const drawing = m.task === 'text-to-image' || m.task === 'image-to-image';
+    let prompt = look ? look.prompt : drawing ? m.prompt.replace(/\s+/g, ' ').trim() : '';
     if (prof.kind === 'child') {
       // a photo's request has no words of the child: the style's own are filtered, as the pictures list would
       const r = d.app === 'elffuss.com'
         ? await this.kids.checkTask({ profile: prof, policy: this.policyOf(prof.profile_id), deviceId: d.device_id, task: m.task, prompt: fromPhoto ? '' : prompt })
         : this.kids.refuse('policy');
       if (!r.ok) return refuse(r.code, r.message, r.resume ? { resume: r.resume } : {});
-      if (!fromPhoto) prompt = kidsImagePrompt(prompt);
+      if (m.task === 'text-to-image') prompt = kidsImagePrompt(prompt);
     }
-    if (!prompt) return refuse('policy', '¿Qué dibujo?');
+    if (drawing && !prompt) return refuse('policy', '¿Qué dibujo?');
     const media = this.compute?.mediaCaps ? await this.compute.mediaCaps().catch(() => []) : [];
-    if (!this.compute?.image || !media.some((x) => x.task === m.task && x.fits)) return refuse('unavailable', fromPhoto ? 'Tu Central no puede convertir fotos en dibujos ahora.' : 'Tu Central no puede dibujar ahora.');
+    const maker = { 'text-to-image': 'image', 'image-to-image': 'image', cutout: 'cutout', 'image-to-video': 'video' }[m.task];
+    // only what this Central announces (caps.media): a task it does not say is refused even when the frame can do it
+    const announced = m.task === 'text-to-image' || this.mediaTasks.includes(m.task);
+    if (!announced || !this.compute?.[maker] || !media.some((x) => x.task === m.task && x.fits)) return refuse('unavailable', UNAVAILABLE[m.task]);
     let photo = null;
     if (upload) {
       photo = await upload.promise.catch((e) => e);
@@ -730,24 +745,33 @@ export class Hub {
     const tid = randomId(16);
     await sess.channel.send('rpc', { t: 'task.ack', cid: m.cid, tid });
     d.last_seen = this.now();
+    const onProgress = (p) => Number.isSafeInteger(p?.step) && Number.isSafeInteger(p?.steps) && p.steps > 0 && sess.channel.send('rpc', { t: 'task.progress', tid, step: Math.min(p.step, p.steps), steps: Math.min(p.steps, 1000) }).catch(() => {});
     const handle = this.scheduler.submit({
       device: sess.device_id,
       priority: 2,
       run: (signal) =>
-        this.compute.image({
-          prompt, ...(m.seed != null ? { seed: m.seed } : {}), ...(m.quick ? { quick: true } : {}),
-          ...(photo ? { image: photo, strength: look.strength } : {}), signal,
-          onProgress: (p) => Number.isSafeInteger(p?.step) && Number.isSafeInteger(p?.steps) && p.steps > 0 && sess.channel.send('rpc', { t: 'task.progress', tid, step: Math.min(p.step, p.steps), steps: Math.min(p.steps, 1000) }).catch(() => {}),
-        }),
+        maker === 'image'
+          ? this.compute.image({
+            prompt, ...(m.seed != null ? { seed: m.seed } : {}), ...(m.quick ? { quick: true } : {}),
+            ...(photo ? { image: photo, strength: look.strength } : {}), signal, onProgress,
+          })
+          : maker === 'cutout'
+            ? this.compute.cutout({ image: photo, signal, onProgress })
+            : this.compute.video({ image: photo, move: m.move ?? 'dolly-in', signal, onProgress }),
     });
     sess.jobs.set(tid, handle);
     this.emit({ type: 'remote-task', device: d.name, state: 'start' });
     try {
       const res = await handle.promise;
-      const png = res?.png instanceof Uint8Array ? res.png : null;
-      if (!png || png.length > MAX_PICTURE || !(res.width >= 1 && res.width <= 2048 && res.height >= 1 && res.height <= 2048)) throw Object.assign(new Error('bad picture'), { code: 'internal' });
-      for (let off = 0, seq = 0; off < png.length; off += PART_BYTES, seq++) await sess.channel.send('rpc', { t: 'task.part', tid, seq, data: b64url(png.subarray(off, off + PART_BYTES)) });
-      await sess.channel.send('rpc', { t: 'task.end', tid, mime: 'image/png', size: png.length, sha256: b64url(await sha256(png)), width: res.width, height: res.height });
+      // what comes back: a PNG for pictures and cut-out photos, a video for the 3D photo (compute-client gives
+      // {bytes, mime, width, height}; a picture maker of before gives {png})
+      const bytes = res?.bytes instanceof Uint8Array ? res.bytes : res?.png instanceof Uint8Array ? res.png : null;
+      const mime = res?.bytes instanceof Uint8Array ? res.mime : 'image/png';
+      const okKind = maker === 'video' ? mime === 'video/mp4' || mime === 'video/webm' : mime === 'image/png';
+      const limit = maker === 'video' ? MAX_RESULT : MAX_PICTURE;
+      if (!bytes || !okKind || bytes.length > limit || !(res.width >= 1 && res.width <= 2048 && res.height >= 1 && res.height <= 2048)) throw Object.assign(new Error('bad result'), { code: 'internal' });
+      for (let off = 0, seq = 0; off < bytes.length; off += PART_BYTES, seq++) await sess.channel.send('rpc', { t: 'task.part', tid, seq, data: b64url(bytes.subarray(off, off + PART_BYTES)) });
+      await sess.channel.send('rpc', { t: 'task.end', tid, mime, size: bytes.length, sha256: b64url(await sha256(bytes)), width: res.width, height: res.height });
       if (prof.kind === 'child') await this.log('kids-picture', { device: d.device_id, profile: prof.profile_id });
     } catch (e) {
       const code = e instanceof BusyError || e?.code === 'busy' ? 'busy' : e?.code === 'aborted' || e?.name === 'AbortError' ? 'aborted' : e?.code === 'hub-gone' ? 'hub-gone' : 'internal';

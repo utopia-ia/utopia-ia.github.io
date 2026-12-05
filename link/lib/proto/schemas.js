@@ -11,9 +11,18 @@ import { LinkError } from '../core/bytes.js';
 const str = (max, re) => (v) => typeof v === 'string' && v.length <= max && (!re || re.test(v));
 const int = (lo, hi) => (v) => Number.isSafeInteger(v) && v >= lo && v <= hi;
 const oneOf = (...xs) => (v) => xs.includes(v);
-/** A child's photo made into a story picture (task 'image-to-image'): the styles, and the largest photo sent. */
-export const PHOTO_STYLES = Object.freeze(['cuento', 'nieve', 'espacio', 'mar', 'dinos', 'magia']);
+/**
+ * The kids suite (2026-12-05): tasks that start from a photo the device sends (`input` + `task.in` parts): a story
+ * picture ('image-to-image', `style` from PHOTO_STYLES), the background taken out ('cutout', a PNG with transparency)
+ * and the photo in 3D, moving ('image-to-video', `move` from VIDEO_MOVES, a short MP4 or WebM).
+ */
+export const PHOTO_TASKS = Object.freeze(['image-to-image', 'cutout', 'image-to-video']);
+export const PHOTO_STYLES = Object.freeze(['cuento', 'nieve', 'espacio', 'mar', 'dinos', 'magia', 'colorear', 'pintar']);
+export const VIDEO_MOVES = Object.freeze(['dolly-in', 'orbit', 'swing', 'zoom-pan', 'vertigo']);
 export const MAX_PHOTO = 2 * 1024 * 1024;
+/** What comes back: a PNG (pictures, a cut-out photo) or a short video; the largest. */
+export const RESULT_MIMES = Object.freeze(['image/png', 'video/mp4', 'video/webm']);
+export const MAX_RESULT = 32 * 1024 * 1024;
 const b64 = (bytes) => str(Math.ceil((bytes * 4) / 3), /^[A-Za-z0-9_-]*$/);
 const opt = (f) => Object.assign((v) => f(v), { optional: true });
 const arr = (max, f) => (v) => Array.isArray(v) && v.length <= max && v.every(f);
@@ -53,7 +62,9 @@ const CAPS = obj({
   llm: arr(16, obj({ key: str(64, /^[a-z0-9._-]+$/i), ctx: int(0, 1 << 22), remoteCtx: int(0, 1 << 22), maxOut: int(0, 1 << 16), loaded: (v) => typeof v === 'boolean' })),
   // What the Central can make besides text (§10.2): pictures for the kids' «Dibujar», and from a child's photo
   // ('image-to-image', accepted here from 2026-12-05; the Central says it only once the frames that accept it are out).
-  media: opt(arr(8, obj({ task: oneOf('text-to-image', 'image-to-image'), fits: (v) => typeof v === 'boolean' }))),
+  // Any task name is accepted (2026-12-05): a device ignores the ones it does not know, so a Central can add a task
+  // without cutting the frames that came before it (sat.summary reads the ones it knows).
+  media: opt(arr(16, obj({ task: str(32, /^[a-z][a-z0-9-]*$/), fits: (v) => typeof v === 'boolean' }))),
   scopes: arr(16, str(32)),
 });
 const KIND = oneOf('owner', 'adult', 'child');
@@ -124,15 +135,15 @@ export const RPC = {
   // Central writes the prompt, never the child), the photo described by `input` and sent right after in `task.in`
   // parts; the Central checks its size and sha256 before it decodes anything.
   'task.run': ['S', {
-    cid: CID, task: oneOf('text-to-image', 'image-to-image'), prompt: str(1000), tool: opt(str(32, /^[a-z_]+$/)), seed: opt(int(0, 0xffffffff)),
-    quick: opt((v) => v === true), style: opt(oneOf(...PHOTO_STYLES)),
+    cid: CID, task: oneOf('text-to-image', ...PHOTO_TASKS), prompt: str(1000), tool: opt(str(32, /^[a-z_]+$/)), seed: opt(int(0, 0xffffffff)),
+    quick: opt((v) => v === true), style: opt(oneOf(...PHOTO_STYLES)), move: opt(oneOf(...VIDEO_MOVES)),
     input: opt(obj({ mime: oneOf('image/jpeg', 'image/png'), size: int(1, MAX_PHOTO), sha256: b64(32), width: int(1, 1024), height: int(1, 1024) })),
   }],
   'task.in': ['S', { cid: CID, seq: int(0, 15), data: b64(192 * 1024) }],
   'task.ack': ['H', { cid: CID, tid: JOB }],
   'task.progress': ['H', { tid: JOB, step: int(0, 1000), steps: int(1, 1000) }],
   'task.part': ['H', { tid: JOB, seq: int(0, 1024), data: b64(256 * 1024) }],
-  'task.end': ['H', { tid: JOB, mime: oneOf('image/png'), size: int(1, 8 * 1024 * 1024), sha256: b64(32), width: int(1, 2048), height: int(1, 2048) }],
+  'task.end': ['H', { tid: JOB, mime: oneOf(...RESULT_MIMES), size: int(1, MAX_RESULT), sha256: b64(32), width: int(1, 2048), height: int(1, 2048) }],
   'task.err': ['H', {
     cid: opt(CID), tid: opt(JOB),
     code: oneOf('busy', 'scope', 'policy', 'schedule', 'daily-limit', 'filtered', 'unavailable', 'aborted', 'hub-gone', 'internal', 'suspended'),

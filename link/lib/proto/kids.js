@@ -41,9 +41,10 @@ export const KIDS_TEXT = Object.freeze({
 export const LLM_TOOLS = Object.freeze(['hablar', 'preguntar', 'cuentos', 'web_search']);
 /** Media task kinds → the kids tool that allows them (§9.4); anything else is refused. */
 export const TASK_TOOL = Object.freeze({
-  'text-to-image': 'dibujar', 'image-to-image': 'dibujar',
+  // the kids suite (2026-12-05): what a child makes from their own photo counts as drawing, not as video
+  'text-to-image': 'dibujar', 'image-to-image': 'dibujar', cutout: 'dibujar',
   music: 'musica', 'text-to-music': 'musica',
-  video: 'video', 'text-to-video': 'video', 'image-to-video': 'video',
+  video: 'video', 'text-to-video': 'video', 'image-to-video': 'dibujar',
   'text-to-speech': 'hablar', 'speech-to-text': 'hablar',
 });
 

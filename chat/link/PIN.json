@@ -2,12 +2,12 @@
   "schema": "elffuss-home/link-pin@1",
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show), and frame/ is what its deploy/product-frame.mjs builds at that commit, served at /link/; node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "99c7ff8de5a21fd62560c3ed9e756c827550c061",
+  "commit": "cbf30e11945ee97e63a33fad36c9f797a4a491f7",
   "files": [
     {
       "from": "client/link-client.js",
       "to": "link-client.js",
-      "sha256": "56091b4f9c68ccd182e5d3f0106e1e370a9483356595c9e43faef6c9ffb6d812"
+      "sha256": "4b241d96a3ecc6ae26b0dc964b3b18789d49dd20108e34b5f3c313b2bb73d919"
     },
     {
       "from": "client/provider-remote.js",
@@ -32,7 +32,7 @@
     {
       "from": "proto/kids-prompts.js",
       "to": "proto/kids-prompts.js",
-      "sha256": "2ef83c644127b57aae1e491f73b58bb1a7d896fc2a4b58487745ecc5bf1df0a1"
+      "sha256": "28f209920cf2724d6491c027507ae112a0d4fc6d092ca7d6b8e6aeb4e0ddc8a7"
     },
     {
       "from": "core/bytes.js",
@@ -61,7 +61,7 @@
     "files": [
       {
         "to": "LINK-FRAME.json",
-        "sha256": "3c368c4aeb07de1430d9a215e2ed35b8be6825ebf8dadcc14c12d4bf702e9d69"
+        "sha256": "0385a9c9f5efa4e2ee30a5eb39ec88fa304d4b3cbb1519919c7360059b28f157"
       },
       {
         "to": "frame.css",
@@ -69,11 +69,11 @@
       },
       {
         "to": "frame.html",
-        "sha256": "9a075c263333e29a494b7feb4934cd5eaebec0e352605c81e18419fcb9239fd1"
+        "sha256": "76f0605d6e4c5b737076bc343622afde5e65b1439cd96daa987c9e9525f5ab26"
       },
       {
         "to": "frame.js",
-        "sha256": "0f13b0735ff9e23ebcd26d43c98af5138f2717294ebdeac8fb584e98f92116b6"
+        "sha256": "740362f530232cd6594279f6cd31db3de3f47350bb026268447864ab782b34d0"
       },
       {
         "to": "lib/core/bytes.js",
@@ -165,7 +165,7 @@
       },
       {
         "to": "lib/proto/hub.js",
-        "sha256": "1a34b1e58a6e811fdc046e6c88a2341e29bb8a545373eaeeefdb3e2e1600f1f3"
+        "sha256": "de98816d827b7068731d47be6facc4c28b55d187d4e5e543b60386da5ed09ce9"
       },
       {
         "to": "lib/proto/kids-data/filter-es-dibujo.starter.txt",
@@ -181,11 +181,11 @@
       },
       {
         "to": "lib/proto/kids-prompts.js",
-        "sha256": "2ef83c644127b57aae1e491f73b58bb1a7d896fc2a4b58487745ecc5bf1df0a1"
+        "sha256": "28f209920cf2724d6491c027507ae112a0d4fc6d092ca7d6b8e6aeb4e0ddc8a7"
       },
       {
         "to": "lib/proto/kids.js",
-        "sha256": "b06e511c9e5ea549134d59b19167ae99a812b399e8568df7f77f9eb0092214da"
+        "sha256": "5929bdcb7280e2be1ace2cf14fb5ef7ee64860510929407804c288e0f182cc11"
       },
       {
         "to": "lib/proto/near.js",
@@ -197,7 +197,7 @@
       },
       {
         "to": "lib/proto/sat.js",
-        "sha256": "742bf02b03a3963331a56ae668c2ade19b7de286d9eaff294dd093907b582af4"
+        "sha256": "d4f67b846512c7477986b56cd65b97b899dc01522c3f2a889847efe4ca82909c"
       },
       {
         "to": "lib/proto/scheduler.js",
@@ -205,7 +205,7 @@
       },
       {
         "to": "lib/proto/schemas.js",
-        "sha256": "17552eaa43a4c2cccf5032928139e1e28e227538073635fec8af81ed0ea2f9ab"
+        "sha256": "17d2752198794d76e8302c4f1e4a1384c7491eaf415bcfa401c1d825ded76985"
       },
       {
         "to": "lib/proto/sdp.js",

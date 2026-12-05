@@ -61,12 +61,16 @@ export const KIDS_PHOTO_STYLES = Object.freeze({
   mar: { words: 'underwater with colorful friendly fish, bubbles and seaweed', strength: 0.75 },
   dinos: { words: 'with friendly smiling cartoon dinosaurs around', strength: 0.75 },
   magia: { words: 'with sparkles, rainbows and gentle fairy lights', strength: 0.65 },
+  // a photo made into a page to colour in, and a line drawing (or a page coloured in) made into a coloured picture
+  colorear: { words: 'black and white coloring book page of the same scene, clean thick black outlines, no shading, no color, plain white background', strength: 0.8, plain: true },
+  pintar: { words: 'the same drawing fully colored in, bright cheerful flat colors inside the lines', strength: 0.55 },
 });
 
 /** The prompt and strength for a photo style, or null for a style that is not on the list. */
 export function kidsPhotoPrompt(style) {
   const s = Object.hasOwn(KIDS_PHOTO_STYLES, style) ? KIDS_PHOTO_STYLES[style] : null;
-  return s ? { prompt: `${KIDS_IMAGE_STYLE}: ${s.words}`, strength: s.strength } : null;
+  // «colorear» drops the picture-book style: its gouache and colours are what a page to colour in must not have
+  return s ? { prompt: s.plain ? `${s.words}, simple and friendly, safe for young children, no text` : `${KIDS_IMAGE_STYLE}: ${s.words}`, strength: s.strength } : null;
 }
 
 /** The picture's prompt from what the child asked (`words`, in their language; `english` when the Central translated it). */

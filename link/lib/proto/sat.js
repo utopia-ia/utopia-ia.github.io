@@ -20,7 +20,7 @@ import { RV_FRAME, encodeReconnectMsg1, openFrame, pairingInitiator, pairingOutp
 import { computeBindDigests, computePc, pcKey, verifyBindDigests } from '../core/schedule.js';
 import { SecureChannel } from './channel.js';
 import { photoShape } from './photo.js';
-import { MAX_PHOTO, PHOTO_STYLES } from './schemas.js';
+import { MAX_PHOTO, MAX_RESULT, PHOTO_STYLES, PHOTO_TASKS, VIDEO_MOVES } from './schemas.js';
 import { checkCompact } from './sdp.js';
 import { verdict } from './near.js';
 import { APP_VER, PING_MISSES, PING_MS, SUITE, cleanName, dec, enc, fingerprintWords, hubNameAllowed, nowS, utcDayOf } from './common.js';
@@ -62,7 +62,7 @@ export class Satellite {
 
   summary() {
     const r = this.rec;
-    return r ? { hub: { name: r.hub_name, words: r.hub_words, use_hub: r.use_hub, far_ok: r.far_ok, models: (r.caps?.llm ?? []).filter((m) => m.loaded).map((m) => m.key), draw: !!r.caps?.media?.some((m) => m.task === 'text-to-image' && m.fits), photo: !!r.caps?.media?.some((m) => m.task === 'image-to-image' && m.fits), device_id: r.device_id } } : { hub: null };
+    return r ? { hub: { name: r.hub_name, words: r.hub_words, use_hub: r.use_hub, far_ok: r.far_ok, models: (r.caps?.llm ?? []).filter((m) => m.loaded).map((m) => m.key), ...mediaFlags(r.caps?.media), device_id: r.device_id } } : { hub: null };
   }
 
   async ensureStatic() {
@@ -409,7 +409,7 @@ export class Satellite {
           if (m.seq !== call.parts.length) return sess.channel.shut('protocol');
           const part = b64urlDecode(m.data);
           call.size += part.length;
-          if (call.size > MAX_PICTURE) {
+          if (call.size > MAX_RESULT) {
             this.jobs.delete(m.tid);
             sess.channel.send('rpc', { t: 'task.cancel', tid: m.tid }).catch(() => {});
             return call.fail(new LinkError('bad-result', 'El dibujo no ha llegado bien.'));
@@ -423,11 +423,10 @@ export class Satellite {
           let off = 0;
           for (const p of call.parts) (bytes.set(p, off), (off += p.length));
           call.parts = [];
-          const shape = pngShape(bytes);
-          if (bytes.length !== m.size || !shape || shape.width !== m.width || shape.height !== m.height || b64url(await sha256(bytes)) !== m.sha256) {
+          if (bytes.length !== m.size || !resultOk(bytes, m.mime, m.width, m.height) || (m.mime === 'image/png' && bytes.length > MAX_PICTURE) || b64url(await sha256(bytes)) !== m.sha256) {
             return call.fail(new LinkError('bad-result', 'El dibujo no ha llegado bien.'));
           }
-          return call.done({ mime: 'image/png', bytes, width: m.width, height: m.height });
+          return call.done({ mime: m.mime, bytes, width: m.width, height: m.height });
         }
         case 'task.err':
           this.pending.delete(m.cid);
@@ -482,11 +481,12 @@ export class Satellite {
     if (!this.rec?.use_hub) throw new LinkError('use-hub-off', 'La Central no está activada en este aparato.');
     let input = null;
     let photo = null;
-    if (req.task === 'image-to-image') {
+    if (PHOTO_TASKS.includes(req.task)) {
       photo = req.image?.bytes instanceof Uint8Array ? req.image.bytes : null;
       const shape = photo && photo.length <= MAX_PHOTO ? photoShape(photo) : null;
       if (!shape || shape.mime !== req.image.mime) throw new LinkError('photo', 'La foto tiene que ser JPEG o PNG, de 1024 px de lado y 2 MB como mucho.');
-      if (!PHOTO_STYLES.includes(req.style)) throw new LinkError('photo', 'Ese estilo no existe.');
+      if (req.task === 'image-to-image' && !PHOTO_STYLES.includes(req.style)) throw new LinkError('photo', 'Ese estilo no existe.');
+      if (req.task === 'image-to-video' && req.move != null && !VIDEO_MOVES.includes(req.move)) throw new LinkError('photo', 'Ese movimiento no existe.');
       input = { mime: shape.mime, size: photo.length, sha256: b64url(await sha256(photo)), width: shape.width, height: shape.height };
     }
     const sess = this.session;
@@ -511,7 +511,8 @@ export class Satellite {
       this.pending.set(cid, call);
       const run = {
         t: 'task.run', cid, task: req.task, prompt: String(req.prompt ?? '').slice(0, 1000), ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}),
-        ...(req.quick === true && !input ? { quick: true } : {}), ...(input ? { style: req.style, input } : {}),
+        ...(req.quick === true && req.task === 'text-to-image' ? { quick: true } : {}), ...(input ? { input } : {}),
+        ...(req.task === 'image-to-image' ? { style: req.style } : {}), ...(req.task === 'image-to-video' && req.move ? { move: req.move } : {}),
       };
       (async () => {
         await sess.channel.send('rpc', run);
@@ -585,6 +586,27 @@ export class Satellite {
 }
 
 const MAX_PICTURE = 8 * 1024 * 1024;
+
+/**
+ * What the Central offers besides text, as the frame's summary says it (2026-12-05, the kids suite): draw (a picture
+ * from words), photo (a photo made into a picture), cutout (the background taken out), video (a photo in 3D, moving).
+ * Tasks it does not know are ignored.
+ */
+function mediaFlags(media) {
+  const has = (t) => !!media?.some((m) => m.task === t && m.fits);
+  return { draw: has('text-to-image'), photo: has('image-to-image'), cutout: has('cutout'), video: has('image-to-video') };
+}
+
+/** A result's bytes are what the Central says they are: a PNG's IHDR, an MP4's «ftyp» box, a WebM's EBML header. */
+function resultOk(bytes, mime, width, height) {
+  if (mime === 'image/png') {
+    const s = pngShape(bytes);
+    return !!s && s.width === width && s.height === height;
+  }
+  if (mime === 'video/mp4') return bytes.length > 12 && String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]) === 'ftyp';
+  if (mime === 'video/webm') return bytes.length > 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+  return false;
+}
 const PHOTO_PART = 192 * 1024; // a photo travels to the Central in parts of this size (task.in)
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
