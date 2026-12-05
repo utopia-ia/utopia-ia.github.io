@@ -11,6 +11,9 @@ import { LinkError } from '../core/bytes.js';
 const str = (max, re) => (v) => typeof v === 'string' && v.length <= max && (!re || re.test(v));
 const int = (lo, hi) => (v) => Number.isSafeInteger(v) && v >= lo && v <= hi;
 const oneOf = (...xs) => (v) => xs.includes(v);
+/** A child's photo made into a story picture (task 'image-to-image'): the styles, and the largest photo sent. */
+export const PHOTO_STYLES = Object.freeze(['cuento', 'nieve', 'espacio', 'mar', 'dinos', 'magia']);
+export const MAX_PHOTO = 2 * 1024 * 1024;
 const b64 = (bytes) => str(Math.ceil((bytes * 4) / 3), /^[A-Za-z0-9_-]*$/);
 const opt = (f) => Object.assign((v) => f(v), { optional: true });
 const arr = (max, f) => (v) => Array.isArray(v) && v.length <= max && v.every(f);
@@ -48,8 +51,9 @@ const CAPS = obj({
   hub: obj({ name: str(40), fp: str(200) }),
   gpu: oneOf('webgpu', 'cpu'),
   llm: arr(16, obj({ key: str(64, /^[a-z0-9._-]+$/i), ctx: int(0, 1 << 22), remoteCtx: int(0, 1 << 22), maxOut: int(0, 1 << 16), loaded: (v) => typeof v === 'boolean' })),
-  // What the Central can make besides text (§10.2): today only pictures, for the kids' «Dibujar».
-  media: opt(arr(8, obj({ task: oneOf('text-to-image'), fits: (v) => typeof v === 'boolean' }))),
+  // What the Central can make besides text (§10.2): pictures for the kids' «Dibujar», and from a child's photo
+  // ('image-to-image', accepted here from 2026-12-05; the Central says it only once the frames that accept it are out).
+  media: opt(arr(8, obj({ task: oneOf('text-to-image', 'image-to-image'), fits: (v) => typeof v === 'boolean' }))),
   scopes: arr(16, str(32)),
 });
 const KIND = oneOf('owner', 'adult', 'child');
@@ -115,8 +119,16 @@ export const RPC = {
   'kids.usage': ['S', { cid: CID, days: arr(31, obj({ day: DAY, offline_ms: int(0, 86_400_000) })), exit_fails: int(0, 10_000) }],
   'kids.usage.ok': ['H', { cid: CID, today: DAY, limit_ms: MS, used_ms: MS, carry_next_ms: MS, exit_reset: (v) => typeof v === 'boolean' }],
   'kids.err': ['H', { cid: CID, code: oneOf('not-found', 'protocol'), message: str(300) }],
-  // Pictures made by the Central (§10.4 subset: prompt in, PNG out; no input blobs). Child devices only for now.
-  'task.run': ['S', { cid: CID, task: oneOf('text-to-image'), prompt: str(1000), tool: opt(str(32, /^[a-z_]+$/)), seed: opt(int(0, 0xffffffff)) }],
+  // Pictures made by the Central (§10.4 subset), PNG out. `quick` (2026-12-05): the picture that goes with an answer, in
+  // one step and 512 px. 'image-to-image' (a child's photo made into a story picture): `style` from a closed list (the
+  // Central writes the prompt, never the child), the photo described by `input` and sent right after in `task.in`
+  // parts; the Central checks its size and sha256 before it decodes anything.
+  'task.run': ['S', {
+    cid: CID, task: oneOf('text-to-image', 'image-to-image'), prompt: str(1000), tool: opt(str(32, /^[a-z_]+$/)), seed: opt(int(0, 0xffffffff)),
+    quick: opt((v) => v === true), style: opt(oneOf(...PHOTO_STYLES)),
+    input: opt(obj({ mime: oneOf('image/jpeg', 'image/png'), size: int(1, MAX_PHOTO), sha256: b64(32), width: int(1, 1024), height: int(1, 1024) })),
+  }],
+  'task.in': ['S', { cid: CID, seq: int(0, 15), data: b64(192 * 1024) }],
   'task.ack': ['H', { cid: CID, tid: JOB }],
   'task.progress': ['H', { tid: JOB, step: int(0, 1000), steps: int(1, 1000) }],
   'task.part': ['H', { tid: JOB, seq: int(0, 1024), data: b64(256 * 1024) }],

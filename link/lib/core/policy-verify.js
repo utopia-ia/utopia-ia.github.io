@@ -18,6 +18,7 @@ export const POLICY_MAX_TTL_MS = 7 * 86_400_000;
 export const MIN_PBKDF2_ITER = 100_000;
 export const MAX_PBKDF2_ITER = 10_000_000;
 export const KIDS_TOOLS = Object.freeze(['hablar', 'dibujar', 'cuentos', 'preguntar', 'musica', 'video', 'web_search', 'apps']);
+export const OPTIONAL_KIDS_TOOLS = Object.freeze(['camara']);
 export const OFFLINE_TOOLS = Object.freeze(['pintar', 'mis_cosas', 'cuentos_guardados', 'canciones_guardadas']);
 /** Tools that talk to a model: on the Central, or offline to the local model if the policy allows. */
 export const MODEL_TOOLS = Object.freeze(['hablar', 'preguntar', 'cuentos']);
@@ -52,8 +53,11 @@ export function validatePolicy(p) {
   if (!isInt(p.version, 1, Number.MAX_SAFE_INTEGER)) throw bad('version');
   if (!isInt(p.issued_at, 0, Number.MAX_SAFE_INTEGER) || !isInt(p.expires_at, 0, Number.MAX_SAFE_INTEGER)) throw bad('times');
   if (p.expires_at <= p.issued_at || p.expires_at - p.issued_at > POLICY_MAX_TTL_MS) throw bad('expires_at must be within 7 days of issued_at');
-  exact(p.tools, KIDS_TOOLS, [], 'tools');
+  // `camara` (the kids camera, 2026-12-05) is optional: devices accept it before any Central writes it, so a rule set
+  // with it never reaches a device that would refuse the whole policy. Absent, the device offers the camera.
+  exact(p.tools, KIDS_TOOLS, OPTIONAL_KIDS_TOOLS, 'tools');
   for (const t of KIDS_TOOLS) if (typeof p.tools[t] !== 'boolean') throw bad(`tools.${t}`);
+  for (const t of OPTIONAL_KIDS_TOOLS) if (t in p.tools && typeof p.tools[t] !== 'boolean') throw bad(`tools.${t}`);
   exact(p.content, ['level', 'age_band'], ['web_allowlist'], 'content');
   if (p.content.level !== 'estricto') throw bad('content.level');
   if (!AGE_BANDS.includes(p.content.age_band)) throw bad('content.age_band');

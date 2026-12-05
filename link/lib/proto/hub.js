@@ -20,7 +20,8 @@ import { sha256 } from '../core/primitives.js';
 import { createProfileKeys, newKek, newProfileRecord, rotateProfileKeys } from '../core/profile-keys.js';
 import { defaultKidsPolicy, issuePolicy, makeExitVerifier, newPolicySigner, signPolicy } from '../core/policy.js';
 import { KidsGuard } from './kids.js';
-import { kidsImagePrompt } from './kids-prompts.js';
+import { kidsImagePrompt, kidsPhotoPrompt } from './kids-prompts.js';
+import { photoShape } from './photo.js';
 import { importPsk } from '../core/noise.js';
 import { newPairingCode } from '../core/qr.js';
 import { generateStatic } from '../core/keys.js';
@@ -63,6 +64,9 @@ export class Hub {
       keys: o.keys, state: o.state, rvFactory: o.rv, rtc: o.rtc, compute: o.compute ?? null,
       onEvent: o.onEvent ?? (() => {}), now: o.now ?? (() => Date.now()), suite: o.suite ?? SUITE,
       name: cleanName(o.name ?? 'Mi Central'), kidsFilterList: o.kids?.filterList ?? null, kidsPictureList: o.kids?.pictureList ?? null,
+      // Whether caps.media says 'image-to-image' (a photo made into a picture). Off until the devices' frames accept it:
+      // caps travel with a closed schema, and a frame of 2026-12-04 or older would cut the session over it.
+      photoCaps: o.photoCaps === true,
     });
     h.devices = new Map();
     h.sessions = new Map(); // device_id -> session
@@ -666,6 +670,7 @@ export class Hub {
       if (m.t === 'policy.get') return this.policyGet(sess, m);
       if (m.t === 'kids.usage') return this.kidsUsage(sess, m);
       if (m.t === 'task.run') return this.taskRun(sess, m);
+      if (m.t === 'task.in') return this.taskIn(sess, m);
       if (m.t === 'task.cancel') return sess.jobs.get(m.tid)?.cancel(Object.assign(new Error('aborted'), { code: 'aborted' }));
     }
   }
@@ -678,7 +683,7 @@ export class Hub {
     return {
       v: 1, hub: { name: this.name, fp: this.words.join(' · ') }, gpu: llm.some((x) => x.gpu === 'cpu') ? 'cpu' : 'webgpu',
       llm: llm.map(({ key, ctx, remoteCtx, maxOut, loaded }) => ({ key, ctx, remoteCtx, maxOut, loaded })),
-      media: media.filter((x) => x.task === 'text-to-image').map(({ task, fits }) => ({ task, fits: !!fits })),
+      media: media.filter((x) => x.task === 'text-to-image' || (this.photoCaps && x.task === 'image-to-image')).map(({ task, fits }) => ({ task, fits: !!fits })),
       scopes: ['compute.llm', ...(media.length ? ['compute.media'] : [])],
     };
   }
@@ -692,23 +697,36 @@ export class Hub {
    */
   async taskRun(sess, m) {
     const err = (code, message, extra = {}) => sess.channel.send('rpc', { t: 'task.err', cid: m.cid, code, message, ...extra }).catch(() => {});
+    // A photo to start from comes with its description and a style, and only then (task 'image-to-image'). Its parts
+    // follow the request at once: they are expected before anything else here, and thrown away if the request is refused.
+    const fromPhoto = m.task === 'image-to-image';
+    if (fromPhoto !== !!m.input || fromPhoto !== !!m.style || (fromPhoto && m.quick)) return sess.channel.shut('protocol');
+    const upload = fromPhoto ? this.receivePhoto(sess, m) : null;
+    const refuse = (code, message, extra) => (upload?.drop(), err(code, message, extra));
     const d = this.devices.get(sess.device_id);
-    if (sess.state !== 'committed') return err('hub-gone', 'Sesión sustituida');
-    if (!d || d.suspended) return err('suspended', 'Este aparato está suspendido en la Central.');
+    if (sess.state !== 'committed') return refuse('hub-gone', 'Sesión sustituida');
+    if (!d || d.suspended) return refuse('suspended', 'Este aparato está suspendido en la Central.');
     const prof = this.profiles.get(d.profile_id);
-    if (!prof) return err('scope', 'Este aparato no tiene perfil en la Central.');
-    if (!d.scopes['compute.media']) return err('scope', 'Este aparato no puede pedir dibujos a la Central.');
-    let prompt = m.prompt.replace(/\s+/g, ' ').trim();
+    if (!prof) return refuse('scope', 'Este aparato no tiene perfil en la Central.');
+    if (!d.scopes['compute.media']) return refuse('scope', 'Este aparato no puede pedir dibujos a la Central.');
+    const look = fromPhoto ? kidsPhotoPrompt(m.style) : null;
+    let prompt = fromPhoto ? look.prompt : m.prompt.replace(/\s+/g, ' ').trim();
     if (prof.kind === 'child') {
+      // a photo's request has no words of the child: the style's own are filtered, as the pictures list would
       const r = d.app === 'elffuss.com'
-        ? await this.kids.checkTask({ profile: prof, policy: this.policyOf(prof.profile_id), deviceId: d.device_id, task: m.task, prompt })
+        ? await this.kids.checkTask({ profile: prof, policy: this.policyOf(prof.profile_id), deviceId: d.device_id, task: m.task, prompt: fromPhoto ? '' : prompt })
         : this.kids.refuse('policy');
-      if (!r.ok) return err(r.code, r.message, r.resume ? { resume: r.resume } : {});
-      prompt = kidsImagePrompt(prompt);
+      if (!r.ok) return refuse(r.code, r.message, r.resume ? { resume: r.resume } : {});
+      if (!fromPhoto) prompt = kidsImagePrompt(prompt);
     }
-    if (!prompt) return err('policy', '¿Qué dibujo?');
+    if (!prompt) return refuse('policy', '¿Qué dibujo?');
     const media = this.compute?.mediaCaps ? await this.compute.mediaCaps().catch(() => []) : [];
-    if (!this.compute?.image || !media.some((x) => x.task === m.task && x.fits)) return err('unavailable', 'Tu Central no puede dibujar ahora.');
+    if (!this.compute?.image || !media.some((x) => x.task === m.task && x.fits)) return refuse('unavailable', fromPhoto ? 'Tu Central no puede convertir fotos en dibujos ahora.' : 'Tu Central no puede dibujar ahora.');
+    let photo = null;
+    if (upload) {
+      photo = await upload.promise.catch((e) => e);
+      if (photo instanceof Error) return err(photo.code ?? 'internal', photo.message);
+    }
     const tid = randomId(16);
     await sess.channel.send('rpc', { t: 'task.ack', cid: m.cid, tid });
     d.last_seen = this.now();
@@ -717,7 +735,8 @@ export class Hub {
       priority: 2,
       run: (signal) =>
         this.compute.image({
-          prompt, ...(m.seed != null ? { seed: m.seed } : {}), signal,
+          prompt, ...(m.seed != null ? { seed: m.seed } : {}), ...(m.quick ? { quick: true } : {}),
+          ...(photo ? { image: photo, strength: look.strength } : {}), signal,
           onProgress: (p) => Number.isSafeInteger(p?.step) && Number.isSafeInteger(p?.steps) && p.steps > 0 && sess.channel.send('rpc', { t: 'task.progress', tid, step: Math.min(p.step, p.steps), steps: Math.min(p.steps, 1000) }).catch(() => {}),
         }),
     });
@@ -738,6 +757,69 @@ export class Hub {
       sess.jobs.delete(tid);
       this.emit({ type: 'remote-task', device: d.name, state: 'end' });
     }
+  }
+
+  /**
+   * The photo of an 'image-to-image' task, registered before the request's first await: the device sends its
+   * `task.in` parts right behind the request. Returns {promise, drop}. The promise resolves {mime, bytes, width, height}
+   * once the parts, in order and within 30 s, add up to the declared size and the sha256, kind and sides (read from the
+   * header, photo.js) are the declared ones; it rejects with {code, message}. `drop()` (the request was refused) lets the
+   * parts still on their way in be read and thrown away, so the session is not cut for them. One photo at a time per
+   * session: a second one is dropped and refused busy.
+   */
+  receivePhoto(sess, m) {
+    const fail = (message, code = 'internal') => Object.assign(new Error(message), { code });
+    sess.uploads ??= new Map();
+    const busy = [...sess.uploads.values()].some((u) => !u.dropped);
+    const up = { meta: m.input, parts: [], size: 0, dropped: false };
+    let settle;
+    const promise = new Promise((resolve, reject) => (settle = (v, e) => (e ? reject(e) : resolve(v))));
+    promise.catch(() => {});
+    const end = (v, e) => {
+      clearTimeout(up.timer);
+      sess.uploads.delete(m.cid);
+      settle(v, e);
+    };
+    up.timer = setTimeout(() => end(null, fail('La foto no ha llegado a tiempo.')), 30_000);
+    up.add = async (seq, part) => {
+      if (seq !== up.parts.length + (up.dropped ? up.skipped : 0) || up.size + part.length > up.meta.size) return end(null, fail('La foto no ha llegado bien.'));
+      up.size += part.length;
+      if (up.dropped) {
+        up.skipped += 1;
+        if (up.size === up.meta.size) end(null, fail('dropped'));
+        return;
+      }
+      up.parts.push(part);
+      if (up.size < up.meta.size) return;
+      const bytes = new Uint8Array(up.size);
+      let off = 0;
+      for (const x of up.parts) (bytes.set(x, off), (off += x.length));
+      up.parts = [];
+      const shape = photoShape(bytes);
+      if (b64url(await sha256(bytes)) !== up.meta.sha256 || !shape || shape.mime !== up.meta.mime || shape.width !== up.meta.width || shape.height !== up.meta.height) {
+        return end(null, fail('La foto no ha llegado bien.'));
+      }
+      return end({ mime: shape.mime, bytes, width: shape.width, height: shape.height });
+    };
+    const drop = () => {
+      if (up.dropped || !sess.uploads.has(m.cid)) return;
+      up.dropped = true;
+      up.skipped = up.parts.length;
+      up.parts = [];
+      if (up.size === up.meta.size) end(null, fail('dropped'));
+    };
+    sess.uploads.set(m.cid, up);
+    if (busy) {
+      drop();
+      settle(null, fail('Tu Central ya está recibiendo una foto de este aparato.', 'busy'));
+    }
+    return { promise, drop };
+  }
+
+  taskIn(sess, m) {
+    const up = sess.uploads?.get(m.cid);
+    if (!up) return sess.channel.shut('protocol');
+    return up.add(m.seq, b64urlDecode(m.data));
   }
 
   async llmStart(sess, m) {

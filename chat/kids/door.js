@@ -9,7 +9,7 @@
 //   not installed   the app has to be installed to connect (the Link frame pairs only an installed app: on an iPad
 //                   the Home Screen app keeps its own storage), and how, for this browser. Nothing else to press.
 //   installed       «Conectar con tu Central» opens the Link scanner at once.
-//   connected       what is left is at the Central: «Dárselo a…» next to this device; «Aceptar» then appears here.
+//   connected       what is left is at the Central: «Asociar a…» next to this device; «Aceptar» then appears here.
 //
 // When the Central gives the device to a child, kids mode takes over (chat.js); when it takes it back, the door returns.
 //
@@ -93,7 +93,7 @@ export function mountDoor(env) {
     } else if (step === 'conectar') {
       txt.textContent = 'Conéctala con tu Central: abre central.elffuss.com en tu ordenador y escanea el código que sale allí.';
     } else {
-      txt.textContent = `${hub?.name ? `Conectada con «${hub.name}».` : 'Conectada con tu Central.'} Ahora, en la Central, en «Dispositivos», pulsa «Dárselo a…» junto a este aparato. Aquí saldrá «Aceptar».`;
+      txt.textContent = `${hub?.name ? `Conectada con «${hub.name}».` : 'Conectada con tu Central.'} Ahora, en la Central, en «Dispositivos», pulsa «Asociar a…» junto a este aparato. Aquí saldrá «Aceptar».`;
     }
   }
   paint();

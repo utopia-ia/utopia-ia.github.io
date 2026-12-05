@@ -13,6 +13,7 @@ import { ExitLock } from './lib/core/kids-exit.js';
 import { b64urlDecode } from './lib/core/bytes.js';
 import { Satellite } from './lib/proto/sat.js';
 import { SUITE } from './lib/proto/common.js';
+import { MAX_PHOTO, PHOTO_STYLES } from './lib/proto/schemas.js';
 import { RvClient } from './lib/transport/rv-client.js';
 import { browserRtc } from './lib/transport/rtc.js';
 import { scanQr } from './scan.js';
@@ -179,12 +180,20 @@ window.addEventListener('message', (e) => {
     case 'llm.abort':
       return state.calls.get(m.rid)?.abort();
     case 'task.run': {
-      // A picture by the Central (kids «Dibujar»): the prompt goes as words; the Central writes the real one.
-      if (typeof m.rid !== 'number' || !Number.isSafeInteger(m.rid) || m.task !== 'text-to-image' || typeof m.prompt !== 'string' || m.prompt.length > 1000) return post({ t: 'task.err', rid: m.rid, code: 'protocol', message: 'petición no válida' });
+      // A picture by the Central (kids «Dibujar»): the prompt goes as words; the Central writes the real one. `quick`:
+      // the picture with an answer. 'image-to-image': a photo (handed over as an ArrayBuffer) and a style from the list;
+      // sat.task reads its kind and sides from its header and the Central checks it again.
+      const fromPhoto = m.task === 'image-to-image';
+      const okReq = typeof m.rid === 'number' && Number.isSafeInteger(m.rid) && typeof m.prompt === 'string' && m.prompt.length <= 1000 &&
+        (fromPhoto ? m.image instanceof ArrayBuffer && m.image.byteLength <= MAX_PHOTO && PHOTO_STYLES.includes(m.style) && ['image/jpeg', 'image/png'].includes(m.mime) : m.task === 'text-to-image');
+      if (!okReq) return post({ t: 'task.err', rid: m.rid, code: 'protocol', message: 'petición no válida' });
       const ctl = new AbortController();
       state.calls.set(m.rid, ctl);
+      const req = fromPhoto
+        ? { task: 'image-to-image', style: m.style, image: { mime: m.mime, bytes: new Uint8Array(m.image) } }
+        : { task: 'text-to-image', prompt: m.prompt, seed: Number.isSafeInteger(m.seed) ? m.seed : undefined, quick: m.quick === true };
       sat
-        .task({ task: 'text-to-image', prompt: m.prompt, tool: typeof m.tool === 'string' ? m.tool : undefined, seed: Number.isSafeInteger(m.seed) ? m.seed : undefined }, {
+        .task({ ...req, tool: typeof m.tool === 'string' ? m.tool : undefined }, {
           signal: ctl.signal,
           onProgress: (p) => post({ t: 'task.progress', rid: m.rid, step: p.step, steps: p.steps }),
         })

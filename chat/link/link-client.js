@@ -48,7 +48,7 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
   const readyP = new Promise((r) => (ready = r));
 
   // the channel id goes both ways: the frame checks it on what this page sends, for the same reason (frame.js)
-  const send = (m) => frame.contentWindow?.postMessage({ ns: 'lnk', v: 1, ...(ch ? { ch } : {}), ...m }, LINK);
+  const send = (m, transfer = []) => frame.contentWindow?.postMessage({ ns: 'lnk', v: 1, ...(ch ? { ch } : {}), ...m }, LINK, transfer);
   const emit = (e) => {
     for (const l of listeners) {
       try {
@@ -176,8 +176,9 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
       if (isReady) send({ t: 'kids.resume' });
     },
     /**
-     * A picture made by the Central: {task: 'text-to-image', prompt, tool?, seed?} → {png: ArrayBuffer, mime,
-     * width, height}. The frame checked the bytes (PNG signature, ≤ 2048 px, size, sha256). Rejects with {code,
+     * A picture made by the Central: {task: 'text-to-image', prompt, tool?, seed?, quick?} or, from a photo,
+     * {task: 'image-to-image', style, image: ArrayBuffer, mime: 'image/jpeg'|'image/png', tool?} (≤ 1024 px a side,
+     * ≤ 2 MiB; styles: proto/schemas.js PHOTO_STYLES) → {png: ArrayBuffer, mime, width, height}. The frame checked the bytes (PNG signature, ≤ 2048 px, size, sha256). Rejects with {code,
      * message, resume?}; an AbortError-like {code: 'aborted'} when `signal` stops it.
      */
     task(req, { onProgress, signal } = {}) {
@@ -189,7 +190,18 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
           return reject({ code: 'aborted', name: 'AbortError' });
         }
         signal?.addEventListener('abort', () => send({ t: 'task.abort', rid: id }), { once: true });
-        readyP.then(() => send({ t: 'task.run', rid: id, task: req.task, prompt: req.prompt, ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}) }));
+        // `quick`: the picture with an answer (one step, 512 px). 'image-to-image': `style` and the photo as `image`
+        // (an ArrayBuffer, handed over) with its `mime`; the frame and the Central check it before anything decodes it.
+        const photo = req.task === 'image-to-image' && req.image instanceof ArrayBuffer ? req.image : null;
+        readyP.then(() =>
+          send(
+            {
+              t: 'task.run', rid: id, task: req.task, prompt: req.prompt ?? '', ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}),
+              ...(req.quick === true ? { quick: true } : {}), ...(photo ? { style: req.style, image: photo, mime: req.mime } : {}),
+            },
+            photo ? [photo] : [],
+          ),
+        );
       });
     },
     /** Raw remote turn; provider-remote.js wraps it with the engine's contract. */

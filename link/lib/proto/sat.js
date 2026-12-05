@@ -19,6 +19,8 @@ import * as ratchet from '../core/ratchet.js';
 import { RV_FRAME, encodeReconnectMsg1, openFrame, pairingInitiator, pairingOutputs, reconnectInitiator, reconnectOutputs, sealFrame } from '../core/session.js';
 import { computeBindDigests, computePc, pcKey, verifyBindDigests } from '../core/schedule.js';
 import { SecureChannel } from './channel.js';
+import { photoShape } from './photo.js';
+import { MAX_PHOTO, PHOTO_STYLES } from './schemas.js';
 import { checkCompact } from './sdp.js';
 import { verdict } from './near.js';
 import { APP_VER, PING_MISSES, PING_MS, SUITE, cleanName, dec, enc, fingerprintWords, hubNameAllowed, nowS, utcDayOf } from './common.js';
@@ -60,7 +62,7 @@ export class Satellite {
 
   summary() {
     const r = this.rec;
-    return r ? { hub: { name: r.hub_name, words: r.hub_words, use_hub: r.use_hub, far_ok: r.far_ok, models: (r.caps?.llm ?? []).filter((m) => m.loaded).map((m) => m.key), draw: !!r.caps?.media?.some((m) => m.task === 'text-to-image' && m.fits), device_id: r.device_id } } : { hub: null };
+    return r ? { hub: { name: r.hub_name, words: r.hub_words, use_hub: r.use_hub, far_ok: r.far_ok, models: (r.caps?.llm ?? []).filter((m) => m.loaded).map((m) => m.key), draw: !!r.caps?.media?.some((m) => m.task === 'text-to-image' && m.fits), photo: !!r.caps?.media?.some((m) => m.task === 'image-to-image' && m.fits), device_id: r.device_id } } : { hub: null };
   }
 
   async ensureStatic() {
@@ -468,16 +470,27 @@ export class Satellite {
   }
 
   /**
-   * A picture made by the Central (§10.4 subset): `{task: 'text-to-image', prompt, tool?, seed?}` →
+   * A picture made by the Central (§10.4 subset): `{task: 'text-to-image', prompt, tool?, seed?, quick?}` or, from a
+   * photo, `{task: 'image-to-image', style, image: {mime, bytes}, tool?}` (a JPEG or PNG of at most 1024 px a side and
+   * 2 MiB, read here from its header, sent in parts right after the request) →
    * `{mime: 'image/png', bytes, width, height}`. The bytes are checked here before anyone sees them: PNG signature,
    * IHDR within 2048 px and equal to what the Central declared, size ≤ 8 MiB, sha256. Rejects with LinkError codes
    * scope, policy, schedule (+resume), daily-limit, filtered, unavailable, busy, hub-gone, internal, bad-result, or an
    * AbortError when `signal` stops it (the Central is told).
    */
-  task(req, { onProgress, signal } = {}) {
-    if (!this.rec?.use_hub) return Promise.reject(new LinkError('use-hub-off', 'La Central no está activada en este aparato.'));
+  async task(req, { onProgress, signal } = {}) {
+    if (!this.rec?.use_hub) throw new LinkError('use-hub-off', 'La Central no está activada en este aparato.');
+    let input = null;
+    let photo = null;
+    if (req.task === 'image-to-image') {
+      photo = req.image?.bytes instanceof Uint8Array ? req.image.bytes : null;
+      const shape = photo && photo.length <= MAX_PHOTO ? photoShape(photo) : null;
+      if (!shape || shape.mime !== req.image.mime) throw new LinkError('photo', 'La foto tiene que ser JPEG o PNG, de 1024 px de lado y 2 MB como mucho.');
+      if (!PHOTO_STYLES.includes(req.style)) throw new LinkError('photo', 'Ese estilo no existe.');
+      input = { mime: shape.mime, size: photo.length, sha256: b64url(await sha256(photo)), width: shape.width, height: shape.height };
+    }
     const sess = this.session;
-    if (!sess) return Promise.reject(new LinkError('hub-gone', 'Tu Central no está conectada.'));
+    if (!sess) throw new LinkError('hub-gone', 'Tu Central no está conectada.');
     return new Promise((resolve, reject) => {
       const cid = this.cid++;
       const call = {
@@ -496,9 +509,15 @@ export class Satellite {
       if (signal?.aborted) return onAbort();
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(cid, call);
-      sess.channel
-        .send('rpc', { t: 'task.run', cid, task: req.task, prompt: String(req.prompt ?? '').slice(0, 1000), ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}) })
-        .catch((e) => {
+      const run = {
+        t: 'task.run', cid, task: req.task, prompt: String(req.prompt ?? '').slice(0, 1000), ...(req.tool ? { tool: req.tool } : {}), ...(Number.isSafeInteger(req.seed) ? { seed: req.seed } : {}),
+        ...(req.quick === true && !input ? { quick: true } : {}), ...(input ? { style: req.style, input } : {}),
+      };
+      (async () => {
+        await sess.channel.send('rpc', run);
+        // the photo right behind its request, in parts the Central reassembles and checks against `input`
+        if (photo) for (let off = 0, seq = 0; off < photo.length; off += PHOTO_PART, seq++) await sess.channel.send('rpc', { t: 'task.in', cid, seq, data: b64url(photo.subarray(off, off + PHOTO_PART)) });
+      })().catch((e) => {
           this.pending.delete(cid);
           call.fail(new LinkError('hub-gone', e.message));
         });
@@ -566,6 +585,7 @@ export class Satellite {
 }
 
 const MAX_PICTURE = 8 * 1024 * 1024;
+const PHOTO_PART = 192 * 1024; // a photo travels to the Central in parts of this size (task.in)
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /** {width, height} of a PNG whose first chunk is a well-formed IHDR within 2048 px, else null. Nothing is decoded. */

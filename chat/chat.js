@@ -4052,7 +4052,7 @@ function kidsOff() {
   if (app) app.inert = false;
   kidsDoorShow();                             // the Elffuss Kids app goes back to its door
 }
-// The door of the Elffuss Kids app (kids/door.js), for the parent: connect to the Central, then «Dárselo a…» there.
+// The door of the Elffuss Kids app (kids/door.js), for the parent: connect to the Central, then «Asociar a…» there.
 let kidsDoor = null;
 async function kidsDoorShow() {
   if (!kidsApp || !linkOn || kids || kidsCached() || kidsSolo) return;
@@ -4283,7 +4283,7 @@ async function soloStart({ rules = null, trial = false, draw = true }) {
   const s = R.kidsState(rules, { trial });
   if (trial) s.tools.dibujar = draw;
   await kidsMount(s, soloEnv());
-  if (soloPaired()) ensureLink().catch(() => {});   // a Central's «Dárselo a…» can still reach this device
+  if (soloPaired()) ensureLink().catch(() => {});   // a Central's «Asociar a…» can still reach this device
 }
 
 /** Back after a reload: the rules kept here. */

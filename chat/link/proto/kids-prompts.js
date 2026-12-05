@@ -49,6 +49,26 @@ export function promptFor(policy) {
 export const KIDS_IMAGE_STYLE = "children's picture book illustration, gouache painting with colored pencil texture, bright cheerful colors, warm golden daylight, soft rounded shapes, cute and friendly, gentle and safe for young children, whimsical and cozy, no text";
 export const KIDS_IMAGE_MAX_WORDS = 300;
 
+/**
+ * A child's photo made into a story picture (task 'image-to-image', 2026-12-05): the child picks a style from a closed
+ * list, never words; the Central writes the prompt inside the picture-book style. `strength` is how far the picture
+ * moves from the photo (0 keeps it, 1 lets the words lead): low enough that the child still sees their own photo.
+ */
+export const KIDS_PHOTO_STYLES = Object.freeze({
+  cuento: { words: 'the same scene as the photo', strength: 0.6 },
+  nieve: { words: 'in a snowy winter scene, soft falling snowflakes, cozy and bright', strength: 0.7 },
+  espacio: { words: 'floating in outer space among friendly planets and twinkling stars', strength: 0.75 },
+  mar: { words: 'underwater with colorful friendly fish, bubbles and seaweed', strength: 0.75 },
+  dinos: { words: 'with friendly smiling cartoon dinosaurs around', strength: 0.75 },
+  magia: { words: 'with sparkles, rainbows and gentle fairy lights', strength: 0.65 },
+});
+
+/** The prompt and strength for a photo style, or null for a style that is not on the list. */
+export function kidsPhotoPrompt(style) {
+  const s = Object.hasOwn(KIDS_PHOTO_STYLES, style) ? KIDS_PHOTO_STYLES[style] : null;
+  return s ? { prompt: `${KIDS_IMAGE_STYLE}: ${s.words}`, strength: s.strength } : null;
+}
+
 /** The picture's prompt from what the child asked (`words`, in their language; `english` when the Central translated it). */
 export function kidsImagePrompt(words, english = null) {
   const subject = String(english || words).replace(/\s+/g, ' ').trim().slice(0, KIDS_IMAGE_MAX_WORDS);
