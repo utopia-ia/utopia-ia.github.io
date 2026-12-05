@@ -7,8 +7,9 @@
 //
 //   Foto     a tap takes it (a white flash); it is kept in Mis cosas at once
 //   Vídeo    a tap starts it (the button turns red and fills like a clock), a tap or 30 seconds stops it; kept too
-//   after    what was just taken, big: «Otra» back to the camera, «Magia» (photos) turns it into a picture with a
-//            style from a closed list (never words of the child's), drawn from the photo; the new picture is kept
+//   after    what was just taken, big: «Otra» back to the camera, «Decorar» (photos) opens editar.js: filters,
+//            stickers, frames, a page to colour in and, when something can draw from a photo, «Magia», which turns
+//            it into a picture with a style from a closed list (never words of the child's); what is made is kept
 //            next to it
 //
 // Nothing leaves the device but a photo sent for «Magia» to the family's own Central (or drawn on this device without
@@ -26,7 +27,7 @@ export const MAGIAS = Object.freeze([
   { id: 'magia', emo: '✨', label: 'Mágico', prompt: 'with sparkles, rainbows and gentle fairy lights', strength: 0.65 },
 ]);
 const T = {
-  camara: 'Cámara', foto: 'Foto', video: 'Vídeo', otra: 'Otra', magia: 'Magia', queMagia: '¿Qué magia?',
+  camara: 'Cámara', foto: 'Foto', video: 'Vídeo', otra: 'Otra', decorar: 'Decorar',
   guardada: '¡Guardada!', permiso: 'Pídele a papá o mamá que deje usar la cámara.', sinCamara: 'Aquí no hay cámara.',
   pasos: ['Mezclo los colores', 'Pinto la magia', 'Ya casi está'], ups: '¡Ups! Inténtalo otra vez',
 };
@@ -52,11 +53,10 @@ export function camaraTemplate({ icon, volver, candado, escena }) {
   ${escena(true)}
   <header class="barra">${volver()}${candado()}</header>
   <figure class="ver-dibujo captura" id="kids-captura-fig"></figure>
-  <div class="ideas magias" id="kids-magias-caja" hidden><h2>${T.queMagia}</h2><div class="ideas-grid" id="kids-magias"></div></div>
   <p class="paso" id="kids-captura-paso" role="status" hidden></p>
   <nav class="acciones">
     <button class="pildora" id="kids-otra-foto" type="button"><span class="disco d-otra">${icon('otra')}</span><span>${T.otra}</span></button>
-    <button class="pildora amarillo" id="kids-hacer-magia" type="button" hidden>${icon('chispa')}<span>${T.magia}</span></button>
+    <button class="pildora amarillo" id="kids-decorar" type="button" hidden>${icon('pincel')}<span>${T.decorar}</span></button>
   </nav>
 </section>`;
 }
@@ -64,7 +64,7 @@ export function camaraTemplate({ icon, volver, candado, escena }) {
 /**
  * @param ctx { root, show(id), say(text), store, paper() → element, painting(el, onStep) → {progress, stop},
  *              allowed() → boolean (the rules), gate() → null | {code, resume?} (hours), rest(code, resume),
- *              magic: { available() → boolean, run({ image: Blob, style, seed, signal, onProgress }) → {png} } }
+ *              magic: { run({ image: Blob, style, seed, signal, onProgress }) → {png} }, decorar(photo) }
  */
 export function createCamera(ctx) {
   const { root, show, say, store } = ctx;
@@ -248,11 +248,9 @@ export function createCamera(ctx) {
   }
   function state(s) {
     K.dataset.state = s;
-    $('kids-magias-caja').hidden = s !== 'elegir';
-    $('kids-captura-fig').hidden = s === 'elegir';
     $('kids-captura-paso').hidden = s !== 'pintando';
     $('kids-otra-foto').hidden = s === 'pintando';
-    $('kids-hacer-magia').hidden = !(['ver', 'listo'].includes(s) && shown?.photo && ctx.magic.available());
+    $('kids-decorar').hidden = !(['ver', 'listo'].includes(s) && shown?.photo);
   }
   function after(r, photo = r) {
     shown = { rec: r, photo: photo?.kind === 'foto' ? photo : null };
@@ -266,6 +264,7 @@ export function createCamera(ctx) {
     const photo = shown?.photo;
     if (!photo) return;
     magicCtl?.abort();
+    show('kids-captura');
     const ctl = new AbortController();
     magicCtl = ctl;
     const fig = $('kids-captura-fig');
@@ -283,7 +282,6 @@ export function createCamera(ctx) {
       shown = { rec: made, photo };
       paint(made);
       state('listo');
-      fig.hidden = false;
       ctx.onSaved?.();
     } catch (e) {
       steps.stop();
@@ -308,18 +306,7 @@ export function createCamera(ctx) {
     return rec ? stopVideo() : startVideo();
   });
   $('kids-otra-foto').addEventListener('click', () => open());
-  $('kids-hacer-magia').addEventListener('click', () => { state('elegir'); say(T.queMagia); });
-  $('kids-magias').replaceChildren(...MAGIAS.map((m) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'kids-idea';
-    b.dataset.magia = m.id;
-    b.innerHTML = '<span class="emo" aria-hidden="true"></span><span></span>';
-    b.firstChild.textContent = m.emo;
-    b.lastChild.textContent = m.label;
-    b.addEventListener('click', () => magic(m));
-    return b;
-  }));
+  $('kids-decorar').addEventListener('click', () => { if (shown?.photo) { say(T.decorar); ctx.decorar(shown.photo); } });
 
   return {
     open,
@@ -328,6 +315,17 @@ export function createCamera(ctx) {
     view(r) {
       stop();
       after(r, r.kind === 'foto' ? r : null);
+    },
+    /** «Magia» from Decorar: the photo drawn in a style, on this screen. */
+    magicFrom(photo, m) {
+      stop();
+      shown = { rec: photo, photo };
+      magic(m);
+    },
+    /** What Decorar made (or the photo, when nothing was), big, with «Decorar» again for the photo. */
+    showMade(made, photo) {
+      after(made, photo);
+      state(made.kind === 'foto' ? 'ver' : 'listo');
     },
     blobOf,
     destroy() {

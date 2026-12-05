@@ -540,7 +540,48 @@ html.kids-puerta .link-sheet { z-index: 200; }
 #kids .captura .pintando .pincel { font-size: clamp(84px, 15vw, 150px); color: var(--tinta); }
 #kids .captura.aparece { animation: k-aparece .9s var(--sale) both; }
 #kids-captura .paso { top: calc(env(safe-area-inset-top, 0px) + clamp(110px, 12vh, 140px) + min(86vw, 58vh) + clamp(36px, 4vh, 56px)); }
-#kids .magias { z-index: 3; }
+/* ---------- Decorar (editar.js): the photo big on its paper, the choices of the open tool over the tools, the actions
+   last; a column, so nothing overlaps at any size. The one yellow is «¡Listo!»; what is chosen gets a green ring. ---------- */
+#kids-editar:not([hidden]) {
+  display: flex; flex-direction: column; align-items: center; gap: clamp(8px, 1.4vh, 14px);
+  padding: calc(env(safe-area-inset-top, 0px) + clamp(96px, 10.5vh, 118px)) 16px calc(env(safe-area-inset-bottom, 0px) + clamp(12px, 2.2vh, 24px));
+}
+#kids-editar .mesa { position: relative; flex: 1 1 auto; min-height: 120px; width: 100%; display: grid; place-items: center; }
+#kids-editar .hoja { padding: clamp(8px, 1.3vw, 13px); background: #fbf6ea; border-radius: 6px; box-shadow: 0 2px 0 rgb(255 255 255 / .8) inset, 0 26px 44px rgb(var(--sombra) / .34), 0 8px 14px rgb(var(--sombra) / .2); }
+#kids-editar .hoja canvas { display: block; border-radius: 2px; touch-action: none; background: #fff; }
+#kids-editar .espera { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; }
+#kids-editar .espera .blanco.pintando { position: relative; overflow: hidden; isolation: isolate; display: grid; place-items: center; width: min(62vw, 38vh); aspect-ratio: 1; border-radius: 6px; background: radial-gradient(130% 100% at 30% 15%, #fffcf3, #f6eedb 70%, #efe3c8); box-shadow: 0 26px 44px rgb(var(--sombra) / .34); }
+#kids-editar .opciones, #kids-editar .herramientas {
+  flex: none; display: flex; gap: clamp(8px, 1.4vw, 14px); max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain;
+  padding: 6px 6px 10px; scrollbar-width: none; scroll-snap-type: x proximity;
+}
+#kids-editar .opciones::-webkit-scrollbar, #kids-editar .herramientas::-webkit-scrollbar { display: none; }
+#kids-editar .opciones[hidden] { display: none; }
+#kids-editar [data-mas="derecha"] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+#kids-editar [data-mas="izquierda"] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); }
+#kids-editar [data-mas="ambos"] { -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
+#kids-editar .opciones { background: rgb(255 253 247 / .62); border-radius: 30px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); padding: 8px 10px; }
+#kids-editar .herramienta, #kids-editar .opcion {
+  flex: none; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-width: 84px; min-height: 84px; padding: 8px 12px; border-radius: 26px; background: var(--papel); color: var(--tinta);
+  font-weight: 800; font-size: clamp(16px, 2.2vw, 20px); line-height: 1.05; white-space: nowrap;
+  box-shadow: 0 8px 16px rgb(var(--sombra) / .22), inset 0 -4px 0 rgb(var(--sombra) / .07); transition: transform .35s var(--muelle);
+}
+#kids-editar .herramienta .emo, #kids-editar .opcion .emo { font-size: 34px; line-height: 1; }
+#kids-editar .opcion { min-width: 76px; min-height: 76px; padding: 6px 8px; font-size: clamp(14px, 1.9vw, 17px); border-radius: 22px; }
+#kids-editar .opcion .mini { display: block; width: auto; height: 52px; max-width: 84px; border-radius: 8px; object-fit: cover; }
+#kids-editar .opcion.pegatina .emo { font-size: 44px; }
+#kids-editar :is(.herramienta, .opcion)[aria-pressed="true"] { background: #eef6e6; box-shadow: 0 0 0 4px #4f9a3a, 0 8px 16px rgb(var(--sombra) / .22); }
+#kids-editar :is(.herramienta, .opcion, .color):active { transform: scale(.93); transition-duration: .08s; }
+#kids-editar .color { flex: none; width: 64px; height: 64px; border-radius: 50%; background: var(--c); border: 5px solid var(--papel); box-shadow: 0 6px 12px rgb(var(--sombra) / .25); transition: transform .3s var(--muelle); }
+#kids-editar .color[aria-pressed="true"] { transform: scale(1.12); box-shadow: 0 0 0 4px #4f9a3a, 0 6px 12px rgb(var(--sombra) / .25); }
+#kids-editar .acciones { position: static; flex: none; padding: 0; }
+@media (max-aspect-ratio: 3/5) {
+  #kids-editar .herramienta { min-width: 72px; min-height: 76px; padding: 6px 8px; font-size: 15px; border-radius: 22px; }
+  #kids-editar .herramienta .emo { font-size: 28px; }
+  #kids-editar .opcion { min-width: 68px; min-height: 68px; font-size: 13px; }
+  #kids-editar .opcion .mini { height: 42px; max-width: 64px; }
+}
 /* Mis cosas: a video's mark */
 #kids .kids-cosa .play { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 64px; height: 64px; display: grid; place-items: center; border-radius: 50%; background: rgb(29 58 26 / .62); color: #fff; font-size: 26px; padding-left: 4px; }
 @media (max-aspect-ratio: 3/5) {

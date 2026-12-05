@@ -27,7 +27,8 @@
 import { createKidsVoice, sentenceStream, stageFilter, tidy } from './kids-voice.js';
 import { createElffuss } from './elffuss-anim.js';
 import * as store from './kids-store.js';
-import { camaraTemplate, createCamera } from './camara.js';
+import { camaraTemplate, createCamera, MAGIAS } from './camara.js';
+import { editarTemplate, createEditor } from './editar.js';
 import { scheduleState } from '../link/core/kids-schedule.js';
 
 const VOZ_BARS = 9;
@@ -214,7 +215,8 @@ export function template() {
     </div>
   </div>
 </section>
-${camaraTemplate({ icon, volver, candado, escena })}`;
+${camaraTemplate({ icon, volver, candado, escena })}
+${editarTemplate({ icon, volver, candado, escena })}`;
 }
 
 /**
@@ -245,6 +247,7 @@ export function mountKids(env) {
   const alive = () => elf.attach(root.querySelector(`#${current} img[data-elffuss]:not([hidden])`));
   let current = 'kids-inicio';
   let cam = null; // the camera (camara.js), made once the screens are wired
+  let ed = null; // «Decorar» (editar.js), the same
   let capturaDesde = null; // 'miscosas' when a photo or a video was opened from there
   let turn = null; // AbortController of what is running (listening, answering, drawing)
   let read = null; // the reader of the answer being said
@@ -268,6 +271,7 @@ export function mountKids(env) {
     picture?.abort();
     picture = null;
     cam?.stop(); // the camera never stays on behind another screen
+    ed?.stop();
   }
 
   // ---------------- the shape of the voice while Elffuss listens: bars that follow what the microphone hears
@@ -1089,6 +1093,7 @@ export function mountKids(env) {
   });
   for (const b of root.querySelectorAll('.kids-volver')) {
     b.addEventListener('click', () => {
+      if (current === 'kids-editar') return ed.back();
       if (current === 'kids-ver' || (current === 'kids-captura' && capturaDesde === 'miscosas')) return openMisCosas();
       if (current === 'kids-hablar' && H.dataset.tool === 'preguntar' && !spoken.q) return show('kids-preguntar');
       H.dataset.tool = 'hablar';
@@ -1170,8 +1175,14 @@ export function mountKids(env) {
     root, show, say, store, paper, painting,
     gate: localGate,
     rest: (code, resume) => rest(code, resume),
-    magic: { available: canMagic, run: runMagic },
+    magic: { run: runMagic },
+    decorar: (photo) => { stopAll(); ed.open(photo); },
     onSaved: () => {},
+  });
+  ed = createEditor({
+    root, show, say, store, paper,
+    magic: { available: canMagic, styles: MAGIAS, run: (photo, m) => cam.magicFrom(photo, m) },
+    done: (made, photo) => cam.showMade(made, photo),
   });
 
   // ---------------- start

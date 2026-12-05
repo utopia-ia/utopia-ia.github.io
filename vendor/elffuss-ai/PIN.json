@@ -26,6 +26,10 @@
     "image-to-text": {
       "dir": "sdk/image-to-text",
       "commit": "fd2767ac5b11e707351f471cb17e730056ecc975"
+    },
+    "remove-bg": {
+      "dir": "sdk/remove-bg",
+      "commit": "fd2767ac5b11e707351f471cb17e730056ecc975"
     }
   },
   "registry": [
@@ -1069,6 +1073,26 @@
     {
       "path": "sdk/image-to-text/worker.js",
       "sha256": "1b1f9d11e407533bbdab3c459aeb1612fd4fc679f4e915f72c91d6aac19c6861"
+    },
+    {
+      "path": "sdk/remove-bg/impl.js",
+      "sha256": "fdf41489f283ca814f8bc0852c7db68797a8d955434a840326df5e6a974432a8"
+    },
+    {
+      "path": "sdk/remove-bg/index.js",
+      "sha256": "141b1109b4fd30690e7d319809f0062f20257a420359f19c4d1208d245c5ec62"
+    },
+    {
+      "path": "sdk/remove-bg/mask.js",
+      "sha256": "d5911d85c750dc3b57512c6196a45e3cddb846c082056e9ca090a7638f241f3e"
+    },
+    {
+      "path": "sdk/remove-bg/sizes.js",
+      "sha256": "ec55a94683abf94bd240783182eff51d61d50e815aa239468cd0f21973c26650"
+    },
+    {
+      "path": "sdk/remove-bg/worker.js",
+      "sha256": "7ddd48a2014996d682abcfaf535a7c3997c21aad182c66dbe589dc46054b7884"
     },
     {
       "path": "sdk/text-to-image/compose.js",
