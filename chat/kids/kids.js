@@ -1185,6 +1185,10 @@ export function mountKids(env) {
   startup();
 
   return {
+    /** Nothing under way: on Inicio or resting, not listening, speaking, painting or filming (a reload would lose nothing). */
+    idle() {
+      return (current === 'kids-inicio' || current === 'kids-descanso') && !turn && !picture && !read && !root.hidden;
+    },
     /** The frame sent the kids state again (rules changed, or the Central came back). */
     update(next) {
       const hours = JSON.stringify(state?.schedule ?? null);

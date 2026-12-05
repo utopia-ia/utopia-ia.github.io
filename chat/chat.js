@@ -4451,6 +4451,45 @@ function connectOverKids() {
 }
 const soloConnect = connectOverKids;
 
+// A device that follows the site picks up a new version by itself (2026-12-05): an installed app stays open for days on
+// old code, and a Central of a newer protocol would end its session. When the app comes back to the front (and, in
+// kids mode, every few minutes while it waits on Inicio, the door or the rest screen), the page asks for the site's own
+// entry (never cached) and compares the commit stamped on chat.js (ops/stamp-entry.py) with the one running; if it
+// changed, it reloads: kids mode comes back from what this browser kept, the chat reopens the last conversation.
+// Never in the middle of something.
+const RUNNING_V = (() => { try { return new URL(import.meta.url).searchParams.get('v'); } catch { return null; } })();
+let updating = false;
+/** Nothing a reload would lose. Kids mode: on Inicio or resting, or the door. The chat (`adult`, only when it comes back
+ *  to the front): paired to a Central (its model is not in this page) and no turn, recording, voice conversation,
+ *  draft, attachment, open dialog or incognito conversation. Never «Para mayores» inside kids mode, a grown-up's trial
+ *  (a reload would end it), the solo setup or «Preparar» (no door, no kids yet), nor while pairing. */
+function quietForUpdate(adult) {
+  if (kidsAdult || kidsSolo?.trial || document.getElementById('link-sheet')?.classList.contains('open')) return false;
+  if (kids) return !!kids.idle?.();
+  if (kidsDoor) return true;
+  const html = document.documentElement.classList;
+  return adult && !html.contains('kids-puerta') && !html.contains('kids') && !!link?.status.hub && !turn && !mediaUi
+    && !recording && (!voice || voice.mode === 'text') && !ui.input.value.trim() && pending.length === 0 && !incognito()
+    && !document.querySelector('dialog[open]');
+}
+async function updateCheck(adult = false) {
+  if (!RUNNING_V || updating || document.hidden || !quietForUpdate(adult)) return;
+  updating = true;
+  try {
+    const r = await fetch(new URL('../', import.meta.url), { cache: 'no-store' });
+    const v = /chat\/chat\.js\?v=([0-9a-f]{7,40})/.exec(await r.text())?.[1];
+    if (v && v !== RUNNING_V && quietForUpdate(adult) && !document.hidden) {
+      console.info(`[chat] a new version (${v}) replaces ${RUNNING_V}`);
+      location.reload();
+    }
+  } catch { /* offline: next time */ } finally { updating = false; }
+}
+if (linkOn) {
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateCheck(true); });
+  // The chat's reader may be in the middle of a reply: only kids mode looks while in front.
+  setInterval(() => { if (kids || kidsDoor) updateCheck(); }, 5 * 60_000);
+}
+
 const kidsAtBoot = linkOn ? kidsCached() : null;
 if (kidsAtBoot) {
   kidsOn(kidsAtBoot).catch((e) => console.warn('[chat] kids mode did not start', e));
