@@ -4139,7 +4139,17 @@ function kidsLinkEvent(e) {
 // chat's own model and draws with the picture maker of media-tools.js. A Central that takes the device over replaces
 // the rules (kidsOn); «Mis cosas» is one store for both.
 const KIDS_SOLO_KEY = 'elffuss.kids.solo';
-let kidsSolo = null;                         // { rules, trial, draw } while this mode is on
+let kidsSolo = null;
+// SANA's image encoder (vendor/elffuss-ai/registry/tasks.json: vae_encoder/model_fp16.onnx), fetched apart from the rest:
+// kept here once a picture was drawn from a photo on this device.
+const KIDS_ENCODER_FLAG = 'elffuss.kids.solo.encoder';
+const KIDS_ENCODER_BYTES = 306_441_950;
+function soloEncoderReady(set = false) {
+  try {
+    if (set) localStorage.setItem(KIDS_ENCODER_FLAG, '1');
+    return localStorage.getItem(KIDS_ENCODER_FLAG) === '1';
+  } catch { return false; }
+}                         // { rules, trial, draw } while this mode is on
 let soloMods = null, soloR = null;
 function soloLoad() {
   soloMods ||= Promise.all([import('./kids/solo-rules.js'), import('./kids/solo.js'), import('./kids/kids-store.js')])
@@ -4200,7 +4210,8 @@ async function soloNeed() {
     drawFits = !!est.fits;
     draw = drawFits ? (est.missingBytes ?? est.downloadBytes ?? 0) : 0;
   } catch { drawFits = false; }
-  return { chat, voice, draw, drawFits, bytes: chat + voice + draw };
+  const encoder = drawFits && !soloEncoderReady() ? KIDS_ENCODER_BYTES : 0;
+  return { chat, voice, draw, drawFits, encoder, bytes: chat + voice + draw + encoder };
 }
 
 const pctOf = (p) => {
@@ -4220,9 +4231,9 @@ async function soloPrepare({ rules = null, trial = false }) {
     need: { bytes: need.bytes, draw: need.drawFits },
     onBack: () => { root.remove(); kidsDoorShow(); },
     onPrepare: async (progress) => {
-      const steps = [need.chat && 'chat', need.voice && 'voice', need.draw && 'draw'].filter(Boolean);
+      const steps = [need.chat && 'chat', need.voice && 'voice', need.draw && 'draw', need.encoder && 'encoder'].filter(Boolean);
       const of = steps.length;
-      const WHAT = { chat: 'Guardando lo que necesita para hablar', voice: 'Guardando lo que necesita para oír', draw: 'Elffuss prueba sus pinceles' };
+      const WHAT = { chat: 'Guardando lo que necesita para hablar', voice: 'Guardando lo que necesita para oír', draw: 'Elffuss prueba sus pinceles', encoder: 'Elffuss prepara la magia de las fotos' };
       kidsAsr.allow = true;                   // the parent said yes: these downloads ask nothing else
       try {
         for (const [i, s] of steps.entries()) {
@@ -4232,7 +4243,18 @@ async function soloPrepare({ rules = null, trial = false }) {
           else if (s === 'voice') {
             const r = await media.transcribe(new Float32Array(16000), { language: 'es', lang: 'es', onProgress: tell });
             if (r?.error != null || r?.reason) return false;
-          } else await soloDraw({ prompt: 'un zorrito que saluda en un claro del bosque', onProgress: tell });
+          } else if (s === 'draw') await soloDraw({ prompt: 'un zorrito que saluda en un claro del bosque', onProgress: tell });
+          else {
+            // a small picture of its own to start from: it fetches the image encoder, once, with the parent here
+            const c = document.createElement('canvas');
+            c.width = c.height = 256;
+            const g = c.getContext('2d');
+            g.fillStyle = '#9fd0ee'; g.fillRect(0, 0, 256, 256);
+            g.fillStyle = '#ffd75c'; g.beginPath(); g.arc(190, 70, 36, 0, 7); g.fill();
+            g.fillStyle = '#7cb850'; g.fillRect(0, 170, 256, 86);
+            const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+            await soloDraw({ prompt: 'a sunny meadow', image: blob, strength: 0.6, onProgress: tell });
+          }
         }
       } catch (e) {
         console.warn('[chat] kids: preparing this device', e);
@@ -4307,7 +4329,7 @@ function soloCheck(tool, text, picture = false) {
  * them as an ArrayBuffer; WebKit refuses Blobs in IndexedDB in private sessions). A child is never asked to download:
  * only the parent's «Preparar» may (kidsAsr.allow). → { png: ArrayBuffer }
  */
-async function soloDraw({ prompt, seed = null, signal, onProgress = () => {} }) {
+async function soloDraw({ prompt, seed = null, signal, onProgress = () => {}, image = null, strength = null }) {
   const kit = await kidsLocalLoad();
   const full = kit?.kidsImagePrompt ? kit.kidsImagePrompt(prompt) : prompt;
   const no = (code) => Object.assign(new Error(code), { code });
@@ -4316,13 +4338,17 @@ async function soloDraw({ prompt, seed = null, signal, onProgress = () => {} }) 
   const est = await mod.TextToImage.estimate({ store: e.store }).catch(() => ({ fits: false }));
   if (!est.fits) throw no('unavailable');
   if ((est.missingBytes ?? est.downloadBytes ?? 0) > 0 && !kidsAsr.allow) throw no('unavailable');
+  // From a photo the picture maker also needs its image encoder, which the SDK fetches the first time (lazy, ~306 MB):
+  // only the parent's «Preparar» may (soloPrepare), never a child's tap.
+  if (image && !soloEncoderReady() && !kidsAsr.allow) throw no('unavailable');
   const llmWasUp = modelState === 'ready' || modelState === 'loading';
   await unloadLlm();
   const task = new mod.TextToImage({ store: e.store, runtime: e.runtime, onProgress: (p) => {
     try { onProgress(p?.status === 'running' && p.steps ? { pct: (100 * p.step) / p.steps } : p?.total ? { pct: (100 * p.loaded) / p.total } : null); } catch { /* painting */ }
   } });
   try {
-    const out = await task.generate({ prompt: full, aspect: '1:1', ...(seed != null ? { seed } : {}) }, { signal });
+    const out = await task.generate(image ? { prompt: full, image, ...(strength != null ? { strength } : {}), ...(seed != null ? { seed } : {}) } : { prompt: full, aspect: '1:1', ...(seed != null ? { seed } : {}) }, { signal });
+    if (image) soloEncoderReady(true);
     return { png: await out.blob.arrayBuffer() };
   } catch (err) {
     if (signal?.aborted || err?.code === 'aborted' || err?.name === 'AbortError') throw Object.assign(new Error('stopped'), { name: 'AbortError' });
@@ -4339,6 +4365,8 @@ function soloEnv() {
     check: soloCheck,
     touch: () => { if (kidsSolo?.rules && !kidsSolo.trial) soloR?.touch(kidsSolo.rules); },
     canDraw: () => !!kidsSolo?.draw && soloDeviceCan(),
+    canDrawFromImage: () => !!kidsSolo?.draw && soloDeviceCan() && soloEncoderReady(),
+    drawFromImage: ({ onProgress, ...o }) => soloDraw({ ...o, onProgress: (p) => { const pct = pctOf(p); if (Number.isFinite(pct)) onProgress?.({ step: pct, steps: 100 }); } }),
     draw: ({ onProgress, ...o }) => soloDraw({ ...o, onProgress: (p) => { const pct = pctOf(p); if (Number.isFinite(pct)) onProgress?.({ step: pct, steps: 100 }); } }),
     exitTrial: () => soloStop().then(() => kidsDoorShow()),
   };

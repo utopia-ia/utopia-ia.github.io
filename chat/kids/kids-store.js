@@ -7,6 +7,9 @@
 //   {id, kind: 'dibujo', at, fav, png: ArrayBuffer, idea}   a picture made by the Central (bytes, not a Blob:
 //                                                            WebKit refuses Blobs in IndexedDB in private sessions)
 //   {id, kind: 'charla', at, fav, q, a}              a question and Elffuss's answer
+//   {id, kind: 'foto', at, fav, bytes, mime}         a photo from the camera (JPEG bytes)
+//   {id, kind: 'video', at, fav, bytes, mime, poster} a video from the camera, and its first frame (JPEG)
+//   a drawing made from a photo with «Magia» is a 'dibujo' with `from`: the photo's id
 //
 // Nothing here is sent anywhere. If storage is blocked or refuses a write, the things live in memory until a reload:
 // what was made is never lost from the screen because of the store.
@@ -79,7 +82,12 @@ export async function update(id, change) {
 }
 
 /** A drawing's picture as a Blob (for an <img>). */
-export const pictureOf = (rec) => (rec?.png ? new Blob([rec.png], { type: 'image/png' }) : null);
+export const pictureOf = (rec) => {
+  if (rec?.png) return new Blob([rec.png], { type: 'image/png' });
+  if (rec?.kind === 'foto' && rec.bytes) return new Blob([rec.bytes], { type: rec.mime || 'image/jpeg' });
+  if (rec?.kind === 'video' && rec.poster) return new Blob([rec.poster], { type: 'image/jpeg' });
+  return null;
+};
 
 export async function get(id) {
   if (mem.has(id)) return mem.get(id);

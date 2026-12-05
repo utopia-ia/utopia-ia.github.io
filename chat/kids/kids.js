@@ -27,6 +27,8 @@
 import { createKidsVoice, sentenceStream, stageFilter, tidy } from './kids-voice.js';
 import { createElffuss } from './elffuss-anim.js';
 import * as store from './kids-store.js';
+import { camaraTemplate, createCamera } from './camara.js';
+import { scheduleState } from '../link/core/kids-schedule.js';
 
 const VOZ_BARS = 9;
 
@@ -39,7 +41,7 @@ const IDLE_ADULT_MS = 3 * 60_000;
 
 const ENDING = 'Eso mejor lo hablas con papá o mamá.';
 const T = {
-  hablar: 'Hablar', dibujar: 'Dibujar', preguntar: 'Preguntar', miscosas: 'Mis cosas', volver: 'Volver',
+  hablar: 'Hablar', dibujar: 'Dibujar', preguntar: 'Preguntar', miscosas: 'Mis cosas', camara: 'Cámara', volver: 'Volver',
   tocaHabla: 'Toca y habla', escucho: 'Te escucho', pensando: 'Estoy pensando…', noOi: 'No te he oído bien. ¿Me lo repites?',
   sinModelo: 'Ahora no puedo hablar. ¡Luego sí!', duerme: 'Esto ahora no se puede. ¡Luego sí!', permiso: 'Esto hay que pedírselo a papá o mamá.',
   ups: '¡Ups! Inténtalo otra vez', otraVez: 'Otra vez', parar: 'Parar', meGusta: 'Me gusta',
@@ -101,6 +103,7 @@ export function template() {
   </header>
   <a class="sitio" data-act="preguntar" href="#" role="button" aria-label="${T.preguntar}"><img class="obj" src="${img('catalejo')}" alt=""><span class="luna" aria-hidden="true">☾</span><span class="cartel">${T.preguntar}</span></a>
    <a class="sitio" data-act="dibujar" href="#" role="button" aria-label="${T.dibujar}"><span class="lienzo-mini" aria-hidden="true"><img alt="" hidden></span><img class="obj" src="${img('caballete')}" alt=""><span class="luna" aria-hidden="true">☾</span><span class="cartel">${T.dibujar}</span></a>
+  <a class="sitio" data-act="camara" href="#" role="button" aria-label="${T.camara}"><img class="obj" src="${img('camara')}" alt=""><span class="luna" aria-hidden="true">☾</span><span class="cartel">${T.camara}</span></a>
   <a class="sitio" data-act="miscosas" href="#" role="button" aria-label="${T.miscosas}"><img class="obj" src="${img('cofre')}" alt=""><span class="cartel">${T.miscosas}</span></a>
   <button class="fus" id="kids-fus" type="button" aria-label="${T.hablar}">
     <span class="halo" aria-hidden="true"></span>
@@ -210,7 +213,8 @@ export function template() {
       <button class="pildora" id="kids-preparar-no" type="button"><span>Ahora no</span></button>
     </div>
   </div>
-</section>`;
+</section>
+${camaraTemplate({ icon, volver, candado, escena })}`;
 }
 
 /**
@@ -240,6 +244,8 @@ export function mountKids(env) {
   const elf = createElffuss({ src: img('fus-habla') });
   const alive = () => elf.attach(root.querySelector(`#${current} img[data-elffuss]:not([hidden])`));
   let current = 'kids-inicio';
+  let cam = null; // the camera (camara.js), made once the screens are wired
+  let capturaDesde = null; // 'miscosas' when a photo or a video was opened from there
   let turn = null; // AbortController of what is running (listening, answering, drawing)
   let read = null; // the reader of the answer being said
   const spoken = { q: '', a: '', readQ: false }; // readQ: the question was a topic's, and Elffuss says it too
@@ -261,6 +267,7 @@ export function mountKids(env) {
     meterStop();
     picture?.abort();
     picture = null;
+    cam?.stop(); // the camera never stays on behind another screen
   }
 
   // ---------------- the shape of the voice while Elffuss listens: bars that follow what the microphone hears
@@ -597,7 +604,7 @@ export function mountKids(env) {
         if (refused('dibujar', words, true)) throw Object.assign(new Error('no'), { code: 'refused' });
         r = await solo.draw({ prompt: words, seed, signal: ctl.signal, onProgress: steps.progress });
         solo.touch();
-      } else r = await link().task({ task: 'text-to-image', prompt: words, tool: 'dibujar', seed }, { signal: ctl.signal, onProgress: steps.progress });
+      } else r = await link().task({ task: 'text-to-image', prompt: words, tool: 'dibujar', seed, quick: true }, { signal: ctl.signal, onProgress: steps.progress });
       if (picture !== ctl || !r?.png) return;
       const im = document.createElement('img');
       im.alt = `Dibujo: ${q}`;
@@ -784,7 +791,7 @@ export function mountKids(env) {
       b.className = 'kids-cosa';
       b.dataset.kind = rec.kind;
       b.dataset.id = rec.id;
-      if (rec.kind === 'dibujo' && rec.png) {
+      if ((rec.kind === 'dibujo' || rec.kind === 'foto' || rec.kind === 'video') && store.pictureOf(rec)) {
         const u = URL.createObjectURL(store.pictureOf(rec));
         urls.push(u);
         const im = document.createElement('img');
@@ -792,7 +799,8 @@ export function mountKids(env) {
         im.src = u;
         im.alt = '';
         b.append(im);
-        b.setAttribute('aria-label', `Dibujo: ${rec.idea || ''}`);
+        if (rec.kind === 'video') b.append(Object.assign(document.createElement('span'), { className: 'play', ariaHidden: 'true', textContent: '▶' }));
+        b.setAttribute('aria-label', rec.kind === 'foto' ? 'Foto' : rec.kind === 'video' ? 'Vídeo' : `Dibujo: ${rec.idea || ''}`);
       } else {
         const c = document.createElement('span');
         c.className = rec.png ? 'charla con-dibujo' : 'charla';
@@ -859,7 +867,7 @@ export function mountKids(env) {
     // What would go, in sight, in both steps.
     for (const id of ['kids-capa-que', 'kids-capa-que2']) {
       const box = $(id);
-      if (rec.kind === 'dibujo' && rec.png) {
+      if (store.pictureOf(rec)) {
         const im = document.createElement('img');
         im.alt = '';
         im.src = URL.createObjectURL(store.pictureOf(rec));
@@ -879,6 +887,11 @@ export function mountKids(env) {
   let verRec = null;
   function openThing(rec) {
     stopAll();
+    // A photo or a video opens on the camera's own screen: big, and «Magia» for a photo.
+    if (rec.kind === 'foto' || rec.kind === 'video') {
+      capturaDesde = 'miscosas';
+      return cam.view(rec);
+    }
     verRec = rec;
     show('kids-ver');
     $('kids-ver-fav').setAttribute('aria-pressed', String(!!rec.fav));
@@ -1008,6 +1021,10 @@ export function mountKids(env) {
         H.dataset.tool = 'preguntar';
         show('kids-preguntar');
       } else if (act === 'miscosas') openMisCosas();
+      else if (act === 'camara') {
+        capturaDesde = null;
+        cam.open();
+      }
     });
   }
   const asked = new Map();
@@ -1072,7 +1089,7 @@ export function mountKids(env) {
   });
   for (const b of root.querySelectorAll('.kids-volver')) {
     b.addEventListener('click', () => {
-      if (current === 'kids-ver') return openMisCosas();
+      if (current === 'kids-ver' || (current === 'kids-captura' && capturaDesde === 'miscosas')) return openMisCosas();
       if (current === 'kids-hablar' && H.dataset.tool === 'preguntar' && !spoken.q) return show('kids-preguntar');
       H.dataset.tool = 'hablar';
       home();
@@ -1107,6 +1124,55 @@ export function mountKids(env) {
   }
   // Nobody sends new rules when the hours open again or a new day starts: this device looks every half minute.
   const restWatch = solo ? setInterval(() => current === 'kids-descanso' && !solo.check(null) && home(), 30_000) : 0;
+
+  // ---------------- the camera (camara.js)
+  /** Outside the hours the camera rests too: the Central's hours are kept here (the signed rules), or this device's own. */
+  function localGate() {
+    if (solo) return solo.check(null);
+    const sch = state.schedule;
+    if (!sch?.windows?.length) return null;
+    try {
+      const r = scheduleState(sch, Date.now());
+      return r.open ? null : { code: 'schedule', ...(r.resume ? { resume: r.resume } : {}) };
+    } catch {
+      return null;
+    }
+  }
+  /** «Magia» on a photo: this device's picture maker without a Central; with a Central, once it draws from photos. */
+  const canMagic = () => tools().dibujar !== false && (solo ? !!solo.canDrawFromImage?.() : online() && !!link()?.status?.hub?.photo);
+  /** The photo the Central gets: ≤ 1024 px a side, JPEG, under 2 MiB (Link's limits for image-to-image). */
+  async function forCentral(blob) {
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    for (const q of [0.85, 0.75, 0.6]) {
+      const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+      if (b && b.size <= 2 * 1024 * 1024) return b.arrayBuffer();
+    }
+    throw Object.assign(new Error('photo'), { code: 'photo' });
+  }
+  async function runMagic({ image, style, seed, signal, onProgress }) {
+    if (!solo) {
+      // The Central draws it from the photo, with its own words for the style (Link kids-prompts KIDS_PHOTO_STYLES).
+      return link().task({ task: 'image-to-image', tool: 'dibujar', style: style.id, image: await forCentral(image), mime: 'image/jpeg' }, { signal, onProgress });
+    }
+    const no = refused('dibujar', null, true);
+    if (no) throw no;
+    const r = await solo.drawFromImage({ image, prompt: style.prompt, strength: style.strength, seed, signal, onProgress });
+    solo.touch();
+    return r;
+  }
+  cam = createCamera({
+    root, show, say, store, paper, painting,
+    gate: localGate,
+    rest: (code, resume) => rest(code, resume),
+    magic: { available: canMagic, run: runMagic },
+    onSaved: () => {},
+  });
 
   // ---------------- start
   const startup = async () => {
@@ -1143,6 +1209,7 @@ export function mountKids(env) {
     },
     destroy() {
       stopAll();
+      cam?.destroy();
       elf.destroy();
       clearInterval(restWatch);
       root.remove();

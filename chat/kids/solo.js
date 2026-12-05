@@ -189,7 +189,7 @@ export function prepareScreen({ need, onPrepare, onBack }) {
     </div>
   </div>`;
   const $ = (id) => s.querySelector(`#${id}`);
-  $('kids-solo-prep-txt').textContent = `Elffuss guarda en este aparato lo que necesita para oír, hablar${need.draw ? ' y dibujar' : ''}: ${sizeText(need.bytes)}, una sola vez. Lo que se dice y se dibuja no sale del aparato.`;
+  $('kids-solo-prep-txt').textContent = `Elffuss guarda en este aparato lo que necesita para oír, hablar${need.draw ? ', dibujar y hacer magia con las fotos' : ''}: ${sizeText(need.bytes)}, una sola vez. Lo que se dice y se dibuja no sale del aparato.`;
   $('kids-solo-prep-dibujo').hidden = need.draw;
   $('kids-solo-prep-no').addEventListener('click', () => onBack());
   $('kids-solo-prep-si').addEventListener('click', async () => {
