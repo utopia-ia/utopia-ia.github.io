@@ -4151,12 +4151,16 @@ function kidsLinkEvent(e) {
   if (e.type === 'kids') {
     if (e.on) {
       kidsFrameSaidOn = true;
+      (globalThis.__kids ||= {}).frameSaidOn = true;   // for inspection (tests): a later «on:false» is read against it
       kidsOrphan = false;
       return kidsOn(e);
     }
     if (e.unknown || kidsSolo || !(kids || kidsCached())) return null;
-    if (!kidsFrameSaidOn) {
-      if (!kidsOrphan) console.warn('[chat] kids: the Link frame has no child record (its storage was lost?): kids mode stays');
+    // Only «the parents took it out» (why 'left', the frame's kidsLeave) ends kids mode, and only after the frame said
+    // kids in this page. A plain «no child here» is what a frame says when its storage was lost, or when its rules were
+    // refused or dropped (Link security review dd10b0b, «missing policy reported as no child»): kids mode stays.
+    if (!kidsFrameSaidOn || e.why !== 'left') {
+      if (!kidsOrphan) console.warn('[chat] kids: the Link frame has no child record or no rules (storage lost, rules refused?): kids mode stays');
       kidsOrphan = true;
       return null;
     }
