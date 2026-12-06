@@ -649,13 +649,14 @@ export function mountKids(env) {
         return hablarState('filtro');
       }
       if (code === 'policy') return (hablarState('permiso'), say(T.permiso));
-      if (['sin-modelo', 'hub-gone', 'busy', 'model-missing', 'use-hub-off', 'suspended'].includes(code)) return (hablarState('sin-modelo'), say(T.sinModelo));
+      // 'quota': the Central's limit (Link spec 001) is a «not now» like a busy Central, not a fault to try again
+      if (['sin-modelo', 'hub-gone', 'busy', 'quota', 'model-missing', 'use-hub-off', 'suspended'].includes(code)) return (hablarState('sin-modelo'), say(T.sinModelo));
       return (hablarState('ups'), say(T.ups));
     }
     // Dibujar
     if (code === 'filtered') return dibujarAviso(ENDING);
     if (code === 'policy') return dibujarAviso(T.permiso);
-    if (['unavailable', 'hub-gone', 'busy', 'use-hub-off', 'suspended', 'scope'].includes(code)) return dibujarDormido();
+    if (['unavailable', 'hub-gone', 'busy', 'quota', 'use-hub-off', 'suspended', 'scope'].includes(code)) return dibujarDormido();
     return dibujarAviso(T.ups, true);
   }
 

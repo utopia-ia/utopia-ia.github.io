@@ -27,6 +27,7 @@ import { offerInstall, installGate } from './install.js';
 import * as web from './web.js';
 import * as appview from './appview.js';
 import { mirror, WORDS as MIRROR_WORDS, mountNote } from './mirror.js';
+import { centralNo } from './central-no.js';
 import { parseToolCall, writingTool, systemPrompt, contextBlock, withContext, CONTEXT_LABEL } from './tools.js';
 import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine } from './media-tools.js';
 import { needsMediaTools, hasMediaIn, editTarget } from './media-intent.js';
@@ -2383,6 +2384,23 @@ async function notSavedNote(li, why) {
   li.before(item);
 }
 
+// The Central said no (its limit, a pause its owner put, its owner's hours: central-no.js): a calm line of its own in
+// the thread, before the answer this device writes instead. Once per words on this page: a later turn that tries the
+// Central again and hears the same no goes on here without saying it twice.
+const centralSaid = new Set();
+function centralNote(li, text) {
+  if (centralSaid.has(text)) return;
+  centralSaid.add(text);
+  const item = document.createElement('li');
+  item.className = 'msg msg-note';
+  const p = document.createElement('p');
+  p.className = 'note';
+  p.setAttribute('role', 'status');
+  p.textContent = text;
+  item.append(p);
+  li.before(item);
+}
+
 // A tab that stays hidden without answering lets the model go: on the processor it holds more than a gigabyte of
 // memory and a pool of threads, on the graphics card the same in video memory, and the visitor is doing something
 // else. The next message loads it again from this browser's store, with nothing to download. A turn that is running
@@ -3063,11 +3081,17 @@ async function runTurn(li, mine, ctl, reason) {
           const p = /<\/?think>/.test(raw) ? split(raw) : { thinking: '', content: raw };
           msg.content = stripEcho(p.content).trim();
           msg.thinking = p.thinking;
-          msg.where = 'central';
-          msg.note = 'cutCentral';
-          finished = true;
-          paintBot(li, msg);
-          if (msg.content || msg.thinking) { mine.messages.push(msg); await store.put(mine); }
+          // The Central said no before writing anything (its limit, a pause, its owner's hours): nothing was cut, so a
+          // calm line says what it said and this same bubble answers here.
+          const no = !msg.content && !msg.thinking ? centralNo(e, lang) : null;
+          if (no) centralNote(li, no);
+          else {
+            msg.where = 'central';
+            msg.note = 'cutCentral';
+            finished = true;
+            paintBot(li, msg);
+            if (msg.content || msg.thinking) { mine.messages.push(msg); await store.put(mine); }
+          }
           where = 'local';
           paintWhere();
           if (modelState !== 'ready') {
@@ -3079,7 +3103,11 @@ async function runTurn(li, mine, ctl, reason) {
             stage = 'gen';
           }
           eng = engine;
-          if (step === 0) {
+          if (no) {
+            // the empty bubble: step 0 keeps it; for a later step the top of the loop makes the step's bubble again
+            if (step > 0) li.remove();
+            else { msg = { role: 'assistant', content: '', thinking: '' }; raw = ''; stepPushed = false; finished = false; }
+          } else if (step === 0) {
             // step 0 has no fresh bubble of its own at the top of the loop: make it here
             li = appendBot();
             msg = { role: 'assistant', content: '', thinking: '' };

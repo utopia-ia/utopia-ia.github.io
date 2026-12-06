@@ -73,7 +73,11 @@ const T = {
   decorar: 'Decorar', deshacer: 'Deshacer', listo: '¡Listo!', guardada: '¡Guardada!', preparo: 'Preparo la página',
   colorear: 'Para colorear', decorada: 'Decorada', ups: '¡Ups! Inténtalo otra vez', foto: 'Tu foto',
   quito: 'Quito el fondo. Espera un poquito', sinFondo: 'Sin fondo', pagina: 'Dibujo la página',
+  luego: 'Esto ahora no se puede. ¡Luego sí!',
 };
+// What the Central (or Link) says when it will not do it now: its limit, a pause, busy, gone, the hours. The child hears
+// «not now, later», not «¡Ups! Inténtalo otra vez», which asks to try again what would be refused again.
+const NO_AHORA = new Set(['busy', 'quota', 'hub-gone', 'use-hub-off', 'suspended', 'unavailable', 'scope', 'schedule', 'daily-limit']);
 const WORK = 1200; // px: the longer side a photo is decorated at
 const PAGE = 1024; // px: the longer side of a page to colour in
 const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
@@ -302,7 +306,8 @@ export function createEditor(ctx) {
   }
   /**
    * Something asked of the Central: one at a time, stopped by «Volver» or by leaving the screen. Resolves { r } with
-   * what it made, { err } when it could not (the child hears «¡Ups!» unless `quiet`), or null once stopped.
+   * what it made, { err } when it could not (unless `quiet` the child hears «¡Ups!», or «¡Luego sí!» when the Central will
+   * not do it now), or null once stopped.
    */
   async function centralJob(words, run, { quiet = false } = {}) {
     if (busy) return null;
@@ -316,7 +321,7 @@ export function createEditor(ctx) {
     } catch (e) {
       (globalThis.__kids ||= {}).decorar = `${e?.code ?? ''} ${String(e?.message ?? e)}`.trim().slice(0, 200);
       if (mine !== gen || ctl.signal.aborted || e?.name === 'AbortError' || e?.code === 'aborted') return null;
-      if (!quiet) say(T.ups);
+      if (!quiet) say(NO_AHORA.has(e?.code) ? T.luego : T.ups);
       return { err: e };
     } finally {
       if (job === ctl) job = null;

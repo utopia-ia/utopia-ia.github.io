@@ -32,8 +32,11 @@ const T = {
   camara: 'Cámara', foto: 'Foto', video: 'Vídeo', otra: 'Otra', decorar: 'Decorar',
   guardada: '¡Guardada!', permiso: 'Pídele a papá o mamá que deje usar la cámara.', sinCamara: 'Aquí no hay cámara.',
   pasos: ['Mezclo los colores', 'Pinto la magia', 'Ya casi está'], ups: '¡Ups! Inténtalo otra vez',
-  pasosVideo: ['Preparo la escena', 'Lo pongo en marcha', 'Ya casi está'],
+  pasosVideo: ['Preparo la escena', 'Lo pongo en marcha', 'Ya casi está'], luego: 'Esto ahora no se puede. ¡Luego sí!',
 };
+// What the Central (or Link) says when it will not do it now: its limit, a pause, busy, gone, the hours. The child hears
+// «not now, later», not «¡Ups! Inténtalo otra vez», which asks to try again what would be refused again.
+const NO_AHORA = new Set(['busy', 'quota', 'hub-gone', 'use-hub-off', 'suspended', 'unavailable', 'scope', 'schedule', 'daily-limit']);
 
 /** The markup of the camera and of «what was just taken» (in kids.js's template). */
 export function camaraTemplate({ icon, volver, candado, escena }) {
@@ -299,9 +302,11 @@ export function createCamera(ctx) {
       // For inspection (tests, the console): the child only hears «¡Ups!».
       (globalThis.__kids ||= {}).magia = { code: e?.code ?? null, name: e?.name ?? null, message: String(e?.message ?? e ?? '').slice(0, 200) };
       if (magicCtl !== ctl || e?.name === 'AbortError' || e?.code === 'aborted') return;
+      // the Central's hours or the day's time, said by the Central itself: the rest screen, as everywhere in Kids
+      if (e?.code === 'schedule' || e?.code === 'daily-limit') return ctx.rest(e.code, e.resume);
       paint(from);
       state('ver');
-      say(T.ups);
+      say(NO_AHORA.has(e?.code) ? T.luego : T.ups);
     } finally {
       if (magicCtl === ctl) magicCtl = null;
     }
