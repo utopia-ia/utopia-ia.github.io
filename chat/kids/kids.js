@@ -45,7 +45,7 @@ const T = {
   hablar: 'Hablar', dibujar: 'Dibujar', preguntar: 'Preguntar', miscosas: 'Mis cosas', camara: 'Cámara', volver: 'Volver',
   tocaHabla: 'Toca y habla', escucho: 'Te escucho', pensando: 'Estoy pensando…', noOi: 'No te he oído bien. ¿Me lo repites?',
   sinModelo: 'Ahora no puedo hablar. ¡Luego sí!', duerme: 'Esto ahora no se puede. ¡Luego sí!', permiso: 'Esto hay que pedírselo a papá o mamá.',
-  ups: '¡Ups! Inténtalo otra vez', otraVez: 'Otra vez', parar: 'Parar', meGusta: 'Me gusta',
+  ups: '¡Ups! Inténtalo otra vez', otraVez: 'Otra vez', parar: 'Parar', meGusta: 'Me gusta', decorar: 'Decorar',
   queDibujo: '¿Qué dibujo?', dimelo: 'Dímelo', queQuieres: '¿Qué quieres saber?', preguntaTu: 'Pregunta tú',
   pasos: ['Mezclo los colores', 'Pinto el fondo', 'Ya casi está'],
   vacio: 'Aquí guardaremos lo que hagas', tirar: 'A la papelera', lotiramos: '¿Lo tiramos?', si: 'Sí', no: 'No',
@@ -187,7 +187,7 @@ export function template() {
   <div class="bocadillo" id="kids-ver-charla" hidden><p></p></div>
   <figure class="explica" id="kids-ver-explica" hidden><img alt=""></figure>
   <img class="fus-mira" data-elffuss id="kids-ver-fus" src="${img('fus-habla')}" alt="" hidden>
-  <nav class="acciones"><button class="pildora guardar" id="kids-ver-fav" type="button" aria-pressed="false">${icon('corazon')}<span>${T.meGusta}</span></button></nav>
+  <nav class="acciones"><button class="pildora guardar" id="kids-ver-fav" type="button" aria-pressed="false">${icon('corazon')}<span>${T.meGusta}</span></button><button class="pildora amarillo" id="kids-ver-decorar" type="button" hidden>${icon('pincel')}<span>${T.decorar}</span></button></nav>
 </section>
 
 <section class="kids-screen" id="kids-descanso" aria-labelledby="kids-descanso-txt" hidden>
@@ -909,6 +909,9 @@ export function mountKids(env) {
       ex.querySelector('img').src = URL.createObjectURL(store.pictureOf(rec));
       ex.querySelector('img').alt = `Dibujo: ${rec.q || ''}`;
     }
+    // A drawing (one asked for, one decorated, a page coloured in) can be decorated too: stickers, a frame, coloured
+    // in by the Central («Con colores»), moving…
+    $('kids-ver-decorar').hidden = !(rec.kind === 'dibujo' && rec.png);
     if (rec.kind === 'dibujo' && rec.png) {
       fig.querySelector('img').src = URL.createObjectURL(store.pictureOf(rec));
       fig.querySelector('img').alt = `Dibujo: ${rec.idea || ''}`;
@@ -1072,6 +1075,13 @@ export function mountKids(env) {
     H.dataset.tool = 'hablar';
     startListening('hablar');
   });
+  $('kids-ver-decorar').addEventListener('click', () => {
+    if (!verRec?.png) return;
+    say(T.decorar);
+    capturaDesde = 'miscosas';
+    stopAll();
+    ed.open(verRec);
+  });
   $('kids-ver-fav').addEventListener('click', async () => {
     if (!verRec) return;
     const fav = $('kids-ver-fav').getAttribute('aria-pressed') !== 'true';
@@ -1160,6 +1170,19 @@ export function mountKids(env) {
     }
     throw Object.assign(new Error('photo'), { code: 'photo' });
   }
+  /** What the family's Central makes from a picture now (Link's hub flags): 'cutout', 'video', and 'colorear' (a style
+   *  of image-to-image). Never without a Central, and never where the rules keep Dibujar closed. */
+  const canCentral = (t) => tools().dibujar !== false && !solo && online() && !!link()?.status?.hub?.[{ cutout: 'cutout', video: 'video', colorear: 'photo' }[t]];
+  /** A picture to the Central (JPEG, ≤ 1024 px, under 2 MiB): the background out, its page to colour in, or moving. */
+  async function toCentral(task, { image, signal, onProgress, ...extra }) {
+    return link().task({ task, tool: 'dibujar', image: await forCentral(image), mime: 'image/jpeg', ...extra }, { signal, onProgress });
+  }
+  const central = {
+    can: canCentral,
+    cutout: (o) => toCentral('cutout', o),
+    colorear: (o) => toCentral('image-to-image', { ...o, style: 'colorear' }),
+    video: ({ move, ...o }) => toCentral('image-to-video', { ...o, move }),
+  };
   async function runMagic({ image, style, seed, signal, onProgress }) {
     if (!solo) {
       // The Central draws it from the photo, with its own words for the style (Link kids-prompts KIDS_PHOTO_STYLES).
@@ -1176,12 +1199,15 @@ export function mountKids(env) {
     gate: localGate,
     rest: (code, resume) => rest(code, resume),
     magic: { run: runMagic },
+    video: central.video,
     decorar: (photo) => { stopAll(); ed.open(photo); },
     onSaved: () => {},
   });
   ed = createEditor({
-    root, show, say, store, paper,
+    root, show, say, store, paper, painting,
     magic: { available: canMagic, styles: MAGIAS, run: (photo, m) => cam.magicFrom(photo, m) },
+    central,
+    video: (picture, move, from) => cam.videoFrom(picture, move, from),
     done: (made, photo) => cam.showMade(made, photo),
   });
 

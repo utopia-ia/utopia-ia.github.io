@@ -3954,8 +3954,13 @@ function kidsCss() {
 }
 // The device's own model for a child (no Central): the signed kids prompt of the age band and the word list whose
 // sha256 is in the signed policy, on every sentence (link/proto/kids-filter.js, copied by link-sync.mjs).
+/** The word lists are on their way: a new version waits for them (a reload would cut them off, and they start again). */
+let kidsKitLoading = false;
 async function kidsLocalLoad() {
   if (!kidsLocalKit) {
+    kidsKitLoading = true;
+    // For inspection (tests, the console): 'cargando', then 'listas' or 'sin' (to be tried again).
+    (globalThis.__kids ||= {}).listas = 'cargando';
     kidsLocalKit = (async () => {
       const [kf, kp] = await Promise.all([import('./link/proto/kids-filter.js'), import('./link/proto/kids-prompts.js')]);
       const list = async (f) => new Uint8Array(await (await fetch(new URL(`./link/proto/kids-data/${f}`, import.meta.url))).arrayBuffer());
@@ -3967,6 +3972,7 @@ async function kidsLocalLoad() {
       const pictures = await list('filter-es-dibujo.starter.txt').then((b) => kf.makeFilter(b), () => null);
       return { ...kf, ...kp, filter: kf.makeFilter(bytes), pictureFilter: pictures, sha };
     })().catch(() => null);
+    kidsLocalKit.then((k) => { kidsKitLoading = false; (globalThis.__kids ||= {}).listas = k?.filter && k.pictureFilter ? 'listas' : 'sin'; });
   }
   // A load that failed (offline, a reload cutting it) is tried again the next time, never kept as «no lists».
   const mine = kidsLocalKit;
@@ -4480,6 +4486,7 @@ let updating = false;
  *  draft, attachment, open dialog or incognito conversation. Never «Para mayores» inside kids mode, a grown-up's trial
  *  (a reload would end it), the solo setup or «Preparar» (no door, no kids yet), nor while pairing. */
 function quietForUpdate(adult) {
+  if (kidsKitLoading) return false;
   if (kidsAdult || kidsSolo?.trial || document.getElementById('link-sheet')?.classList.contains('open')) return false;
   if (kids) return !!kids.idle?.();
   if (kidsDoor) return true;

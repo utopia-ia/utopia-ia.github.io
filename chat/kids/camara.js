@@ -25,11 +25,14 @@ export const MAGIAS = Object.freeze([
   { id: 'mar', emo: '🐠', label: 'Bajo el mar', prompt: 'underwater with colorful friendly fish, bubbles and seaweed', strength: 0.75 },
   { id: 'dinos', emo: '🦕', label: 'Con dinosaurios', prompt: 'with friendly smiling cartoon dinosaurs around', strength: 0.75 },
   { id: 'magia', emo: '✨', label: 'Mágico', prompt: 'with sparkles, rainbows and gentle fairy lights', strength: 0.65 },
+  // a page to colour in, or a drawing on paper photographed, coloured in («o a la inversa», owner 2026-12-05)
+  { id: 'pintar', emo: '🖌️', label: 'Con colores', prompt: 'the same drawing fully colored in, bright cheerful flat colors inside the lines', strength: 0.55 },
 ]);
 const T = {
   camara: 'Cámara', foto: 'Foto', video: 'Vídeo', otra: 'Otra', decorar: 'Decorar',
   guardada: '¡Guardada!', permiso: 'Pídele a papá o mamá que deje usar la cámara.', sinCamara: 'Aquí no hay cámara.',
   pasos: ['Mezclo los colores', 'Pinto la magia', 'Ya casi está'], ups: '¡Ups! Inténtalo otra vez',
+  pasosVideo: ['Preparo la escena', 'Lo pongo en marcha', 'Ya casi está'],
 };
 
 /** The markup of the camera and of «what was just taken» (in kids.js's template). */
@@ -64,7 +67,8 @@ export function camaraTemplate({ icon, volver, candado, escena }) {
 /**
  * @param ctx { root, show(id), say(text), store, paper() → element, painting(el, onStep) → {progress, stop},
  *              allowed() → boolean (the rules), gate() → null | {code, resume?} (hours), rest(code, resume),
- *              magic: { run({ image: Blob, style, seed, signal, onProgress }) → {png} }, decorar(photo) }
+ *              magic: { run({ image: Blob, style, seed, signal, onProgress }) → {png} },
+ *              video({ image: Blob, move, signal, onProgress }) → {png (the video's bytes), mime}, decorar(picture) }
  */
 export function createCamera(ctx) {
   const { root, show, say, store } = ctx;
@@ -227,6 +231,8 @@ export function createCamera(ctx) {
       const v = document.createElement('video');
       v.controls = true;
       v.playsInline = true;
+      // a picture made to move plays at once, round and round (it has no sound)
+      if (r.from) Object.assign(v, { muted: true, loop: true, autoplay: true });
       const u = URL.createObjectURL(blobOf(r));
       urls.push(u);
       v.src = u;
@@ -239,7 +245,7 @@ export function createCamera(ctx) {
     } else {
       const im = document.createElement('img');
       im.alt = r.kind === 'foto' ? 'Tu foto' : `Dibujo: ${r.idea || ''}`;
-      const u = URL.createObjectURL(r.kind === 'foto' ? blobOf(r) : store.pictureOf(r));
+      const u = URL.createObjectURL(store.pictureOf(r));
       urls.push(u);
       im.src = u;
       fig.replaceChildren(im);
@@ -252,17 +258,21 @@ export function createCamera(ctx) {
     $('kids-otra-foto').hidden = s === 'pintando';
     $('kids-decorar').hidden = !(['ver', 'listo'].includes(s) && shown?.photo);
   }
+  /** A photo, or a picture in Mis cosas (a drawing, a page coloured in): what «Decorar» opens. */
+  const decoratable = (r) => (r?.kind === 'foto' && r.bytes) || (r?.kind === 'dibujo' && r.png) ? r : null;
   function after(r, photo = r) {
-    shown = { rec: r, photo: photo?.kind === 'foto' ? photo : null };
+    shown = { rec: r, photo: decoratable(photo) };
     show('kids-captura');
     paint(r);
     state(r.kind === 'dibujo' ? 'listo' : 'ver');
     ctx.onSaved?.();
   }
 
-  async function magic(m) {
-    const photo = shown?.photo;
-    if (!photo) return;
+  /**
+   * Something made from a picture (Magia, Moverlo), on this screen: paper being painted with words that move with the
+   * progress, then what was made, big and kept next to the picture. «Volver» or leaving the screen stops it.
+   */
+  async function make({ from, label, pasos = T.pasos, run, keep }) {
     magicCtl?.abort();
     show('kids-captura');
     const ctl = new AbortController();
@@ -271,15 +281,16 @@ export function createCamera(ctx) {
     const sheet = ctx.paper();
     fig.replaceChildren(sheet);
     state('pintando');
-    $('kids-captura-paso').textContent = T.pasos[0];
-    say(`${m.label}. ${T.pasos[0]}`);
-    const steps = ctx.painting(sheet, (k) => magicCtl === ctl && ($('kids-captura-paso').textContent = T.pasos[k]));
+    $('kids-captura-paso').textContent = pasos[0];
+    say(`${label}. ${pasos[0]}`);
+    const steps = ctx.painting(sheet, (k) => magicCtl === ctl && ($('kids-captura-paso').textContent = pasos[k]));
     try {
-      const r = await ctx.magic.run({ image: blobOf(photo), style: m, seed: Math.floor(Math.random() * 2 ** 31), signal: ctl.signal, onProgress: steps.progress });
+      const r = await run(ctl.signal, steps.progress);
       steps.stop();
-      if (magicCtl !== ctl || !r?.png) return;
-      const made = await store.keep({ kind: 'dibujo', png: r.png, idea: `${m.emo} ${m.label}`, from: photo.id });
-      shown = { rec: made, photo };
+      if (magicCtl !== ctl) return;
+      if (!r?.png) throw Object.assign(new Error('nothing came back'), { code: 'empty' });
+      const made = await keep(r);
+      shown = { rec: made, photo: decoratable(from) };
       paint(made);
       state('listo');
       ctx.onSaved?.();
@@ -287,12 +298,38 @@ export function createCamera(ctx) {
       steps.stop();
       // For inspection (tests, the console): the child only hears «¡Ups!».
       (globalThis.__kids ||= {}).magia = { code: e?.code ?? null, name: e?.name ?? null, message: String(e?.message ?? e ?? '').slice(0, 200) };
-      if (magicCtl !== ctl || e?.name === 'AbortError') return;
-      paint(photo);
+      if (magicCtl !== ctl || e?.name === 'AbortError' || e?.code === 'aborted') return;
+      paint(from);
       state('ver');
       say(T.ups);
     } finally {
       if (magicCtl === ctl) magicCtl = null;
+    }
+  }
+  function magic(m) {
+    const photo = shown?.photo;
+    if (!photo) return;
+    return make({
+      from: photo,
+      label: m.label,
+      run: (signal, onProgress) => ctx.magic.run({ image: store.pictureOf(photo), style: m, seed: Math.floor(Math.random() * 2 ** 31), signal, onProgress }),
+      keep: (r) => store.keep({ kind: 'dibujo', png: r.png, idea: `${m.emo} ${m.label}`, from: photo.id }),
+    });
+  }
+  /** A small JPEG of the picture, the video's poster in Mis cosas (the first frame is the picture itself). */
+  async function posterOf(blob) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const k = Math.min(1, 640 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bmp.width * k));
+      c.height = Math.max(1, Math.round(bmp.height * k));
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close?.();
+      const p = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+      return p ? await p.arrayBuffer() : null;
+    } catch {
+      return null;
     }
   }
 
@@ -311,10 +348,22 @@ export function createCamera(ctx) {
   return {
     open,
     stop,
-    /** Mis cosas: open a photo or a video big on «what was just taken». */
+    /** Mis cosas: open a photo, a video or a picture big on «what was just taken» («Decorar» for the pictures). */
     view(r) {
       stop();
-      after(r, r.kind === 'foto' ? r : null);
+      after(r, r);
+    },
+    /** «Moverlo» from Decorar: `picture` (a JPEG of what the child saw) moving `move`, kept as a video next to `from`. */
+    videoFrom(picture, move, from) {
+      stop();
+      shown = { rec: from, photo: decoratable(from) };
+      return make({
+        from,
+        label: move.label,
+        pasos: T.pasosVideo,
+        run: (signal, onProgress) => ctx.video({ image: picture, move: move.id, signal, onProgress }),
+        keep: async (r) => store.keep({ kind: 'video', bytes: r.png, mime: r.mime || 'video/mp4', poster: await posterOf(picture), idea: `${move.emo} ${move.label}`, from: from.id }),
+      });
     },
     /** «Magia» from Decorar: the photo drawn in a style, on this screen. */
     magicFrom(photo, m) {

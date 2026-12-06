@@ -249,6 +249,68 @@ export function paraColorear(img, { side = 360, k = 5, minShare = 0.01, light = 
   return { width: W, height: H, alpha, mask };
 }
 
+/**
+ * A colouring page from a picture that already is one (the Central's 'colorear': black lines on white). The dark is
+ * the ink, with a soft edge; specks of ink too small to be a line go; the walls a fill stops at are the ink grown by a
+ * pixel, so a hair-thin gap in a line does not let a colour out. Returns { width, height, alpha, mask } as
+ * paraColorear(), or null when the picture is not a page (in colour, almost no ink, or ink almost everywhere), for the
+ * caller to make one from the photo instead.
+ */
+export function lineasDe(img, { dark = 0.45, light = 0.8, speck = 0.00006, minInk = 0.004, maxInk = 0.45, maxColour = 0.08 } = {}) {
+  const { width: W, height: H } = img;
+  const n = W * H;
+  // a page has no colour: a picture painted in colours (the model did not draw a page) is not one
+  let coloured = 0;
+  for (let k = 0; k < n * 4; k += 4) {
+    const d = img.data;
+    if (Math.max(d[k], d[k + 1], d[k + 2]) - Math.min(d[k], d[k + 1], d[k + 2]) > 48) coloured++;
+  }
+  if (coloured > n * maxColour) return null;
+  const L = luma(img);
+  let alpha = new Uint8ClampedArray(n);
+  for (let i = 0; i < n; i++) {
+    const v = (light - L[i]) / (light - dark);
+    alpha[i] = v <= 0 ? 0 : v >= 1 ? 255 : v * 255;
+  }
+  // specks: groups of ink pixels (8-connected) smaller than `speck` of the page
+  const ink = new Uint8Array(n);
+  for (let i = 0; i < n; i++) ink[i] = alpha[i] >= 96 ? 1 : 0;
+  const min = Math.max(6, Math.round(n * speck));
+  const seen = new Uint8Array(n);
+  const stack = [], group = [];
+  for (let s = 0; s < n; s++) {
+    if (!ink[s] || seen[s]) continue;
+    group.length = 0;
+    stack.push(s);
+    seen[s] = 1;
+    while (stack.length) {
+      const i = stack.pop();
+      group.push(i);
+      const x = i % W, y = (i - x) / W;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= H) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= W) continue;
+          const j = yy * W + xx;
+          if (ink[j] && !seen[j]) { seen[j] = 1; stack.push(j); }
+        }
+      }
+    }
+    if (group.length < min) for (const i of group) { ink[i] = 0; alpha[i] = 0; }
+  }
+  let count = 0;
+  for (let i = 0; i < n; i++) count += alpha[i] >= 128 ? 1 : 0;
+  if (count < n * minInk || count > n * maxInk) return null;
+  const r = Math.max(1, Math.round(Math.max(W, H) / 1024));
+  const walls = dilate(alpha, W, H, r);
+  const mask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) mask[i] = walls[i] >= 128 ? 1 : 0;
+  alpha = dilate(alpha, W, H, Math.max(0, r - 1));
+  return { width: W, height: H, alpha, mask };
+}
+
 /** Each pixel's group made the most common one within `r` pixels: ragged borders round, lone pixels gone. */
 function majority(group, w, h, r) {
   const out = new Uint8Array(group.length);

@@ -8,13 +8,20 @@
 //   Filtros     the photo in another light, at once (efectos.js), each shown on the photo itself
 //   Pegatinas   a sticker in the middle, moved with a finger, bigger or smaller with two
 //   Marcos      a frame round it
-//   Colorear    the photo as a page to colour in: a tap fills a space with a colour, or paint with a finger
+//   Sin fondo   the Central takes the background out; the child (or the drawing) goes on paper, sky, sea… (only
+//               when the family's Central can, hub.cutout)
+//   Colorear    the photo as a page to colour in: a tap fills a space with a colour, or paint with a finger. The
+//               Central draws the page when it can (its 'colorear' style); otherwise this device makes one
+//   Moverlo     the picture as it looks now, in 3D and moving (the Central's image-to-video, hub.video), kept as a
+//               video in Mis cosas and played on the camera's screen
 //   Magia       the camera's Magia (camara.js), only when this device or the Central can draw from a photo
 //
 // Nothing made here is lost: «¡Listo!» keeps it in Mis cosas and shows it big, and going back keeps what was changed
-// too. All of it runs on this device without a model, and the photo does not leave it (Magia is the camera's).
+// too. Filters, stickers, frames and the device's own page run here without a model; only what the child asks of the
+// Central (Sin fondo, its page to colour, Moverlo, Magia) sends the picture, and only to the family's own Central.
+// Owner, 2026-12-05: «borrar el fondo», «incluso a 3D y animado! que lo conecte también con el vídeo».
 
-import { FILTROS, filtro, paraColorear, rellenar } from './efectos.js';
+import { FILTROS, filtro, paraColorear, rellenar, lineasDe } from './efectos.js';
 
 export const PEGATINAS = Object.freeze(['⭐', '❤️', '🌈', '🦄', '🐶', '🐱', '🦕', '👑', '🎈', '🌸', '😎', '🍦']);
 export const MARCOS = Object.freeze([
@@ -31,11 +38,31 @@ export const COLORES = Object.freeze([
   { hex: '#f27ab3', label: 'Rosa' }, { hex: '#9a6233', label: 'Marrón' }, { hex: '#2b2b2b', label: 'Negro' },
   { hex: '#ffffff', label: 'Blanco' },
 ]);
+/** What goes behind the picture once the Central took its background out. 'foto': its own, as it was. */
+export const FONDOS = Object.freeze([
+  { id: 'foto', label: 'Como era' },
+  { id: 'papel', label: 'Papel' },
+  { id: 'cielo', label: 'Cielo' },
+  { id: 'mar', label: 'Mar' },
+  { id: 'noche', label: 'Noche' },
+  { id: 'prado', label: 'Prado' },
+  { id: 'arcoiris', label: 'Arcoíris' },
+]);
+/** How the picture moves (Link's VIDEO_MOVES), each shown on the picture itself, moving that way. */
+export const MOVIMIENTOS = Object.freeze([
+  { id: 'dolly-in', emo: '🔍', label: 'Acercarse' },
+  { id: 'orbit', emo: '🔄', label: 'Dar la vuelta' },
+  { id: 'swing', emo: '🎠', label: 'Columpio' },
+  { id: 'zoom-pan', emo: '👀', label: 'Pasear' },
+  { id: 'vertigo', emo: '🌀', label: 'Remolino' },
+]);
 const HERRAMIENTAS = Object.freeze([
   { id: 'filtros', emo: '🎨', label: 'Filtros' },
   { id: 'pegatinas', emo: '⭐', label: 'Pegatinas' },
   { id: 'marcos', emo: '🖼️', label: 'Marcos' },
+  { id: 'fondo', emo: '✂️', label: 'Sin fondo', needs: 'cutout' },
   { id: 'colorear', emo: '🖍️', label: 'Colorear' },
+  { id: 'mover', emo: '🎬', label: 'Moverlo', needs: 'video' },
   { id: 'magia', emo: '✨', label: 'Magia' },
 ]);
 const PINTAR = Object.freeze([
@@ -45,6 +72,7 @@ const PINTAR = Object.freeze([
 const T = {
   decorar: 'Decorar', deshacer: 'Deshacer', listo: '¡Listo!', guardada: '¡Guardada!', preparo: 'Preparo la página',
   colorear: 'Para colorear', decorada: 'Decorada', ups: '¡Ups! Inténtalo otra vez', foto: 'Tu foto',
+  quito: 'Quito el fondo. Espera un poquito', sinFondo: 'Sin fondo', pagina: 'Dibujo la página',
 };
 const WORK = 1200; // px: the longer side a photo is decorated at
 const PAGE = 1024; // px: the longer side of a page to colour in
@@ -104,9 +132,69 @@ export function drawFrame(g, id, w, h) {
   }
 }
 
+/** A background (FONDOS) filling w × h: soft colours, a few shapes, the same every time. */
+export function drawFondo(g, id, w, h) {
+  const m = Math.min(w, h);
+  const lin = (stops) => { const gr = g.createLinearGradient(0, 0, 0, h); stops.forEach(([o, c]) => gr.addColorStop(o, c)); return gr; };
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const blob = (x, y, rx, ry, c) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill(); };
+  if (id === 'papel') {
+    g.fillStyle = '#fffdf7';
+    g.fillRect(0, 0, w, h);
+  } else if (id === 'cielo') {
+    g.fillStyle = lin([[0, '#8fcdf2'], [1, '#e4f4fc']]);
+    g.fillRect(0, 0, w, h);
+    for (const [x, y, s] of [[0.2, 0.18, 1], [0.75, 0.3, 0.8], [0.45, 0.72, 0.7]]) {
+      const r = m * 0.07 * s;
+      for (const [dx, dy, k] of [[-1.2, 0.2, 0.8], [0, 0, 1.1], [1.2, 0.2, 0.85]]) blob(x * w + dx * r, y * h + dy * r, r * k * 1.2, r * k, 'rgb(255 255 255 / .85)');
+    }
+  } else if (id === 'mar') {
+    g.fillStyle = lin([[0, '#7fd0e0'], [1, '#2f7fae']]);
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 14; i++) {
+      const r = m * (0.012 + rnd() * 0.03);
+      g.strokeStyle = 'rgb(255 255 255 / .5)';
+      g.lineWidth = Math.max(1, r * 0.25);
+      g.beginPath();
+      g.arc(rnd() * w, rnd() * h, r, 0, Math.PI * 2);
+      g.stroke();
+    }
+  } else if (id === 'noche') {
+    g.fillStyle = lin([[0, '#1f2758'], [1, '#43468f']]);
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 46; i++) blob(rnd() * w, rnd() * h, m * (0.003 + rnd() * 0.006), m * (0.003 + rnd() * 0.006), `rgb(255 236 170 / ${0.5 + rnd() * 0.5})`);
+    blob(w * 0.82, h * 0.16, m * 0.07, m * 0.07, '#fff3c4');
+    blob(w * 0.85, h * 0.14, m * 0.06, m * 0.06, '#2a3068');
+  } else if (id === 'prado') {
+    g.fillStyle = lin([[0, '#a9dcf5'], [0.62, '#eef8fc'], [0.62, '#7cc35a'], [1, '#559e3c']]);
+    g.fillRect(0, 0, w, h);
+    blob(w * 0.25, h * 0.68, w * 0.5, h * 0.12, '#8acb67');
+    blob(w * 0.8, h * 0.7, w * 0.45, h * 0.1, '#79bd57');
+    blob(w * 0.85, h * 0.15, m * 0.08, m * 0.08, '#ffdf6b');
+  } else if (id === 'arcoiris') {
+    g.fillStyle = lin([[0, '#dff2fb'], [1, '#fdf7ea']]);
+    g.fillRect(0, 0, w, h);
+    const band = m * 0.06;
+    ARCOIRIS.forEach((c, i) => {
+      g.strokeStyle = c;
+      g.globalAlpha = 0.55;
+      g.lineWidth = band;
+      g.beginPath();
+      g.arc(w / 2, h * 1.02, Math.max(w, h) * 0.62 - band * i, Math.PI, 0);
+      g.stroke();
+    });
+    g.globalAlpha = 1;
+  }
+}
+
 /**
  * @param ctx { root, show(id), say(text), store, paper() → element,
  *              magic: { available() → boolean, styles: [{id, emo, label}], run(photo, style) },
+ *              central: { can('cutout' | 'video' | 'colorear') → boolean,
+ *                         cutout({ image: Blob, signal }) → { png, width, height } (transparent where the background was),
+ *                         colorear({ image: Blob, signal }) → { png } (black lines on white) },
+ *              video(picture: Blob, move, from): the picture moving, made and shown by the camera's screen,
  *              done(made, photo): show what was made (or the photo) big, back on the camera's screen }
  */
 export function createEditor(ctx) {
@@ -114,26 +202,40 @@ export function createEditor(ctx) {
   const $ = (id) => root.querySelector(`#${id}`);
   const S = $('kids-editar'), cv = $('kids-edit-lienzo'), g = cv.getContext('2d');
   const opciones = $('kids-edit-opciones'), herramientas = $('kids-edit-herramientas');
+  const can = (t) => !!ctx.central?.can?.(t);
 
   let photo = null, W = 0, H = 0, original = null;
-  let filter = 'original', frame = 'ninguno', stickers = [];
-  const filtered = new Map(); // filter id → canvas
-  let tool = '', modo = 'decorar', dirty = false, busy = false, gen = 0;
+  let filter = 'original', frame = 'ninguno', stickers = [], fondo = 'foto';
+  const filtered = new Map(); // `${source}:${filter id}` → canvas
+  let tool = '', modo = 'decorar', dirty = false, busy = false, gen = 0, job = null;
   let undo = [];
+  // the picture without its background (the Central's), for the photo it was made from
+  let cut = null, cutFor = null;
   // colouring
   let page = null, pageFor = null, colorLayer = null, linesLayer = null;
   let colour = COLORES[4].hex, pinta = 'rellenar';
 
   // ---------- drawing
-  function filteredCanvas(id) {
-    let c = filtered.get(id);
+  /** The picture, or the picture without its background, with a filter; the background is never filtered. */
+  function filteredCanvas(id, src = original) {
+    const key = `${src === cut ? 'cut' : 'foto'}:${id}`;
+    let c = filtered.get(key);
     if (c) return c;
-    const src = original.getContext('2d').getImageData(0, 0, W, H);
-    const out = filtro(id, { width: W, height: H, data: src.data });
+    if (id === 'original') return src;
+    const px = src.getContext('2d').getImageData(0, 0, W, H);
+    const out = filtro(id, { width: W, height: H, data: px.data });
     c = canvas(W, H);
     c.getContext('2d').putImageData(new ImageData(out.data, W, H), 0, 0);
-    filtered.set(id, c);
+    filtered.set(key, c);
     return c;
+  }
+  const withoutBg = () => fondo !== 'foto' && !!cut;
+  /** The picture under stickers and frame: the photo, or its background swapped. */
+  function drawBase(gg, w, h, fil = filter) {
+    if (withoutBg()) {
+      drawFondo(gg, fondo, w, h);
+      gg.drawImage(filteredCanvas(fil, cut), 0, 0, w, h);
+    } else gg.drawImage(filteredCanvas(fil), 0, 0, w, h);
   }
   function drawSticker(gg, s, w, h) {
     gg.font = `${Math.round(s.s * Math.min(w, h))}px ${EMOJI}`;
@@ -151,7 +253,8 @@ export function createEditor(ctx) {
       g.drawImage(colorLayer, 0, 0);
       g.drawImage(linesLayer, 0, 0);
     } else {
-      g.drawImage(filteredCanvas(filter), 0, 0);
+      g.clearRect(0, 0, W, H);
+      drawBase(g, W, H);
       for (const s of stickers) drawSticker(g, s, W, H);
       drawFrame(g, frame, W, H);
     }
@@ -169,8 +272,12 @@ export function createEditor(ctx) {
   }
   new ResizeObserver(fit).observe($('kids-edit-mesa'));
 
-  function waiting(on) {
+  /** Paper being painted over the table while something is made; `words` under it (and said) for a long wait. */
+  let waitSteps = null;
+  function waiting(on, words = '') {
     busy = on;
+    waitSteps?.stop();
+    waitSteps = null;
     const mesa = $('kids-edit-mesa');
     mesa.querySelector('.espera')?.remove();
     if (on) {
@@ -179,15 +286,56 @@ export function createEditor(ctx) {
       const p = ctx.paper();
       p.dataset.paso = '1';
       w.append(p);
+      if (words) {
+        const t = document.createElement('p');
+        t.className = 'paso';
+        t.setAttribute('role', 'status');
+        t.textContent = words;
+        w.append(t);
+        say(words);
+        // a long wait with no steps (the background takes a while): the paper keeps moving with time
+        waitSteps = ctx.painting?.(p) ?? null;
+      }
       mesa.append(w);
     }
     S.toggleAttribute('aria-busy', on);
+  }
+  /**
+   * Something asked of the Central: one at a time, stopped by «Volver» or by leaving the screen. Resolves { r } with
+   * what it made, { err } when it could not (the child hears «¡Ups!» unless `quiet`), or null once stopped.
+   */
+  async function centralJob(words, run, { quiet = false } = {}) {
+    if (busy) return null;
+    const mine = ++gen;
+    const ctl = new AbortController();
+    job = ctl;
+    waiting(true, words);
+    try {
+      const r = await run(ctl.signal);
+      return mine === gen && !ctl.signal.aborted ? { r } : null;
+    } catch (e) {
+      (globalThis.__kids ||= {}).decorar = `${e?.code ?? ''} ${String(e?.message ?? e)}`.trim().slice(0, 200);
+      if (mine !== gen || ctl.signal.aborted || e?.name === 'AbortError' || e?.code === 'aborted') return null;
+      if (!quiet) say(T.ups);
+      return { err: e };
+    } finally {
+      if (job === ctl) job = null;
+      if (mine === gen) waiting(false);
+    }
+  }
+  function cancelJob() {
+    if (!job) return false;
+    job.abort();
+    job = null;
+    gen++;
+    waiting(false);
+    return true;
   }
 
   // ---------- what can be undone
   function snapshot() {
     if (modo === 'colorear') undo.push(colorLayer.getContext('2d').getImageData(0, 0, colorLayer.width, colorLayer.height));
-    else undo.push({ filter, frame, stickers: stickers.map((s) => ({ ...s })) });
+    else undo.push({ filter, frame, fondo, stickers: stickers.map((s) => ({ ...s })) });
     if (undo.length > (modo === 'colorear' ? 12 : 30)) undo.shift();
     dirty = true;
     paintActions();
@@ -199,6 +347,7 @@ export function createEditor(ctx) {
     else {
       filter = u.filter;
       frame = u.frame;
+      fondo = u.fondo;
       stickers = u.stickers;
     }
     render();
@@ -257,7 +406,9 @@ export function createEditor(ctx) {
       });
       return;
     }
-    herramientas.replaceChildren(...HERRAMIENTAS.filter((h) => h.id !== 'magia' || ctx.magic.available()).map((h) => {
+    const offered = (h) => (h.id === 'magia' ? ctx.magic.available() : h.needs ? can(h.needs) : true);
+    if (tool && !offered(HERRAMIENTAS.find((h) => h.id === tool))) tool = '';
+    herramientas.replaceChildren(...HERRAMIENTAS.filter(offered).map((h) => {
       const b = button('herramienta', h.emo, h.label, () => pick(h));
       b.dataset.herramienta = h.id;
       b.setAttribute('aria-pressed', String(tool === h.id));
@@ -266,9 +417,34 @@ export function createEditor(ctx) {
     paintOptions();
   }
   function pick(h) {
+    if (busy) return;
     say(h.id === 'colorear' ? T.colorear : h.label);
     if (h.id === 'colorear') return toColorear();
+    if (h.id === 'fondo' && cutFor !== photo?.id) return takeBgOut();
     tool = tool === h.id ? '' : h.id;
+    paintTools();
+  }
+
+  // ---------- Sin fondo: the Central takes the background out once a photo; then a background from FONDOS
+  async function takeBgOut() {
+    const forId = photo.id;
+    const r = (await centralJob(T.quito, (signal) => ctx.central.cutout({ image: store.pictureOf(photo), signal })))?.r;
+    if (!r?.png || photo?.id !== forId) return;
+    try {
+      const bmp = await createImageBitmap(new Blob([r.png], { type: 'image/png' }));
+      cut = canvas(W, H);
+      cut.getContext('2d').drawImage(bmp, 0, 0, W, H);
+      bmp.close?.();
+      cutFor = forId;
+    } catch (e) {
+      (globalThis.__kids ||= {}).decorar = String(e?.message ?? e).slice(0, 200);
+      return say(T.ups);
+    }
+    snapshot();
+    fondo = FONDOS[1].id;
+    tool = 'fondo';
+    say(T.sinFondo);
+    render();
     paintTools();
   }
   function paintOptions() {
@@ -292,13 +468,39 @@ export function createEditor(ctx) {
       });
     } else if (tool === 'marcos') {
       list = MARCOS.map((m) => {
-        const b = button('opcion', null, m.label, () => { if (frame === m.id) return; snapshot(); frame = m.id; say(m.label); render(); paintOptions(); }, mini((gg, w, h) => { gg.drawImage(filteredCanvas(filter), 0, 0, w, h); drawFrame(gg, m.id, w, h); }));
+        const b = button('opcion', null, m.label, () => { if (frame === m.id) return; snapshot(); frame = m.id; say(m.label); render(); paintOptions(); }, mini((gg, w, h) => { drawBase(gg, w, h); drawFrame(gg, m.id, w, h); }));
         b.dataset.marco = m.id;
         b.setAttribute('aria-pressed', String(frame === m.id));
         return b;
       });
+    } else if (tool === 'fondo' && cut) {
+      list = FONDOS.map((f) => {
+        const b = button('opcion', null, f.label, () => { if (fondo === f.id) return; snapshot(); fondo = f.id; say(f.label); render(); paintOptions(); }, mini((gg, w, h) => {
+          if (f.id === 'foto') return gg.drawImage(filteredCanvas(filter), 0, 0, w, h);
+          drawFondo(gg, f.id, w, h);
+          gg.drawImage(filteredCanvas(filter, cut), 0, 0, w, h);
+        }));
+        b.dataset.fondo = f.id;
+        b.setAttribute('aria-pressed', String(fondo === f.id));
+        return b;
+      });
+    } else if (tool === 'mover') {
+      // each choice is the picture as it is now, moving that way (kids.css .mueve), so a child sees what it does
+      list = MOVIMIENTOS.map((m) => {
+        const pic = mini((gg, w, h) => gg.drawImage(cv, 0, 0, w, h));
+        pic.classList.add('mueve');
+        pic.dataset.mueve = m.id;
+        const frameBox = document.createElement('span');
+        frameBox.className = 'marco-mini';
+        frameBox.append(pic);
+        const b = button('opcion', null, m.label, () => mover(m), frameBox);
+        b.dataset.mover = m.id;
+        return b;
+      });
     } else if (tool === 'magia') {
-      list = ctx.magic.styles.map((m) => {
+      // on a page to colour in, «Con colores» first: it is what a page asks for
+      const page1 = /^🖍️/u.test(photo?.idea || '');
+      list = [...ctx.magic.styles].sort((a, b) => (page1 ? (b.id === 'pintar') - (a.id === 'pintar') : 0)).map((m) => {
         const b = button('opcion', m.emo, m.label, () => magic(m));
         b.dataset.magia = m.id;
         return b;
@@ -310,14 +512,19 @@ export function createEditor(ctx) {
     requestAnimationFrame(edges);
   }
   /** A filter's small picture, from a small copy of the photo (seven filters at full size would keep a tablet busy). */
-  let small = null;
+  let small = null, smallOf = null;
   function miniFilter(id) {
-    if (!small) {
-      const c = mini((gg, w, h) => gg.drawImage(original, 0, 0, w, h));
+    const src = withoutBg() ? cut : original;
+    if (smallOf !== src) {
+      const c = mini((gg, w, h) => gg.drawImage(src, 0, 0, w, h));
       small = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+      smallOf = src;
     }
-    const out = filtro(id, { width: small.width, height: small.height, data: small.data });
-    return mini((gg) => gg.putImageData(new ImageData(out.data, small.width, small.height), 0, 0));
+    const out = new ImageData(filtro(id, { width: small.width, height: small.height, data: small.data }).data, small.width, small.height);
+    if (src !== cut) return mini((gg) => gg.putImageData(out, 0, 0));
+    const t = canvas(small.width, small.height);
+    t.getContext('2d').putImageData(out, 0, 0);
+    return mini((gg, w, h) => { drawFondo(gg, fondo, w, h); gg.drawImage(t, 0, 0, w, h); });
   }
   /** A small picture for a choice: the photo as that choice leaves it. */
   function mini(draw) {
@@ -396,19 +603,42 @@ export function createEditor(ctx) {
   cv.addEventListener('pointercancel', up);
 
   // ---------- colouring in
+  /** The pixels of a picture no larger than PAGE on its longer side. */
+  function pagePixels(src, w, h) {
+    const k = Math.min(1, PAGE / Math.max(w, h));
+    const pw = Math.max(1, Math.round(w * k)), ph = Math.max(1, Math.round(h * k));
+    const c = canvas(pw, ph);
+    const cg = c.getContext('2d');
+    cg.fillStyle = '#ffffff';
+    cg.fillRect(0, 0, pw, ph);
+    cg.drawImage(src, 0, 0, pw, ph);
+    return { width: pw, height: ph, data: cg.getImageData(0, 0, pw, ph).data };
+  }
   async function toColorear() {
     if (busy) return;
+    const forId = photo.id;
+    // The Central draws the page when it can (a real colouring book page); what it sends must look like one, or this
+    // device makes it from the photo after all.
+    let fromCentral = null;
+    if (pageFor !== forId && can('colorear')) {
+      const out = await centralJob(T.pagina, (signal) => ctx.central.colorear({ image: store.pictureOf(photo), signal }), { quiet: true });
+      if (!out || photo?.id !== forId) return; // stopped
+      if (out.r?.png) {
+        try {
+          const bmp = await createImageBitmap(new Blob([out.r.png], { type: 'image/png' }));
+          fromCentral = lineasDe(pagePixels(bmp, bmp.width, bmp.height));
+          bmp.close?.();
+        } catch { /* the device's own page */ }
+      }
+      (globalThis.__kids ||= {}).pagina = fromCentral ? 'central' : 'device';
+    }
     const mine = ++gen;
     waiting(true);
     await nextFrame();
     try {
-      if (pageFor !== photo?.id) {
-        const k = Math.min(1, PAGE / Math.max(W, H));
-        const pw = Math.max(1, Math.round(W * k)), ph = Math.max(1, Math.round(H * k));
-        const c = canvas(pw, ph);
-        c.getContext('2d').drawImage(original, 0, 0, pw, ph);
-        page = paraColorear({ width: pw, height: ph, data: c.getContext('2d').getImageData(0, 0, pw, ph).data });
-        pageFor = photo.id;
+      if (pageFor !== forId) {
+        page = fromCentral ?? paraColorear(pagePixels(original, W, H));
+        pageFor = forId;
       }
       if (mine !== gen) return;
       const { width: pw, height: ph } = page;
@@ -501,7 +731,8 @@ export function createEditor(ctx) {
     } else render();
     const blob = await new Promise((r) => out.toBlob(r, 'image/png'));
     if (!blob) throw new Error('no picture');
-    const made = await store.keep({ kind: 'dibujo', png: await blob.arrayBuffer(), idea: modo === 'colorear' ? `🖍️ ${T.colorear}` : `🎨 ${T.decorada}`, from: photo.id });
+    const idea = modo === 'colorear' ? `🖍️ ${T.colorear}` : withoutBg() ? `✂️ ${T.sinFondo}` : `🎨 ${T.decorada}`;
+    const made = await store.keep({ kind: 'dibujo', png: await blob.arrayBuffer(), idea, from: photo.id });
     dirty = false;
     if (speak) say(T.guardada);
     return made;
@@ -524,6 +755,25 @@ export function createEditor(ctx) {
     if (dirty) await keep(false).catch(() => {});
     ctx.magic.run(photo, m);
   }
+  /** Moverlo: what the child sees now (stickers, frame, background and all), on white, to the camera's screen. */
+  async function mover(m) {
+    if (busy) return;
+    busy = true;
+    try {
+      if (dirty) await keep(false).catch(() => {});
+      render();
+      const flat = canvas(W, H);
+      const fg = flat.getContext('2d');
+      fg.fillStyle = '#ffffff';
+      fg.fillRect(0, 0, W, H);
+      fg.drawImage(cv, 0, 0);
+      const blob = await new Promise((r) => flat.toBlob(r, 'image/jpeg', 0.9));
+      if (!blob) return say(T.ups);
+      ctx.video(blob, m, photo);
+    } finally {
+      busy = false;
+    }
+  }
 
   $('kids-edit-deshacer').addEventListener('click', () => { say(T.deshacer); back1(); });
   $('kids-edit-listo').addEventListener('click', () => finish());
@@ -531,12 +781,15 @@ export function createEditor(ctx) {
   return {
     /** Decorate a photo record (kind 'foto'). */
     async open(rec) {
+      cancelJob();
       const mine = ++gen;
       photo = rec;
-      filter = 'original'; frame = 'ninguno'; stickers = []; tool = ''; undo = []; dirty = false;
+      filter = 'original'; frame = 'ninguno'; stickers = []; fondo = 'foto'; tool = ''; undo = []; dirty = false;
       filtered.clear();
       original = null;
       small = null;
+      smallOf = null;
+      if (cutFor !== rec.id) { cut = null; cutFor = null; }
       modo = 'decorar';
       S.dataset.modo = modo;
       show('kids-editar');
@@ -553,7 +806,7 @@ export function createEditor(ctx) {
         original = canvas(W, H);
         original.getContext('2d').drawImage(bmp, 0, 0, W, H);
         bmp.close?.();
-        filtered.set('original', original);
+        if (cut && (cut.width !== W || cut.height !== H)) { cut = null; cutFor = null; }
         cv.width = W;
         cv.height = H;
         cv.setAttribute('aria-label', T.foto);
@@ -570,6 +823,8 @@ export function createEditor(ctx) {
     /** «Volver»: from the page to colour, back to the photo; from the photo, back to the camera's screen. What was
      *  changed is kept first. */
     async back() {
+      // waiting for the Central: «Volver» stops it, and the picture is as it was
+      if (cancelJob()) return say(T.decorar);
       if (busy) return;
       if (modo === 'colorear') {
         if (dirty) await keep().catch(() => {});
@@ -579,6 +834,7 @@ export function createEditor(ctx) {
       ctx.done(photo, photo);
     },
     stop() {
+      cancelJob();
       gen++;
       pts.clear();
       grab = null;

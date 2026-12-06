@@ -576,6 +576,23 @@ html.kids-puerta .link-sheet { z-index: 200; }
 #kids-editar .color { flex: none; width: 64px; height: 64px; border-radius: 50%; background: var(--c); border: 5px solid var(--papel); box-shadow: 0 6px 12px rgb(var(--sombra) / .25); transition: transform .3s var(--muelle); }
 #kids-editar .color[aria-pressed="true"] { transform: scale(1.12); box-shadow: 0 0 0 4px #4f9a3a, 0 6px 12px rgb(var(--sombra) / .25); }
 #kids-editar .acciones { position: static; flex: none; padding: 0; }
+/* waiting for the Central (Sin fondo, its page): the paper, and under it what is being done */
+#kids-editar .espera { grid-auto-flow: row; align-content: center; gap: clamp(14px, 2.4vh, 24px); }
+#kids-editar .espera .paso { position: static; translate: none; white-space: normal; text-align: center; max-width: min(86vw, 520px); }
+/* Moverlo: each choice is the picture moving as the video will (a small window it moves inside) */
+#kids-editar .marco-mini { display: block; overflow: hidden; border-radius: 8px; perspective: 160px; }
+#kids-editar .mini.mueve { transform-origin: 50% 50%; animation: 2.4s ease-in-out infinite alternate both; }
+#kids-editar .mini[data-mueve="dolly-in"] { animation-name: k-acercar; }
+#kids-editar .mini[data-mueve="orbit"] { animation-name: k-vuelta; }
+#kids-editar .mini[data-mueve="swing"] { animation-name: k-columpio; }
+#kids-editar .mini[data-mueve="zoom-pan"] { animation-name: k-pasear; }
+#kids-editar .mini[data-mueve="vertigo"] { animation-name: k-remolino; }
+@keyframes k-acercar { from { transform: scale(1); } to { transform: scale(1.3); } }
+@keyframes k-vuelta { from { transform: scale(1.15) rotateY(-16deg); } to { transform: scale(1.15) rotateY(16deg); } }
+@keyframes k-columpio { from { transform: scale(1.15) rotate(-5deg); } to { transform: scale(1.15) rotate(5deg); } }
+@keyframes k-pasear { from { transform: scale(1.25) translateX(-9%); } to { transform: scale(1.25) translateX(9%); } }
+@keyframes k-remolino { from { transform: scale(1.3) rotateX(10deg); } to { transform: scale(1) rotateX(0); } }
+@media (prefers-reduced-motion: reduce) { #kids-editar .mini.mueve { animation: none; } }
 @media (max-aspect-ratio: 3/5) {
   #kids-editar .herramienta { min-width: 72px; min-height: 76px; padding: 6px 8px; font-size: 15px; border-radius: 22px; }
   #kids-editar .herramienta .emo { font-size: 28px; }
