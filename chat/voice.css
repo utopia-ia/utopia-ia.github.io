@@ -157,7 +157,18 @@ html[data-ef-on-accent="dark"] .vp-tick svg { stroke: #000; }
 html:not([lang="es"]) .vs-heard:not(:empty)::before { content: "“"; }
 html:not([lang="es"]) .vs-heard:not(:empty)::after { content: "”"; }
 .vs-heard.is-partial { color: var(--ef-graphite); }
-.vs-caption { min-height: 1.5em; margin: 0; max-width: 34rem; font-size: var(--ef-text-md); color: var(--vs-accent-hi); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* What it writes while it thinks, and the sentence it reads: a box of a fixed size (three lines) with the newest line
+   at the bottom; older lines go out at the top. While it thinks the text grows word by word, so it starts at the left
+   and nothing already on screen moves; the sentence it reads comes whole and is centred like the rest. Centred text
+   in a box as wide as its text, cut to its last 140 characters, moved every word with every token and changed the
+   box's width between one line and two (Kiko, 16-dec: «es muy difícil de leer lo que va apareciendo»). */
+.vs-caption {
+  box-sizing: border-box; width: 100%; max-width: 34rem; height: calc(3 * 1.45em); margin: 0;
+  display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;
+  font-size: var(--ef-text-md); line-height: 1.45; text-align: center; overflow-wrap: anywhere; color: var(--vs-accent-hi);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 0.6em); mask-image: linear-gradient(to bottom, transparent 0, #000 0.6em);
+}
+.voice-stage[data-phase="thinking"] .vs-caption { text-align: start; }
 .vs-review { display: flex; gap: var(--ef-s2); }
 .vs-review[hidden] { display: none; }
 .vs-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ef-s2); padding: var(--ef-s4) var(--ef-s4) max(var(--ef-s5), env(safe-area-inset-bottom)); }

@@ -1076,7 +1076,9 @@ export function createVoice(hooks) {
       : ph === 'error' && !(state.error in W.errors && state.error !== 'failed') ? lastError : '';
     q('.vs-heard').textContent = heardLine;
     q('.vs-heard').classList.toggle('is-partial', ph === 'hearing');
-    q('.vs-caption').textContent = ph === 'speaking' ? caption : ph === 'thinking' && liveText ? (liveText.length > 140 ? '…' + liveText.slice(-140) : liveText) : '';
+    // The whole text so far: it only grows at the end, so the lines already on screen stay where they are (the box in
+    // voice.css shows the last three).
+    q('.vs-caption').textContent = ph === 'speaking' ? caption : ph === 'thinking' && liveText ? liveText : '';
     q('.vs-review').hidden = ph !== 'review';
     q('.vs-send').textContent = W.send; q('.vs-discard').textContent = W.discard;
     const pb = q('.vs-pause');
