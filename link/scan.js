@@ -41,7 +41,7 @@ export async function scanQr(video, { signal, onNotOurs } = {}) {
       if (!text && globalThis.jsQR) text = globalThis.jsQR(g.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' })?.data ?? null;
       if (!text) continue;
       if (text.startsWith(PREFIX) && text.length <= 256) return text;
-      // The Central's step-1 code (only the address, to install) is what people point at first (Kiko, 2026-11-27).
+      // The Central's step-1 code (only the address, to install) is what people point at first (the owner, 2026-11-27).
       onNotOurs?.(text === INSTALL ? 'install' : 'other');
     }
   } finally {

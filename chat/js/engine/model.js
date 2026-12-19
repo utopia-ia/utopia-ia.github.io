@@ -33,6 +33,8 @@ import {
 } from './repack.js';
 import { createFusionOps, fusionActiva, puedeGatherNorma } from './ops.fusion.js';
 import { GEMV2_MAX_TOKENS } from './kernels.gemv.wgsl.js';
+import { createQwen4Ops } from './qwen4.js';
+import { filasPle, ventanaPle } from './engram.js';
 
 const MiB = 1024 ** 2;
 
@@ -116,20 +118,46 @@ export function _getCorta() { return cortaCada; }
 // segundo plano el navegador deja de dar frames —el rAF no llega hasta que la
 // pestaña se vuelve a ver—, y un prefill esperando aquí no podría atender un
 // «para» hasta entonces. Con la señal, parar no depende de que haya pantalla.
+//
+// Y tampoco SEGUIR puede depender de la pantalla. La Central corre
+// en una pestaña de fondo o en una ventana tapada: ahí el rAF no llega, y el
+// prefill de un aparato se quedaba parado en su primera capa hasta que alguien
+// miraba la Central. Con la página oculta no hay compositor al que dejar hueco:
+// se cede con una macrotarea, y un frame que se estaba esperando se suelta en
+// cuanto la página se oculta. Y si el frame no llega en FRAME_TOPE_MS con la
+// página «visible» (un iframe de otro origen fuera de la vista también se queda
+// sin frames), se sigue igual: un frame de verdad llega mucho antes.
+const FRAME_TOPE_MS = 250;
+const oculta = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+// Una macrotarea que el navegador no frena en segundo plano, al contrario que
+// setTimeout (1 por segundo en una pestaña de fondo, y menos con el tiempo).
+const tarea = (fn) => {
+  if (typeof MessageChannel !== 'function') { setTimeout(fn, 0); return; }
+  const c = new MessageChannel();
+  c.port1.onmessage = () => { c.port1.close(); fn(); };
+  c.port2.postMessage(0);
+};
+export { tarea as _tarea };
 const nuevoFrame = (senal = null) => new Promise((r) => {
   if (senal?.aborted) { r(); return; }
-  let id = null, hecho = false;
+  if (typeof requestAnimationFrame !== 'function' || oculta()) { tarea(r); return; }
+  let id = null, tope = null, hecho = false;
   const fin = () => {
     if (hecho) return;
     hecho = true;
     senal?.removeEventListener?.('abort', fin);
+    globalThis.document?.removeEventListener?.('visibilitychange', alOcultar);
+    if (tope !== null) clearTimeout(tope);
     if (id !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
     r();
   };
+  const alOcultar = () => { if (oculta()) fin(); };
   senal?.addEventListener?.('abort', fin, { once: true });
-  if (typeof requestAnimationFrame === 'function') id = requestAnimationFrame(() => fin());
-  else setTimeout(fin, 0);
+  globalThis.document?.addEventListener?.('visibilitychange', alOcultar);
+  tope = setTimeout(fin, FRAME_TOPE_MS);
+  id = requestAnimationFrame(() => fin());
 });
+export { nuevoFrame as _nuevoFrame };
 
 // El error de «se pidió parar». Lleva el NOMBRE estándar, AbortError, para que
 // quien llama lo distinga de un fallo de verdad sin leer el texto: un turno
@@ -141,7 +169,79 @@ export function errorParado(mensaje = 'parado a petición') {
   return e;
 }
 
+// ── POR QUÉ FALLÓ UNA CARGA ─────────────────────────────────────────────────
+// Quien decide qué variante cargar (la Central, el proveedor) necesita saber
+// la CAUSA, no el texto: con `memoria` lo sensato es probar una variante más
+// pequeña; con `dispositivo`, pedir otro y reintentar; con `red`, reintentar la
+// lectura. Sin causa, todo fallo parecía el mismo y se reintentaba lo mismo.
+export const CAUSAS_CARGA = Object.freeze(['memoria', 'dispositivo', 'red']);
+export function errorCarga(causa, mensaje, original = null) {
+  const e = new Error(mensaje, original ? { cause: original } : undefined);
+  e.causa = causa;
+  return e;
+}
+
+// Cada cuánto se pregunta al dispositivo si se quedó sin memoria. Preguntar
+// cuesta un viaje de ida y vuelta; no preguntar es subir el resto del modelo
+// sobre buffers que ya no existen y enterarse al final.
+const GiB = 1024 ** 3;
+const VIGILA_CADA = 2 * GiB;
+
 export async function loadModel(ranged, device, opts = {}) {
+  let perdido = null;
+  device.lost?.then((info) => { perdido = info; });
+  // Las lecturas que fallan son de RED (o del almacén): se marcan aquí, en la
+  // fuente, y no adivinando por el texto del error más arriba.
+  const leeRed = {
+    size: ranged.size,
+    async slice(off, len) {
+      try { return await ranged.slice(off, len); }
+      catch (e) { throw errorCarga('red', `no se pudo leer el modelo (${len} bytes desde ${off}): ${e?.message || e}`, e); }
+    },
+  };
+  // Un ámbito de error de memoria abierto mientras se carga; `vigila` lo
+  // cierra, mira y abre otro cada VIGILA_CADA bytes subidos. Un solo par
+  // abre/cierra: un ámbito que se quede abierto se traga los errores de
+  // memoria de todo lo que venga después, también de otros modelos.
+  let abierto = false;
+  const abre = () => { device.pushErrorScope('out-of-memory'); abierto = true; };
+  const cierra = async () => {
+    if (!abierto) return null;
+    abierto = false;
+    return await device.popErrorScope().catch(() => null);
+  };
+  const dispositivo = (e = null) => errorCarga('dispositivo',
+    `se perdió el dispositivo durante la carga: ${perdido.message || perdido.reason}`, e);
+  let ultimo = 0;
+  const vigila = async (subidos) => {
+    if (perdido) throw dispositivo();
+    if (subidos - ultimo < VIGILA_CADA) return;
+    ultimo = subidos;
+    const err = await cierra();
+    if (err) throw errorCarga('memoria', `sin memoria en el dispositivo tras subir ${(subidos / GiB).toFixed(1)} GiB: ${err.message}`);
+    abre();
+  };
+  abre();
+  // `weights` lo pone la carga en cuanto crea el mapa, para poder soltarlo si falla.
+  const ctl = { vigila, weights: null };
+  try {
+    const modelo = await cargaModelo(leeRed, device, opts, ctl);
+    const err = await cierra();
+    if (err) throw errorCarga('memoria', `sin memoria en el dispositivo: ${err.message}`);
+    if (perdido) throw dispositivo();
+    return modelo;
+  } catch (e) {
+    // Lo subido no sirve para nada: se suelta ya, no cuando lo recoja el GC.
+    for (const w of ctl.weights?.values() || []) w.buf.destroy?.();
+    const oom = await cierra();
+    if (e.causa) throw e;
+    if (perdido) throw dispositivo(e);
+    if (oom) throw errorCarga('memoria', `sin memoria en el dispositivo: ${oom.message}`, e);
+    throw e;
+  }
+}
+
+async function cargaModelo(ranged, device, opts, ctl) {
   const onProgress = opts.onProgress || (() => {});
   const g = await parseGGUF(ranged);
   const hp = readHParams(g.meta, g.tensors);
@@ -150,23 +250,8 @@ export async function loadModel(ranged, device, opts = {}) {
   ops.flash = createFlashOps(device, { ctx: ops.ctx, despacha: ops.dispatchAny, subgroupSize: opts.subgroupSize || 0 });
   const limit = device.limits.maxStorageBufferBindingSize;
 
-  // Antes de mover un solo byte: que TODOS los tipos del fichero tengan kernel.
-  // Un tipo sin soporte descubierto a mitad del forward sería el modelo entero
-  // ya subido y un error tres capas más abajo; aquí es una línea que dice cuál.
-  const sinKernel = new Map();
-  for (const t of g.tensors) {
-    if (!QUANT_TYPES[t.typeName]) {
-      if (!sinKernel.has(t.typeName)) sinKernel.set(t.typeName, t.name);
-    }
-  }
-  if (sinKernel.size) {
-    throw new Error('el fichero trae tipos sin kernel: ' +
-      [...sinKernel].map(([k, n]) => `${k} (p.ej. «${n}»)`).join(', '));
-  }
-  // Las rejillas de los i-quants, subidas antes del primer forward.
-  await ops.quant.prepare(g.tensors.map(t => t.typeName));
-
   const weights = new Map();
+  ctl.weights = weights;
   let uploaded = 0;
   // LA CABEZA MTP NO SE SUBE. El fichero trae `nextn_predict_layers` bloques de
   // mas que el forward: state.js hace `nLayers = block_count - nextn` y nunca los
@@ -186,9 +271,31 @@ export async function loadModel(ranged, device, opts = {}) {
   const saltados = nextn > 0 && nBloques > 0
     ? new Set(Array.from({ length: nextn }, (_, i) => `blk.${nBloques - nextn + i}.`))
     : new Set();
-  const sobra = (t) => [...saltados].some((pre) => t.name.startsWith(pre));
-  const suben = saltados.size ? g.tensors.filter((t) => !sobra(t)) : g.tensors;
+  // LA TABLA DE N-GRAMAS DE QWEN4 TAMPOCO. Es un tercio del modelo en la versión
+  // más pequeña y cada token lee 16 filas: se busca en el disco (engram.js). Si un
+  // fichero la trae dentro, se salta; si no la trae, no pasa nada.
+  const sobra = (t) => t.name.startsWith('per_layer_token_embd.') ||
+    [...saltados].some((pre) => t.name.startsWith(pre));
+  const suben = g.tensors.filter((t) => !sobra(t));
   const total = suben.reduce((n, t) => n + t.nBytes, 0);
+
+  // Antes de mover un solo byte: que TODOS los tipos que se suben tengan kernel.
+  // Un tipo sin soporte descubierto a mitad del forward sería el modelo entero
+  // ya subido y un error tres capas más abajo; aquí es una línea que dice cuál.
+  // Se miran los que SUBEN: la tabla de n-gramas se lee en la CPU y puede venir
+  // en un tipo que el dispositivo no necesita saber leer.
+  const sinKernel = new Map();
+  for (const t of suben) {
+    if (!QUANT_TYPES[t.typeName]) {
+      if (!sinKernel.has(t.typeName)) sinKernel.set(t.typeName, t.name);
+    }
+  }
+  if (sinKernel.size) {
+    throw new Error('el fichero trae tipos sin kernel: ' +
+      [...sinKernel].map(([k, n]) => `${k} (p.ej. «${n}»)`).join(', '));
+  }
+  // Las rejillas de los i-quants, subidas antes del primer forward.
+  await ops.quant.prepare(suben.map(t => t.typeName));
 
   // ── DÓNDE SE VA EL TIEMPO DE CARGA ─────────────────────────────────────────
   // Medido contra llama.cpp en la misma sesión y el mismo fichero, ellos cargan
@@ -265,6 +372,7 @@ export async function loadModel(ranged, device, opts = {}) {
   let reordenados = 0;
 
   for (const tr of tramos) {
+    await ctl.vigila(uploaded);
     const largo = tr.fin - tr.ini;
     if (largo > TRAMO) {
       // Tensor suelto demasiado grande: camino de trozos, uno solo en el tramo.
@@ -309,7 +417,7 @@ export async function loadModel(ranged, device, opts = {}) {
     msLeer += ahoraC() - tL; trozos++;
     // Un tramo corto se leería sin error y dejaría ceros dentro de un peso.
     if (span.byteLength !== largo) {
-      throw new Error(`tramo incompleto: pedidos ${largo} bytes desde ${tr.ini} ` +
+      throw errorCarga('red', `tramo incompleto: pedidos ${largo} bytes desde ${tr.ini} ` +
         `y llegaron ${span.byteLength}`);
     }
     for (const t of tr.ts) {
@@ -348,10 +456,14 @@ export async function loadModel(ranged, device, opts = {}) {
     `leer ${msLeer.toFixed(0)} ms · encolar ${msSubir.toFixed(0)} ms · ` +
     `esperar GPU ${medidaCarga.esperaMs.toFixed(0)} ms · total ${medidaCarga.totalMs.toFixed(0)} ms`);
 
-  // `picoGPU` es el pico de memoria pedida al dispositivo sin reciclar dentro de un
-  // solo forward. Un prefill largo acumula TODOS los intermedios de todas las
-  // capas, y cada uno escala con el número de tokens.
-  return { g, hp, ops, weights, device, bytes: total, picoGPU: () => ops.ctx.picoBytes };
+  // `picoGPU` es el pico de memoria PRESTADA del pozo (lo que está en uso, no lo
+  // que guarda libre). Dentro de una pasada cada capa devuelve sus intermedios
+  // al acabar, y un prefill troceado vuelve al pozo entre lote y lote, así que el
+  // pico es el de una pasada y escala con los tokens del lote, no con el prompt.
+  // `engram`: el lector de la tabla de n-gramas de Qwen4 (`abreEngram`), si lo
+  // hay. La sesión también lo acepta directamente.
+  return { g, hp, ops, weights, device, bytes: total, picoGPU: () => ops.ctx.picoBytes,
+    engram: opts.engram || null };
 }
 
 export function createSession(model, opts = {}) {
@@ -796,13 +908,11 @@ export function createSession(model, opts = {}) {
     return await feedForward(x, out, i, tokens);
   }
 
-  async function ssmBlock(x, i, tokens) {
-    capaActual = i;
-    const nrm = P('attn_norm', normaHecha(i, `blk.${i}.attn_norm.weight`) ?? await nn.rmsnorm(x, get(`blk.${i}.attn_norm.weight`), tokens, E, eps), tokens * E);
-
-    // qkv fusionado → ventana de conv (transposición + concatenación con el
-    // estado del token anterior) → conv depthwise causal → silu.
-    const qkv = P('qkv', await mm(`blk.${i}.attn_qkv.weight`, nrm, CC, E, tokens), tokens * CC);
+  // De la proyección qkv a la salida de la delta net, común a qwen35 y Qwen4:
+  // ventana de conv (transposición + concatenación con el estado del token
+  // anterior) → conv depthwise causal → silu → cortes q/k/v → L2 → recurrencia.
+  // `alpha` y `betaRaw` son las proyecciones de la ENTRADA normalizada.
+  async function gdnNucleo(qkv, alpha, betaRaw, i, tokens) {
     const st = state.ssm.get(i);
     const window = CK - 1 + tokens;
     const pw = await pipe('conv_window', convWindowShader());
@@ -824,14 +934,22 @@ export function createSession(model, opts = {}) {
     const k = P('k_l2', await ssmOps.l2norm(kRawS, tokens * SH, SS, eps), tokens * KEY);
     const v = P('v_conv', await slice(act, 2 * KEY, hp.ssmInner, tokens, CC), tokens * hp.ssmInner);
 
-    // alpha y beta salen de la ENTRADA normalizada, no del qkv ni de la conv.
-    const alpha = P('alpha', await mm(`blk.${i}.ssm_alpha.weight`, nrm, SV, E, tokens), tokens * SV);
     const gdecay = P('gate', await ssmOps.decayGate(alpha, get(`blk.${i}.ssm_dt.bias`),
       get(`blk.${i}.ssm_a`), SV, tokens), tokens * SV);
-    const betaRaw = await mm(`blk.${i}.ssm_beta.weight`, nrm, SV, E, tokens);
     const beta = P('beta', await ssmOps.sigmoid(betaRaw, SV * tokens), tokens * SV);
 
-    const o = P('gdn_out', await ssmOps.gatedDeltaNet(q, k, v, gdecay, beta, st.state, SV, tokens, SH), tokens * hp.ssmInner);
+    return P('gdn_out', await ssmOps.gatedDeltaNet(q, k, v, gdecay, beta, st.state, SV, tokens, SH), tokens * hp.ssmInner);
+  }
+
+  async function ssmBlock(x, i, tokens) {
+    capaActual = i;
+    const nrm = P('attn_norm', normaHecha(i, `blk.${i}.attn_norm.weight`) ?? await nn.rmsnorm(x, get(`blk.${i}.attn_norm.weight`), tokens, E, eps), tokens * E);
+
+    const qkv = P('qkv', await mm(`blk.${i}.attn_qkv.weight`, nrm, CC, E, tokens), tokens * CC);
+    // alpha y beta salen de la ENTRADA normalizada, no del qkv ni de la conv.
+    const alpha = P('alpha', await mm(`blk.${i}.ssm_alpha.weight`, nrm, SV, E, tokens), tokens * SV);
+    const betaRaw = await mm(`blk.${i}.ssm_beta.weight`, nrm, SV, E, tokens);
+    const o = await gdnNucleo(qkv, alpha, betaRaw, i, tokens);
 
     // La puerta del norm final sale de su propia proyección.
     //
@@ -853,14 +971,18 @@ export function createSession(model, opts = {}) {
   // `rope_freqs` (lfm3): un solo tensor para todas las capas globales.
   const factoresRope = has('rope_freqs.weight') ? get('rope_freqs.weight') : null;
 
-  async function attnBlock(x, l, tokens, posBuf) {
+  // `opciones` (Qwen4): `entrada` es la entrada del bloque ya mezclada por las
+  // hiperconexiones, que sustituye a la norma; con `soloMezcla` el bloque
+  // devuelve la salida de `attn_output` y el residual lo pone quien llama.
+  async function attnBlock(x, l, tokens, posBuf, opciones = {}) {
     const i = l.index;
     capaActual = i;
     // Base de RoPE y ventana POR CAPA (lfm3); en el resto, las del modelo.
     const ropeBase = l.ropeBase ?? hp.ropeFreqBase;
     const factores = l.ropeFactores ? factoresRope : null;
     if (l.ropeFactores && !factores) throw new Error(`la capa ${i} pide rope_freqs y el fichero no lo trae`);
-    const nrm = normaHecha(i, `blk.${i}.attn_norm.weight`) ?? await nn.rmsnorm(x, get(`blk.${i}.attn_norm.weight`), tokens, E, eps);
+    const nrm = opciones.entrada ?? normaHecha(i, `blk.${i}.attn_norm.weight`) ??
+      await nn.rmsnorm(x, get(`blk.${i}.attn_norm.weight`), tokens, E, eps);
 
     // En qwen35 `attn_q` proyecta al DOBLE —Q y una puerta INTERCALADOS por
     // cabeza— y hay que partirlo. En llama proyecta a H*D y ya está, así que no
@@ -962,10 +1084,12 @@ export function createSession(model, opts = {}) {
       ? await ops.flash.atencion(q, cache.k, cache.v, { ...cfg, ventana: l.ventana || 0,
         puerta: !hp.qGate && hp.headGate ? await mm(`blk.${i}.attn_gate.weight`, nrm, H, E, tokens) : null })
       : null;
-    const scores = fusionada ? null : await attn.scores(q, cache.k, cfg);
+    // `tope`: la talla reservada en un prefill troceado (ver `topeAtencion`). Solo
+    // la piden estos tres; a la fusionada le llega `cfg` tal cual.
+    const scores = fusionada ? null : await attn.scores(q, cache.k, { ...cfg, tope: topeAtencion });
     const probs = fusionada ? null : await nn.softmax(scores,
-      { rows: H * tokens, nKv, nQ: tokens, nPast: state.nPast, scale: 1 / Math.sqrt(D), ventana: l.ventana || 0 });
-    const att = fusionada || await attn.combine(probs, cache.v, cfg);
+      { rows: H * tokens, nKv, nQ: tokens, nPast: state.nPast, scale: 1 / Math.sqrt(D), ventana: l.ventana || 0, tope: topeAtencion });
+    const att = fusionada || await attn.combine(probs, cache.v, { ...cfg, tope: topeAtencion });
 
     // La puerta multiplica la salida ANTES de la proyección — cuando la hay.
     // En llama la atención va directa a la proyección de salida.
@@ -981,9 +1105,135 @@ export function createSession(model, opts = {}) {
       const pp = ctx.uniform([new Uint32Array([tokens * H * D, D, 0, 0])]);
       await raw('mul_cabeza', p, [att, gh, gated, pp], Math.ceil(tokens * H * D / 256));
     }
-    if (colaLote) return await colaFinal(x, gated, `blk.${i}.attn_output.weight`, H * D, i, tokens);
+    if (colaLote && !opciones.soloMezcla) return await colaFinal(x, gated, `blk.${i}.attn_output.weight`, H * D, i, tokens);
     const out = await mm(`blk.${i}.attn_output.weight`, gated, E, H * D, tokens);
+    if (opciones.soloMezcla) return P('attn_output', out, tokens * E);
     return await feedForward(x, out, i, tokens);
+  }
+
+  // ── QWEN4 (qwen4exp) ───────────────────────────────────────────────────────
+  // Hiperconexiones, expertos y PLE; los kernels en qwen4.js y la tabla de
+  // n-gramas en engram.js. El residual es [T][hc][E]: en el bucle de capas, `x`
+  // lleva las hc copias. Mismo orden que `llama_model_qwen4exp::graph` y los
+  // mismos nombres de sonda que su volcado, para comparar nodo a nodo.
+  const q4 = hp.hc ? createQwen4Ops(ops) : null;
+  const HC = hp.hcMult || 1;
+  const engram = hp.ple ? (opts.engram ?? model.engram ?? null) : null;
+  if (hp.ple && !engram) throw new Error('Qwen4 necesita la tabla de n-gramas: pasa `engram` (ver engram.js)');
+  if (engram && engram.dim !== hp.ple.dimCabeza) {
+    throw new Error(`la tabla de n-gramas tiene filas de ${engram.dim} y el modelo pide ${hp.ple.dimCabeza}`);
+  }
+
+  // La entrada de un bloque: norma por copia, proyección de rango bajo y media
+  // con puerta de las hc copias. `pre` es `blk.N.hc_attn`, `blk.N.hc_ffn` o
+  // `output_hc` (la cabeza, sin inyección).
+  async function hcMezclar(res, pre, tokens) {
+    const bajo = hp.hcLowRank, ancho = HC * E;
+    const xn = P('hc_norm', await q4.normaGrupos(res, get(`${pre}_norm.weight`), tokens * HC, E, HC, eps), tokens * ancho);
+    const conInj = has(`${pre}_down_inject.weight`);
+    // La variante con la bajada y la inyección sueltas existe en la referencia;
+    // los ficheros publicados traen la fusionada. Se dice en vez de ignorarla.
+    if (!conInj && has(`${pre}_inject.weight`)) throw new Error(`«${pre}_inject» suelto: solo se admite down_inject`);
+    const filas = conInj ? bajo + HC : bajo;
+    const li = await mm(`${pre}_${conInj ? 'down_inject' : 'down'}.weight`, xn, filas, ancho, tokens);
+    const { lo, inj } = await q4.hcPartir(li, tokens, filas, bajo, HC);
+    const gate = P('hc_gate', await mm(`${pre}_up.weight`, lo, ancho, bajo, tokens), tokens * ancho);
+    const mezcla = P('hc_mixed', await q4.hcMezcla(xn, gate, tokens, E, HC), tokens * E);
+    return { mezcla, inj: conInj ? P('hc_inject', inj, tokens * HC) : null };
+  }
+
+  // 256 expertos, 8 por token, más el compartido con su puerta sigmoide.
+  async function moe(x, i, tokens) {
+    const nE = hp.nExpert, K = hp.nExpertUsed, FF = hp.expertFF, SF = hp.sharedFF;
+    const parejas = tokens * K;
+    const logitsR = P('ffn_moe_logits', await mm(`blk.${i}.ffn_gate_inp.weight`, x, nE, E, tokens), tokens * nE);
+    const { ids, pesos } = await q4.enrutar(logitsR, tokens, nE, K);
+    const porExperto = async (nombre, entrada, filas, k, xPorPareja) => {
+      const w = W(nombre);
+      // Una losa reordenada al subir (`__ELFFUSS_REPACK`) no es contigua por
+      // experto como la lee el kernel: se dice en vez de leer otra cosa.
+      if (w.t.reordenado || /R$/.test(w.t.typeName)) throw new Error(`«${nombre}» reordenado: el matmul por experto lee el formato del fichero`);
+      return await q4.matmulId(w.t.typeName, w.buf, entrada, ids, filas, k, parejas, K, xPorPareja,
+        await quant.rejilla(w.t.typeName));
+    };
+    const gate = await porExperto(`blk.${i}.ffn_gate_exps.weight`, x, FF, E, false);
+    const up = await porExperto(`blk.${i}.ffn_up_exps.weight`, x, FF, E, false);
+    const sw = await nn.swiglu(gate, up, parejas * FF);
+    const abajo = await porExperto(`blk.${i}.ffn_down_exps.weight`, sw, E, FF, true);
+    const sg = await mm(`blk.${i}.ffn_gate_shexp.weight`, x, SF, E, tokens);
+    const su = await mm(`blk.${i}.ffn_up_shexp.weight`, x, SF, E, tokens);
+    const comp = P('ffn_shexp', await mm(`blk.${i}.ffn_down_shexp.weight`,
+      await nn.swiglu(sg, su, tokens * SF), E, SF, tokens), tokens * E);
+    const gc = P('shared_expert_gate', await mm(`blk.${i}.ffn_gate_inp_shexp.weight`, x, 1, E, tokens), tokens);
+    return P('ffn_out', await q4.moeSuma(abajo, pesos, comp, gc, tokens, E, K), tokens * E);
+  }
+
+  // La GDN de Qwen4: qkv y z en UNA proyección (qkv primero), beta y alpha en
+  // otra (beta primero), y la norma final con puerta SIGMOIDE, no silu.
+  async function ssmMezcla4(nrm, i, tokens) {
+    capaActual = i;
+    const Z = hp.ssmInner, ANCHO = CC + Z;
+    const qkvz = await mm(`blk.${i}.attn_qkv_gate.weight`, nrm, ANCHO, E, tokens);
+    const qkv = P('linear_attn_qkv_mixed', await slice(qkvz, 0, CC, tokens, ANCHO), tokens * CC);
+    const z = P('z', await slice(qkvz, CC, Z, tokens, ANCHO), tokens * Z);
+    const ba = await mm(`blk.${i}.ssm_beta_alpha.weight`, nrm, 2 * SV, E, tokens);
+    const betaRaw = await slice(ba, 0, SV, tokens, 2 * SV);
+    const alpha = P('alpha', await slice(ba, SV, SV, tokens, 2 * SV), tokens * SV);
+    const o = await gdnNucleo(qkv, alpha, betaRaw, i, tokens);
+    const gn = P('gated_norm', await ssmOps.gatedNorm(o, get(`blk.${i}.ssm_norm.weight`), z, tokens * SV, SS, eps, true),
+      tokens * Z);
+    return P('linear_attn_out', await mm(`blk.${i}.ssm_out.weight`, gn, E, Z, tokens), tokens * E);
+  }
+
+  // PLE: suma al residual (en sitio) el valor de la tabla de n-gramas con su
+  // puerta por copia y una convolución causal dilatada con estado.
+  async function pleCapa(res, i, tokens, emb) {
+    const p = hp.ple, HCE = HC * E;
+    const clave = await mm(`blk.${i}.ple_key.weight`, emb, HCE, E, tokens);
+    const valor = await mm(`blk.${i}.ple_value.weight`, emb, E, E, tokens);
+    const kn = await q4.normaGrupos(clave, get(`blk.${i}.ple_norm_key.weight`), tokens * HC, E, HC, eps);
+    const qn = await q4.normaGrupos(res, get(`blk.${i}.ple_norm_query.weight`), tokens * HC, E, HC, eps);
+    const pu = P('ple_gate', await q4.plePuerta(kn, qn, tokens * HC, E), tokens * HC);
+    const gv = P('ple_gated_value', await q4.pleValor(valor, pu, tokens, E, HC), tokens * HCE);
+    const normal = await q4.normaGrupos(gv, get(`blk.${i}.ple_norm_conv.weight`), tokens * HC, E, HC, eps);
+    await q4.pleConv(normal, gv, res, state.ssm.get('ple').conv, get(`blk.${i}.ple_conv1d.weight`),
+      tokens, HCE, p.hist, p.kernel, p.ngram);
+  }
+
+  async function capaQwen4(x, l, tokens, posBuf, pleEmb) {
+    const i = l.index;
+    capaActual = i;
+    const n = tokens * HC * E;
+    // Cada capa devuelve un buffer NUEVO aunque lo de abajo sume en sitio: un
+    // tap de esta capa que apuntara al mismo buffer que las siguientes leería,
+    // después del forward, lo que dejó la última.
+    const res = ctx.alloc(n * 4, 'q4.res');
+    await copyInto(x, res, 0, n);
+    if (hp.ple && i === hp.ple.capa) await pleCapa(res, i, tokens, pleEmb);
+    const a = await hcMezclar(res, `blk.${i}.hc_attn`, tokens);
+    const out = l.kind === 'ssm' ? await ssmMezcla4(a.mezcla, i, tokens)
+      : await attnBlock(null, l, tokens, posBuf, { entrada: a.mezcla, soloMezcla: true });
+    await q4.hcSumar(res, out, a.inj, tokens, E, HC);
+    const f = await hcMezclar(res, `blk.${i}.hc_ffn`, tokens);
+    await q4.hcSumar(res, await moe(f.mezcla, i, tokens), f.inj, tokens, E, HC);
+    return res;
+  }
+
+  // Las filas de la tabla de n-gramas para esta pasada, ya en el dispositivo, y los
+  // tokens previos con los que quedará el estado si la pasada termina.
+  async function pleEntrada(tokenIds) {
+    const p = hp.ple;
+    const previos = state.previos.slice(-(p.ngram - 1));
+    const ventanas = tokenIds.map((t) => {
+      const v = ventanaPle(p, t, [...previos].reverse());
+      previos.push(t);
+      if (previos.length > p.ngram - 1) previos.shift();
+      return v;
+    });
+    const emb = await engram.lee(filasPle(p, ventanas));
+    const buf = ctx.alloc(emb.byteLength, 'q4.ple.emb');
+    device.queue.writeBuffer(buf, 0, emb);
+    return { buf, previos };
   }
 
   // El reloj del respiro de un prefill troceado, con `__ELFFUSS_PLAN` (si no,
@@ -1010,6 +1260,16 @@ export function createSession(model, opts = {}) {
   // vaciando siempre.
   let relojRespiro = null;
   let respiroSinVaciar = false;
+  // UN juego de atención por prefill troceado. Las puntuaciones, el softmax y
+  // los parciales de la combinación miden con nKv, y nKv crece un lote en cada
+  // lote: con la talla exacta cada lote estrenaba un juego y el del anterior se
+  // quedaba muerto en el pozo, porque esa talla no vuelve. `forward` lo pone a
+  // { tokens: lote, nKv: la del ÚLTIMO lote, tallas } y ops.js reserva esa
+  // talla en todos los lotes (ver `tallaAtencion`), así que el pozo entrega el
+  // mismo; en `tallas` apunta las que entregó, que son las que se conservan al
+  // soltar el pozo antes de un último lote corto. Fuera del bucle troceado (lo
+  // limpia un `finally`), null: la talla exacta de siempre.
+  let topeAtencion = null;
   const nuevoRelojRespiro = () => {
     const r = { t: -Infinity, frame: -Infinity, actividad: performance.now() };
     if (typeof requestAnimationFrame === 'function') {
@@ -1035,10 +1295,25 @@ export function createSession(model, opts = {}) {
   // terminó, así que nPast sigue donde estaba y lo que se escribió en la caché
   // por encima queda tapado por la máscara causal. El estado recurrente sí quedó
   // a medias, y por eso todo turno empieza con `restaura()` o `reset()`.
-  const unaPasada = async (tokenIds, { tap = null, todosLosLogits = false, signal = null } = {}) => {
+  //
+  // `devuelveEntradas`: la entrada de cada capa vuelve al pozo en cuanto la capa
+  // termina (ver el bucle de capas). Solo lo pide el bucle troceado de `forward`,
+  // que es donde importa la memoria; una pasada suelta (un token, un prompt
+  // corto) reparte los búferes exactamente como siempre.
+  const unaPasada = async (tokenIds, { tap = null, todosLosLogits = false, signal = null, devuelveEntradas = false } = {}) => {
     let logitsTokens = 1;
     let parado = false;
     const tokens = tokenIds.length;
+    // Qwen4 sin el indexador de QSA: mientras quepan todos los bloques en su
+    // top-k (más la cola del bloque abierto), elegir es quedarse con todos y la
+    // atención densa da exactamente lo mismo. Pasado eso, sin el indexador
+    // saldría OTRO modelo, y se dice en vez de calcularlo.
+    if (hp.hc && hp.indexer?.bloque > 0) {
+      const tope = hp.indexer.topK + hp.indexer.bloque - 1;
+      if (state.nPast + tokens > tope) {
+        throw new Error(`Qwen4: ${state.nPast + tokens} tokens de contexto y la atención densa solo coincide con QSA hasta ${tope}`);
+      }
+    }
     const taps = new Map();
     const idsBuf = ctx.alloc(tokens * 4, 'ids');
     device.queue.writeBuffer(idsBuf, 0, new Uint32Array(tokenIds));
@@ -1050,14 +1325,17 @@ export function createSession(model, opts = {}) {
     conservadas = new Set();   // y lo que las sondas pidan conservar, también
     // FUSIÓN: el interruptor se lee UNA vez por pasada, y una norma pendiente de
     // una pasada anterior (parada a medias) no vale para esta.
-    fusionPase = fusionActiva();
+    // Qwen4 no pasa por las normas de entrada que fusiona F1/F2: sin fusión.
+    fusionPase = !hp.hc && fusionActiva();
     nrmPendiente = null;
+    // La tabla de n-gramas se lee ANTES de grabar el lote: es E/S, no WebGPU.
+    const ple = hp.ple ? await pleEntrada(tokenIds) : null;
     // GEMM2_COLA (ver `colaFinal`). Nunca con sondas, taps ni todos los logits:
     // ahí se leen las filas de todos los tokens de la última capa.
     colaLote = 0;
     colaCortada = false;
     const ultimaCapa = hp.layers[hp.layers.length - 1];
-    const cola = globalThis.__ELFFUSS_GEMM2 === true && globalThis.__ELFFUSS_GEMM2_COLA === true &&
+    const cola = !hp.hc && globalThis.__ELFFUSS_GEMM2 === true && globalThis.__ELFFUSS_GEMM2_COLA === true &&
       tokens > 1 && !tap && !todosLosLogits && !probe && !!quant.gemm2 && colaReproducible(ultimaCapa, tokens);
     let colaHecha = false;
     const logits = await ops.batch('forward', async () => {
@@ -1067,6 +1345,8 @@ export function createSession(model, opts = {}) {
       // capas se desvían y la escalera señala la 0 sin distinguir «entré mal»
       // de «la capa 0 calcula mal». Con este ancla esa duda se resuelve.
       if (tap && tap.has(-1)) taps.set(-1, x);
+      // Qwen4: el residual arranca como hc copias idénticas del embedding.
+      if (hp.hc) x = await q4.hcRepetir(x, tokens, E, HC);
       let capaN = 0;
       // Arranca en «ya toca»: la primera capa de un prefill largo es un buen
       // momento para dejar pintar, y no depender del reloj del forward anterior.
@@ -1086,7 +1366,8 @@ export function createSession(model, opts = {}) {
         const marcaCapa = nrmPendiente ? fus.reciclableDesde(nrmPendiente.buf, marca) : marca;
         const previo = x;
         colaLote = cola && l === ultimaCapa ? tokens : 0;
-        x = l.kind === 'ssm' ? await ssmBlock(x, l.index, tokens)
+        x = hp.hc ? await capaQwen4(x, l, tokens, posBuf, ple?.buf)
+          : l.kind === 'ssm' ? await ssmBlock(x, l.index, tokens)
           : l.kind === 'conv' ? await convBlock(x, l.index, tokens)
           : await attnBlock(x, l, tokens, posBuf);
         if (colaLote) {
@@ -1105,6 +1386,16 @@ export function createSession(model, opts = {}) {
         // Con fusión, también la norma que esta capa deja hecha para la siguiente.
         ctx.recycleDesde(marcaCapa, x, previo, ...taps.values(), ...conservadas,
           ...(nrmPendiente ? [nrmPendiente.buf] : []));
+        // Y en un prefill troceado (`devuelveEntradas`), la ENTRADA de esta capa,
+        // que se pidió antes de la marca y por eso `recycleDesde` no la ve: ya
+        // nadie la lee, la capa siguiente lee `x`. Sin esto la salida de cada capa
+        // seguía prestada hasta el final de la pasada (la cadena residual: una
+        // fila de embedding por capa y por token del lote), que en un lote de
+        // prefill es la mayor parte de lo que pide fuera de la atención. Se queda
+        // si el bloque la devolvió tal cual, si la piden `tap` o una sonda, o si
+        // es la norma que espera la capa siguiente.
+        if (devuelveEntradas && previo !== x && !conservadas.has(previo) && nrmPendiente?.buf !== previo &&
+            !(tap && [...taps.values()].includes(previo))) ctx.devuelve(previo);
         // Trocear el forward para no colgar el ordenador. SOLO en prefill
         // (tokens>1): el decode es 1 token y nunca colgó, y trocearlo lo
         // ralentizaría sin motivo. Se corta el command buffer en CADA capa
@@ -1163,6 +1454,21 @@ export function createSession(model, opts = {}) {
         logitsTokens = 1;
         return await mm(cabeza, nrm1, model.g.meta['tokenizer.ggml.tokens'].length, E, 1);
       }
+      if (hp.hc) {
+        // Qwen4: no hay output_norm. La cabeza es otra mezcla de las hc copias
+        // (sin inyección), y se hace solo para la fila que se va a leer.
+        let res = x, t = tokens;
+        if (!todosLosLogits && tokens > 1) {
+          res = ctx.alloc(HC * E * 4, 'ultimo');
+          await copyInto(x, res, 0, HC * E, (tokens - 1) * HC * E);
+          t = 1;
+        }
+        capaActual = -1;
+        const { mezcla } = await hcMezclar(res, 'output_hc', t);
+        logitsTokens = t;
+        return await mm('output.weight', P('result_norm', mezcla, t * E),
+          model.g.meta['tokenizer.ggml.tokens'].length, E, t);
+      }
       // Con fusión, la norma final ya la dejó hecha la última capa (F1).
       const nrm = normaHecha('salida', 'output_norm.weight') ?? await nn.rmsnorm(x, get('output_norm.weight'), tokens, E, eps);
       // SOLO EL ÚLTIMO TOKEN. La cabeza es la matriz más grande del modelo
@@ -1187,6 +1493,7 @@ export function createSession(model, opts = {}) {
       throw errorParado();
     }
     state.advance(tokens);
+    if (ple) state.previos = ple.previos;
     // `logitsTokens` dice para CUÁNTOS tokens hay logits: casi siempre 1,
     // aunque `tokens` sea el prompt entero. Sin este dato, quien deduzca el
     // tamaño del vocabulario dividiendo por `tokens` se equivoca.
@@ -1232,6 +1539,9 @@ export function createSession(model, opts = {}) {
     // cuenta es trabajo hecho, y nPast lo incluye.
     async forward(tokenIds, opts = {}) {
       const senal = opts.signal || null;
+      // Solo lo pone el bucle troceado de abajo, que lo limpia al salir; y
+      // aquí, al entrar, por si acaso.
+      topeAtencion = null;
       if (senal?.aborted) throw errorParado();
       // 128 y no 512, y la razón NO es la memoria: es que el dispositivo tiene que poder
       // ATENDER AL ESCRITORIO entre despacho y despacho. El bucle del SSM recorre
@@ -1263,29 +1573,70 @@ export function createSession(model, opts = {}) {
         return r;
       }
       let ultimo = null;
-      for (let i = 0; i < tokenIds.length; i += LOTE) {
-        ultimo = await unaPasada(tokenIds.slice(i, i + LOTE), opts);
-        // ESPERAR a que el lote termine en el dispositivo antes de encolar el siguiente.
-        // Los buffers uniform se reciclan ENTRE lotes (ops.js lo dice: «se
-        // reciclan entre lotes, no dentro»), y eso solo es seguro si hay una
-        // sincronización en medio. El bucle de decode la tiene sin buscarla,
-        // porque lee los logits en cada paso; aquí no había ninguna, así que el
-        // lote siguiente reutilizaba uniformes que el anterior todavía no había
-        // consumido. El resultado no era un error: era OTRO token (197 en vez
-        // de 62), que es la peor forma de fallar porque sale texto plausible.
-        await device.queue.onSubmittedWorkDone();
-        // El aviso va JUSTO DESPUÉS de esa espera y ANTES de mirar la señal: el
-        // lote ya está hecho y nPast lo incluye, así que se cuenta aunque el
-        // prefill se pare aquí mismo. Callarlo dejaría el progreso un lote por
-        // detrás de lo que de verdad entró. Quien no quiera avisos después de
-        // un «para» los filtra él: el proveedor deja de pasarlos a `onPrefill`
-        // en cuanto nota la señal.
-        avisa?.(Math.min(i + LOTE, tokenIds.length), tokenIds.length);
-        // Y ahora la señal, con el dispositivo parado y nPast al final del último lote
-        // completo. Tras el último lote no se mira: el trabajo ya está hecho y
-        // tirarlo no ahorra nada, así que el forward termina y el «para» lo
-        // nota quien llama en su siguiente comprobación.
-        if (senal?.aborted && i + LOTE < tokenIds.length) throw errorParado();
+      // Lo que el pozo guarda LIBRE de antes (el forward anterior, el último
+      // token) este forward no lo va a usar: su atención se reserva para SU nKv
+      // final y sus lotes estrenan tallas. Se suelta antes del primer lote; si
+      // no, se sumaba a su pico hasta que `recycle()` lo daba por viejo, dos
+      // lotes después. Pasa en la primera visita, cuando el proveedor lee la
+      // cabeza en dos forwards para fotografiar el sistema. Lo pagan los búferes
+      // de un token, que se rehacen en el primer token de la respuesta: unas
+      // decenas, una vez por turno.
+      ctx.sueltaLibres();
+      topeAtencion = { tokens: LOTE, nKv: state.nPast + tokenIds.length, tallas: new Set() };
+      // Con sonda nada vuelve al pozo entre lotes: lo que la sonda pide conservar
+      // (ver `conservadas`) se lee DESPUÉS del forward, y reciclarlo entre lotes
+      // se lo entregaría al lote siguiente, que lo pisaría. Es diagnóstico: ahí
+      // la memoria da igual.
+      const reciclaEntreLotes = !probe;
+      try {
+        for (let i = 0; i < tokenIds.length; i += LOTE) {
+          ultimo = await unaPasada(tokenIds.slice(i, i + LOTE), { ...opts, devuelveEntradas: true });
+          // ESPERAR a que el lote termine en el dispositivo antes de encolar el siguiente.
+          // Los buffers uniform se reciclan ENTRE lotes (ops.js lo dice: «se
+          // reciclan entre lotes, no dentro»), y eso solo es seguro si hay una
+          // sincronización en medio. El bucle de decode la tiene sin buscarla,
+          // porque lee los logits en cada paso; aquí no había ninguna, así que el
+          // lote siguiente reutilizaba uniformes que el anterior todavía no había
+          // consumido. El resultado no era un error: era OTRO token (197 en vez
+          // de 62), que es la peor forma de fallar porque sale texto plausible.
+          await device.queue.onSubmittedWorkDone();
+          // El aviso va JUSTO DESPUÉS de esa espera y ANTES de mirar la señal: el
+          // lote ya está hecho y nPast lo incluye, así que se cuenta aunque el
+          // prefill se pare aquí mismo. Callarlo dejaría el progreso un lote por
+          // detrás de lo que de verdad entró. Quien no quiera avisos después de
+          // un «para» los filtra él: el proveedor deja de pasarlos a `onPrefill`
+          // en cuanto nota la señal.
+          avisa?.(Math.min(i + LOTE, tokenIds.length), tokenIds.length);
+          // Y ahora la señal, con el dispositivo parado y nPast al final del último lote
+          // completo. Tras el último lote no se mira: el trabajo ya está hecho y
+          // tirarlo no ahorra nada, así que el forward termina y el «para» lo
+          // nota quien llama en su siguiente comprobación.
+          if (senal?.aborted && i + LOTE < tokenIds.length) throw errorParado();
+          // Y lo prestado vuelve al pozo ENTRE lotes, no al final del forward. Sin
+          // esto se acumulaba hasta el final todo lo que cada lote dejaba prestado
+          // (entre ello la salida de su última capa y sus logits) y lo que la
+          // atención dejaba muerto en cada lote, con una talla que no vuelve: en un
+          // teléfono, donde lo que se pide al dispositivo cuenta en el tope de la
+          // pestaña, releer unos miles de fichas la mataba. Es seguro: el
+          // dispositivo está parado (la espera de arriba), entre lotes solo pasan la
+          // caché KV y el estado de la convolución, que son del estado y no del
+          // pozo, y las memorias por pasada van por marca de reparto. Nunca tras el
+          // último lote (sus logits son el resultado) ni tras un «para» (recicla
+          // quien recibe el error). El pozo es del contexto: si un día dos sesiones
+          // lo comparten a la vez, esto tendrá que reciclar solo lo de esta sesión.
+          const quedan = tokenIds.length - (i + LOTE);
+          if (quedan > 0 && reciclaEntreLotes) {
+            ctx.recycle();
+            // Si el último lote es más corto, no reutiliza ninguna talla del lote
+            // entero salvo la atención reservada (`topeAtencion.tallas`): el resto
+            // se suelta ANTES de él, en vez de quedarse muerto a su lado.
+            if (quedan < LOTE) ctx.sueltaLibres(topeAtencion.tallas);
+          }
+        }
+      } finally {
+        // La reserva es de ESTE forward: tras él (acabe, se pare o falle), una
+        // pasada suelta pide la talla exacta. También se limpia al entrar.
+        topeAtencion = null;
       }
       // `tokens` se corrige al total: quien lo lea espera cuántos entraron, no
       // cuántos traía el último lote.

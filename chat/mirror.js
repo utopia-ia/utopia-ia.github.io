@@ -26,11 +26,23 @@ export const OFFICIAL = 'https://elffuss.com';
 const DEV = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 export const mirror = typeof location !== 'undefined' && location.origin !== OFFICIAL && !DEV.test(location.hostname);
 
+// pre.elffuss.com (2026-12-07) is the test copy of a branch before it goes live (docs/deploy-live.md): the same files
+// on an origin of their own, so a check on a real phone touches nothing elffuss.com keeps. For every elffuss.com service
+// it is the public copy above (they answer only https://elffuss.com), but Link and Kids stay on: Link's mailbox and
+// Central accept it as a product of its own (elffuss-link debcdec). Its note says it is a test copy.
+export const PREVIEW = 'https://pre.elffuss.com';
+export const preview = typeof location !== 'undefined' && location.origin === PREVIEW;
+
 const lang = () => (document.documentElement.lang === 'es' ? 'es' : 'en');
 
 const NOTE = {
   en: { lead: 'Official site: ', rest: ' — this copy works where elffuss.com is blocked. Memory and apps stay in this browser and are not shared with Claw or Code.', app: 'on elffuss.com' },
   es: { lead: 'Sitio oficial: ', rest: ' — esta copia funciona donde elffuss.com está bloqueado. La memoria y las apps se quedan en este navegador y no se comparten con Claw ni con Code.', app: 'en elffuss.com' },
+};
+
+const PREVIEW_NOTE = {
+  en: { lead: 'Test copy of ', rest: ': what you do here does not touch what elffuss.com keeps.', app: 'on elffuss.com' },
+  es: { lead: 'Copia de prueba de ', rest: ': lo que hagas aquí no toca lo que guarda elffuss.com.', app: 'en elffuss.com' },
 };
 
 // The chat's words that change on the copy (merged over chat.js's own).
@@ -74,7 +86,7 @@ export function mountNote(where = document.querySelector('main')) {
   p.style.cssText = 'margin:0;padding:6px 16px;background:var(--ef-tape-soft,#fff1c2);color:var(--ef-ink,#191b1e);'
     + 'font-size:var(--ef-text-xs,0.8125rem);line-height:1.4;text-align:center;border-bottom:1px solid var(--ef-steel,#d7dbdf)';
   const paint = () => {
-    const w = NOTE[lang()];
+    const w = (preview ? PREVIEW_NOTE : NOTE)[lang()];
     p.textContent = w.lead;
     const a = document.createElement('a');
     a.href = OFFICIAL + '/'; a.textContent = 'elffuss.com'; a.target = '_blank'; a.rel = 'noopener'; a.dataset.outside = '';

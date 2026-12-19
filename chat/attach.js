@@ -195,6 +195,18 @@ export async function attachFile(file, { base, chat = null, signal } = {}) {
   return { ...rec, excerpt: d.excerpt, pages: d.pages, chars: d.chars, truncated: d.truncated };
 }
 
+/**
+ * A file kept earlier (the Gallery, Your documents: library.js) attached again: the record as attachFile() returns it,
+ * from what was stored (a document's text, cut to what the model reads), without the blob.
+ */
+export function attachmentOf(stored) {
+  const { blob, text, ...head } = stored || {};
+  if (head.kind !== 'doc') return head;
+  const whole = String(text || '');
+  const truncated = whole.length > DOC_BUDGET;
+  return { ...head, excerpt: truncated ? whole.slice(0, DOC_BUDGET) : whole, pages: head.meta?.pages ?? null, chars: whole.length, truncated };
+}
+
 // ---------- Voice notes ----------
 /** True where the browser can record from a microphone. */
 export const canRecord = () => !!(globalThis.navigator?.mediaDevices?.getUserMedia && globalThis.MediaRecorder);

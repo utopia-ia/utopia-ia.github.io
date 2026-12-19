@@ -35,6 +35,11 @@ body { overflow: hidden; background: var(--ef-wall); }
 .app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); height: 100%; height: 100dvh; }
 /* With the on-screen keyboard up, keyboard.js sets --app-h to what it leaves visible (iOS does not shrink the page). */
 @supports (height: 100dvh) { @media (hover: none) and (pointer: coarse) { .app { height: var(--app-h, 100dvh); } } }
+/* In what the keyboard leaves (keyboard.js marks #app), the install plate gives way and an empty chat keeps only the
+   greeting's title above the box: with all of it there, they piled up on an iPhone (Kiko, 2026-12-07). Both come back
+   when the keyboard goes. */
+.app[data-keyboard] .install { display: none; }
+.app[data-keyboard] .main.is-empty .welcome > :not(h1) { display: none; }
 
 .side {
   display: flex; flex-direction: column; gap: var(--ef-s4); min-height: 0;
@@ -451,7 +456,10 @@ body { overflow: hidden; background: var(--ef-wall); }
   .chat-open { min-height: var(--ef-hit); }
   /* On a phone the box sits at the bottom, under the thumb, and the greeting fills the space above it. */
   .main.is-empty .stage { justify-content: flex-end; padding-bottom: 0; }
-  .main.is-empty .scroller { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; }
+  /* Centred while it fits; when it does not (a short screen, the keyboard up), it scrolls from its top instead of
+     spilling over the plate above it and the box below it. */
+  .main.is-empty .scroller { flex: 1 1 auto; display: flex; flex-direction: column; overflow-y: auto; }
+  .main.is-empty .scroller > .column { margin-block: auto; }
   .welcome h1 { font-size: 2rem; }
   .welcome p { font-size: var(--ef-text-base); }
 }
@@ -889,3 +897,171 @@ html.kids, html.kids body { background: #7fb35a; }
 /* The Elffuss Kids app (?kids=1) on a device that is not a child's yet: its door, never the adult chat behind it. */
 html.kids-puerta #app { display: none; }
 html.kids-puerta, html.kids-puerta body { background: #7fb35a; }
+
+/* ---------- Gallery and Your documents (library.js) ---------- */
+/* In the menu, under «New chat»: one row of two quiet buttons. Its room comes from the gaps of the menu, a little
+   tighter with it (16 → 12 px), so the chats keep their rows and the tools stay in sight (tests/chat-sidebar.mjs). */
+.side:has(.side-lib) { gap: var(--ef-s3); }
+.side-lib { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: calc(-1 * var(--ef-s3) + 4px); }
+.side-lib-btn {
+  display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 34px; padding: 0 var(--ef-s2);
+  border: 0; border-radius: var(--ef-r2); background: none; color: var(--ef-ink); font: inherit; font-size: var(--ef-text-sm);
+  font-weight: var(--ef-weight-strong);
+  text-align: left; cursor: pointer; transition: background-color var(--ef-fast) var(--ef-ease);
+}
+.side-lib-btn:hover { background: var(--ef-board); }
+.side-lib-btn:focus-visible { outline: 3px solid var(--ef-focus); outline-offset: -1px; }
+.side-lib-btn .ic { width: 18px; height: 18px; color: var(--ef-ink); }
+.side-lib-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-lib { margin-bottom: var(--ef-s2); }
+.sheet-lib-row .tool-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+button.app-link { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+
+/* The card of what was just made: its «Gallery» next to «Download». */
+.tc-actions .tc-gallery { display: inline-flex; align-items: center; gap: 6px; }
+.tc-actions .tc-gallery .ic { width: 15px; height: 15px; }
+/* A file the Gallery sent the user to, for a moment. */
+.is-found { outline: 3px solid var(--ef-tape); outline-offset: 4px; border-radius: var(--ef-r2); transition: outline-color var(--ef-slow) var(--ef-ease); }
+
+/* The sheet: the whole screen on a phone, a large panel on a computer. */
+.lib {
+  width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0;
+  border: 0; background: var(--ef-wall); color: var(--ef-ink); overflow: hidden;
+  display: none; flex-direction: column;
+}
+.lib[open] { display: flex; animation: rise var(--ef-slow) var(--ef-ease); }
+.lib::backdrop { background: rgba(25, 27, 30, 0.38); }
+@media (min-width: 900px) {
+  .lib { width: min(64rem, calc(100vw - 4rem)); height: min(48rem, calc(100dvh - 4rem)); margin: auto; border-radius: var(--ef-r4); box-shadow: var(--ef-shadow-lift); }
+}
+.lib-head {
+  display: flex; align-items: center; gap: var(--ef-s2); flex: none;
+  padding: max(var(--ef-s2), env(safe-area-inset-top)) var(--ef-s3) var(--ef-s2) var(--ef-s3);
+  border-bottom: 1px solid var(--ef-steel);
+}
+.lib-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; padding: 3px; border-radius: var(--ef-r2); background: var(--ef-board); }
+.lib-tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 0; min-width: 0; min-height: 38px; padding: 0 var(--ef-s2);
+  border: 0; border-radius: calc(var(--ef-r2) - 2px); background: none; color: var(--ef-graphite);
+  font: inherit; font-size: var(--ef-text-sm); font-weight: var(--ef-weight-strong); cursor: pointer; white-space: nowrap;
+  transition: background-color var(--ef-fast) var(--ef-ease), color var(--ef-fast) var(--ef-ease);
+}
+.lib-tab .ic { width: 17px; height: 17px; }
+.lib-tab-name { overflow: hidden; text-overflow: ellipsis; }
+/* The open tab as the pressed filter: ink on the track, in both themes (a wall-coloured tab read as the other one
+   on the dark theme, where the wall is darker than the track). */
+.lib-tab[aria-selected="true"] { background: var(--ef-ink); color: var(--ef-on-ink); box-shadow: var(--ef-shadow-1); }
+.lib-tab[aria-selected="true"] .lib-n { color: inherit; opacity: 0.75; }
+.lib-tab:focus-visible { outline: 3px solid var(--ef-focus); outline-offset: 1px; }
+.lib-n { color: var(--ef-graphite); font: 600 0.6875rem/1 var(--ef-font-mono); font-variant-numeric: tabular-nums; }
+@media (min-width: 900px) { .lib-tabs { flex: 0 1 26rem; } .lib-head { justify-content: space-between; padding: var(--ef-s3) var(--ef-s4); } }
+
+.lib-panel { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--ef-s3) var(--ef-s3) max(var(--ef-s5), env(safe-area-inset-bottom)); }
+@media (min-width: 900px) { .lib-panel { padding: var(--ef-s4) var(--ef-s5) var(--ef-s5); } }
+.lib-filters { display: flex; flex-wrap: wrap; gap: var(--ef-s1); margin-bottom: var(--ef-s3); }
+.lib-chip {
+  min-height: 34px; padding: 0 var(--ef-s3); border: 1px solid var(--ef-steel); border-radius: var(--ef-r-pill);
+  background: var(--ef-wall); color: var(--ef-ink); font: inherit; font-size: var(--ef-text-sm); cursor: pointer;
+}
+.lib-chip:hover { border-color: var(--ef-steel-strong); }
+.lib-chip[aria-pressed="true"] { border-color: var(--ef-ink); background: var(--ef-ink); color: var(--ef-on-ink); }
+.lib-day + .lib-day { margin-top: var(--ef-s4); }
+.lib-when { margin: 0 0 var(--ef-s2); color: var(--ef-graphite); font-size: var(--ef-text-xs); font-weight: 680; font-stretch: 112%; letter-spacing: 0.02em; }
+
+/* Pictures in squares, edge to edge as in a phone's photos, a little apart. */
+.lib-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+@media (min-width: 560px) { .lib-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; } }
+@media (min-width: 900px) { .lib-grid { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 8px; } }
+.lib-tile {
+  position: relative; display: block; aspect-ratio: 1; width: 100%; padding: 0; overflow: hidden;
+  border: 0; border-radius: var(--ef-r1); background: var(--ef-board); cursor: pointer;
+}
+.lib-tile img, .lib-tile video { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform var(--ef-slow) var(--ef-ease); }
+.lib-tile:hover img, .lib-tile:hover video { transform: scale(1.03); }
+.lib-tile:focus-visible { outline: 3px solid var(--ef-focus); outline-offset: 2px; }
+/* A picture with its background out: on a checkerboard, as an editor shows transparency. */
+.lib-tile img, .lib-figure img, .lib-row-ic img {
+  background-color: var(--ef-wall);
+  background-image: linear-gradient(45deg, var(--ef-steel) 25%, transparent 25%), linear-gradient(-45deg, var(--ef-steel) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--ef-steel) 75%), linear-gradient(-45deg, transparent 75%, var(--ef-steel) 75%);
+  background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.lib-badge {
+  position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: var(--ef-r-pill);
+  background: rgba(25, 27, 30, 0.72); color: #fff; font: 600 0.6875rem/1.4 var(--ef-font-mono); font-variant-numeric: tabular-nums;
+}
+.lib-audio { display: grid; place-content: center; justify-items: center; gap: 6px; height: 100%; padding: var(--ef-s2); color: var(--ef-ink); }
+.lib-audio .ic { width: 28px; height: 28px; color: var(--ef-graphite); }
+.lib-audio-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--ef-text-xs); text-align: center; }
+
+/* Documents: rows, as a phone's files. */
+.lib-rows { display: grid; gap: 2px; }
+.lib-row {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 18px; align-items: center; gap: var(--ef-s3); width: 100%; min-height: 60px;
+  padding: var(--ef-s2); border: 0; border-radius: var(--ef-r2); background: none; color: var(--ef-ink); font: inherit; text-align: left; cursor: pointer;
+}
+.lib-row:hover { background: var(--ef-board); }
+.lib-row:focus-visible { outline: 3px solid var(--ef-focus); outline-offset: -1px; }
+.lib-row-ic { display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: var(--ef-r1); background: var(--ef-board); color: var(--ef-graphite); }
+.lib-row-ic img { width: 100%; height: 100%; object-fit: cover; }
+.lib-row-txt { display: grid; gap: 2px; min-width: 0; }
+.lib-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ef-weight-strong); }
+.lib-row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ef-graphite); font-size: var(--ef-text-xs); }
+.lib-row-go { width: 16px; height: 16px; color: var(--ef-graphite); }
+.lib-upload { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ef-s2); margin-bottom: var(--ef-s3); }
+.lib-upload-btn { padding: 0 var(--ef-s4); }
+.lib-upload-state { color: var(--ef-graphite); font-size: var(--ef-text-sm); }
+
+.lib-empty { display: grid; justify-items: center; gap: var(--ef-s3); max-width: 28rem; margin: var(--ef-s7) auto var(--ef-s5); text-align: center; color: var(--ef-graphite); }
+.lib-empty p { margin: 0; line-height: 1.5; }
+.lib-empty-ic { width: 40px; height: 40px; stroke-width: 1.4; }
+.lib-tries { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ef-s1); }
+.lib-empty .lib-upload { justify-content: center; margin: 0; }
+.lib-note { margin: var(--ef-s5) 0 0; color: var(--ef-graphite); font-size: var(--ef-text-xs); text-align: center; }
+
+/* One thing, big. */
+.lib-view { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: max(var(--ef-s4), env(safe-area-inset-bottom)); }
+.lib-view-bar {
+  position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--ef-s2);
+  padding: max(var(--ef-s2), env(safe-area-inset-top)) var(--ef-s2) var(--ef-s2); background: var(--ef-wall); border-bottom: 1px solid var(--ef-steel);
+}
+.lib-view-title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ef-text-md); }
+/* The picture takes the room there is; what it is and what to do with it stay under it, within reach of a thumb. */
+.lib-figure { display: grid; place-items: center; gap: var(--ef-s3); flex: 1 0 auto; margin: 0; padding: var(--ef-s3); min-height: 12rem; background-color: var(--ef-board); }
+.lib-figure img, .lib-figure video { max-width: 100%; max-height: 62dvh; border-radius: var(--ef-r1); }
+.lib-figure audio { width: min(100%, 32rem); }
+.lib-figure-ic { width: 44px; height: 44px; color: var(--ef-graphite); stroke-width: 1.4; }
+.lib-text { width: min(100%, 40rem); }
+.lib-text summary { cursor: pointer; color: var(--ef-graphite); font-size: var(--ef-text-sm); text-align: center; }
+.lib-text-body { max-height: 40dvh; margin-top: var(--ef-s2); padding: var(--ef-s3); overflow: auto; border: 1px solid var(--ef-steel); border-radius: var(--ef-r2); background: var(--ef-wall); white-space: pre-wrap; font-size: var(--ef-text-sm); line-height: 1.5; }
+.lib-info { display: grid; gap: 4px; padding: var(--ef-s3) var(--ef-s4) 0; }
+.lib-info p { margin: 0; }
+.lib-prompt { font-size: var(--ef-text-sm); line-height: 1.45; }
+.lib-meta, .lib-chat { color: var(--ef-graphite); font-size: var(--ef-text-xs); }
+.lib-chat:empty { display: none; }
+/* On a phone: «Usar en el chat» across, the rest in even pairs under it. On a computer: one row, «Borrar» apart. */
+.lib-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ef-s2); padding: var(--ef-s3) var(--ef-s4) 0; }
+.lib-acts .lib-use { grid-column: 1 / -1; }
+.lib-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ef-s2); padding: var(--ef-s3) var(--ef-s4) 0; }
+.lib-acts .mini-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ef-hit); padding: 0 var(--ef-s3); text-decoration: none; }
+.lib-acts .mini-btn .ic { width: 16px; height: 16px; }
+.lib-acts .lib-del { grid-column: 1 / -1; border-color: transparent; background: none; color: var(--ef-err); }
+@media (min-width: 900px) {
+  .lib-acts { display: flex; flex-wrap: wrap; align-items: center; }
+  .lib-acts .mini-btn { min-height: 38px; }
+  .lib-acts .lib-del { margin-left: auto; border-color: var(--ef-steel); }
+}
+.lib-acts .lib-del:hover { border-color: var(--ef-err); background: var(--ef-err-soft); }
+.lib-confirm p { flex: 1 0 100%; margin: 0; }
+.lib-confirm .btn { flex: 1 1 0; padding: 0 var(--ef-s3); }
+/* Its text in the page's «on ink» colour: white on the light theme's red, dark on the dark theme's light red. */
+.lib-confirm .btn.lib-del-yes { background: var(--ef-err); color: var(--ef-on-ink); }
+.lib-confirm .btn.lib-del-yes:hover { background: var(--ef-err); filter: brightness(0.92); }
+.lib-confirm .btn.btn-quiet { border: 1px solid var(--ef-steel); background: var(--ef-wall); color: var(--ef-ink); }
+.lib-confirm .btn.btn-quiet:hover { background: var(--ef-board); }
+@media (min-width: 900px) {
+  .lib-view-bar { padding: var(--ef-s3) var(--ef-s3); }
+  .lib-figure { min-height: 22rem; padding: var(--ef-s4); }
+  .lib-confirm .btn { flex: 0 0 auto; }
+}
+@media (prefers-reduced-motion: reduce) { .lib[open] { animation: none; } .lib-tile img, .lib-tile video { transition: none; } }

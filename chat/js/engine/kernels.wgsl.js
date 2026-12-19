@@ -189,6 +189,34 @@ ${emit('i * 4u + c + 16u', 'f32(i32(by >> 4u) - 8) * d')}
       }`,
   },
 
+  // IQ4_NL: el mismo bloque que Q4_0 (escala f16 + 16 bytes de nibbles, el bajo
+  // es el peso j y el alto el j+16), pero el nibble no se centra restando 8: es
+  // un índice a una tabla NO lineal de 16 valores. Qwen4 lo trae en
+  // `token_embd` y en la tabla de n-gramas. La tabla va en una variable de
+  // función: indexar una `const` de módulo con un índice de ejecución no es
+  // portable entre compiladores, y una `var` local sí lo es.
+  IQ4_NL: {
+    blockElems: 32,
+    blockBytes: 18,
+    helpers: /* wgsl */`
+fn kv_iq4nl(i : u32) -> f32 {
+  var t = array<f32, 16>(-127.0, -104.0, -83.0, -65.0, -49.0, -35.0, -22.0, -10.0,
+                         1.0, 13.0, 25.0, 38.0, 53.0, 69.0, 89.0, 113.0);
+  return t[i & 15u];
+}
+`,
+    decode: (emit) => /* wgsl */`
+      let d = load_scale(blk);
+      for (var i = 0u; i < 4u; i = i + 1u) {
+        let q = load_u32_at(blk + 2u + i * 4u);
+        for (var c = 0u; c < 4u; c = c + 1u) {
+          let by = (q >> (c * 8u)) & 0xFFu;
+${emit('i * 4u + c', 'kv_iq4nl(by & 0xFu) * d')}
+${emit('i * 4u + c + 16u', 'kv_iq4nl(by >> 4u) * d')}
+        }
+      }`,
+  },
+
   // 256 pesos, 84 bytes: 16 escalas/mínimos de 4+4 bits, 64 bytes de 2 bits,
   // y d/dmin al FINAL del bloque (no al principio, como en Q4_K/Q5_K).
   Q2_K: {

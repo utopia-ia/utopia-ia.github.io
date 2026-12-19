@@ -26,13 +26,14 @@ import * as memory from './memory-wire.js';
 import { offerInstall, installGate } from './install.js';
 import * as web from './web.js';
 import * as appview from './appview.js';
-import { mirror, WORDS as MIRROR_WORDS, mountNote } from './mirror.js';
-import { centralNo } from './central-no.js';
+import { mirror, preview, WORDS as MIRROR_WORDS, mountNote } from './mirror.js';
+import { centralNo, centralRefusal } from './central-no.js';
 import { parseToolCall, writingTool, systemPrompt, contextBlock, withContext, CONTEXT_LABEL } from './tools.js';
-import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine } from './media-tools.js';
-import { needsMediaTools, hasMediaIn, editTarget } from './media-intent.js';
+import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, putMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine } from './media-tools.js';
+import { createLibrary } from './library.js';
+import { needsMediaTools, hasMediaIn, editTarget, cutoutAsked } from './media-intent.js';
 import { needsAppTools, wrapsOnlyMedia } from './app-intent.js';
-import { attachFile, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote } from './attach.js';
+import { attachFile, attachmentOf, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote } from './attach.js';
 import { createVoice } from './voice.js';
 import { inputHistory } from './input-history.js';
 import { fitToKeyboard } from './keyboard.js';
@@ -216,6 +217,7 @@ const T = {
     alreadyAbove: 'That result is already above: do not ask for it again. Answer the user now from what the results say, with their links.',
     answerNow: 'No more searches in this turn. Answer the user now from what the results above say, with their links.',
     digest: '(summary: read in full earlier in this turn)',
+    centralQuiet: 'Your Central has not answered yet. You can wait, or press Stop.',
     stalled: 'The model stopped answering. Try again: it is loaded again if it has to be.',
     cutCentral: '(cut: the connection to your Central was lost; this device answers again below)',
     toolDenied: 'Not allowed',
@@ -234,14 +236,17 @@ const T = {
     mediaDenied: 'Nothing was downloaded, so nothing was made.',
     mediaNeed: (verb, size) => `To ${verb}, ${size} has to be downloaded once.`,
     mediaNeedBtn: (verb) => `Download and ${verb}`,
-    mediaVerb: { 'image.generate': 'make the picture', 'video.animate': 'animate it', 'video.generate': 'make the video', 'audio.music': 'make the music', 'audio.sfx': 'make the sound', 'audio.speak': 'read it aloud', 'image.describe': 'look at it' },
+    mediaVerb: { 'image.generate': 'make the picture', 'video.animate': 'animate it', 'video.generate': 'make the video', 'audio.music': 'make the music', 'audio.sfx': 'make the sound', 'audio.speak': 'read it aloud', 'image.describe': 'look at it', 'image.cutout': 'take the background out' },
     mediaLooked: 'Looked at',
     madeFrom: 'Made from',
     looking: 'Looking at the picture…',
     unseen: (id, r) => `[${id}] (the picture could not be looked at${r ? `: ${r}` : ''}; if asked what it shows, say so and do not guess)`,
     onlyAttach: '(The user only sent this picture, with no text. Say in one or two sentences, in their language, what it shows. Do not call any tool.)',
-    seenChips: ['Animate it', 'Make it a watercolour', 'What is in it?'],
+    seenChips: ['Animate it', 'Take the background out', 'Make it a watercolour', 'What is in it?'],
     mediaHere: 'Made on this device. Kept in this browser.',
+    mediaHereCentral: 'Made by your Central. Kept in this browser, in the Gallery.',
+    mediaGallery: 'Gallery',
+    mediaInGallery: 'Kept in the Gallery.',
     mgTitle: { image: 'Download the picture model?', audio: 'Download the audio model?', video: 'Download the video model?', voice: 'Download the voice model?', vision: 'Download the model that looks at pictures?' },
     mgBody: 'It runs on this device: what you ask for is made here, not on a server. The model is downloaded once and kept in this browser for every Elffuss app. While it works, the chat model steps aside and comes back after.',
     mgBtn: (size) => `Download ${size} and make it`,
@@ -433,6 +438,7 @@ const T = {
     alreadyAbove: 'Ese resultado ya está arriba: no lo pidas otra vez. Responde ahora al usuario con lo que dicen los resultados, con sus enlaces.',
     answerNow: 'No quedan más búsquedas en este turno. Responde ahora al usuario con lo que dicen los resultados de arriba, con sus enlaces.',
     digest: '(resumen: se leyó entero antes en este turno)',
+    centralQuiet: 'Tu Central aún no ha contestado. Puedes esperar o pulsar Parar.',
     stalled: 'El modelo ha dejado de responder. Vuelve a intentarlo: se carga otra vez si hace falta.',
     cutCentral: '(cortado: se perdió la conexión con tu Central; este móvil responde otra vez abajo)',
     toolDenied: 'No permitido',
@@ -450,14 +456,17 @@ const T = {
     mediaDenied: 'No se ha descargado nada, así que no se ha hecho.',
     mediaNeed: (verb, size) => `Para ${verb} hace falta descargar ${size} una vez.`,
     mediaNeedBtn: (verb) => `Descargar y ${verb}`,
-    mediaVerb: { 'image.generate': 'hacer la imagen', 'video.animate': 'animarla', 'video.generate': 'hacer el vídeo', 'audio.music': 'hacer la música', 'audio.sfx': 'hacer el sonido', 'audio.speak': 'leerlo en voz alta', 'image.describe': 'mirarla' },
+    mediaVerb: { 'image.generate': 'hacer la imagen', 'video.animate': 'animarla', 'video.generate': 'hacer el vídeo', 'audio.music': 'hacer la música', 'audio.sfx': 'hacer el sonido', 'audio.speak': 'leerlo en voz alta', 'image.describe': 'mirarla', 'image.cutout': 'quitarle el fondo' },
     mediaLooked: 'Vista',
     madeFrom: 'Hecha desde',
     looking: 'Mirando la imagen…',
     unseen: (id, r) => `[${id}] (no se pudo describir la imagen${r ? `: ${r}` : ''}; si te preguntan qué muestra, dilo así y no lo inventes)`,
     onlyAttach: '(El usuario solo ha enviado esta imagen, sin texto. Di en una o dos frases, en su idioma, lo que se ve en ella. No llames a ninguna herramienta.)',
-    seenChips: ['Anímala', 'Hazla en acuarela', '¿Qué hay en ella?'],
+    seenChips: ['Anímala', 'Quítale el fondo', 'Hazla en acuarela', '¿Qué hay en ella?'],
     mediaHere: 'Hecho en este dispositivo. Guardado en este navegador.',
+    mediaHereCentral: 'Hecho por tu Central. Guardado en este navegador, en la Galería.',
+    mediaGallery: 'Galería',
+    mediaInGallery: 'Guardado en la Galería.',
     mgTitle: { image: '¿Descargar el modelo de imágenes?', audio: '¿Descargar el modelo de audio?', video: '¿Descargar el modelo de vídeo?', voice: '¿Descargar el modelo de voz?', vision: '¿Descargar el modelo que mira las imágenes?' },
     mgBody: 'Corre en este dispositivo: lo que pides se hace aquí, no en un servidor. El modelo se descarga una vez y queda en este navegador para todas las apps de Elffuss. Mientras trabaja, el modelo del chat se aparta y vuelve después.',
     mgBtn: (size) => `Descargar ${size} y hacerlo`,
@@ -556,14 +565,14 @@ let engine = null;
 // an app installed before ?link=1 existed never saw the opt-in, and on an iPhone a Home Screen app keeps its own
 // storage, apart from Safari's). ?link=0 turns it off in this browser (a flag in this origin) and ?link=1 back on;
 // both leave the address clean. Never on the public copy or a fork (mirror.js): Link's mailbox opens only to
-// elffuss.com (and the Central and link.elffuss.com). The frame is loaded only once this browser has paired (a flag in this origin,
+// elffuss.com (and the Central and link.elffuss.com), and to the test copy pre.elffuss.com, where Link stays on. The frame is loaded only once this browser has paired (a flag in this origin,
 // no secret) or when the user opens «Tu Central»: an unpaired visit fetches no Link module but the taint rules.
 const LINK_ON = 'elffuss-link-on';          // the old opt-in flag: removed when seen
 const LINK_OFF = 'elffuss-link-off';
 const LINK_FLAG = 'elffuss-link-paired';
 const LINK_OFFER_OFF = 'elffuss-link-offer-off';
 const linkOn = (() => {
-  if (mirror) return false;
+  if (mirror && !preview) return false;
   const q = new URLSearchParams(location.search).get('link');
   let off = false;
   try {
@@ -597,6 +606,7 @@ function ensureLink() {
       if (['kids', 'kids-exit', 'attention', 'status', 'pings'].includes(e.type)) kidsLinkEvent(e);
       paintWhere();
       paintLinkOffer();
+      if (e.type === 'status') appview.centralChanged();
     });
     return link;
   });
@@ -914,7 +924,7 @@ function confirmDelete(li, c) {
       }
     }
     await store.remove(c.id);
-    removeChatMedia(c.id).catch(() => {});
+    removeChatMedia(c.id).then(paintLibCounts, () => {});
     if (chat && chat.id === c.id) startNew();
     paintList();
     paintReport();
@@ -1792,6 +1802,11 @@ const media = createMediaTools({
   // with no step to show it in, it goes under the newest answer (it used to answer false, and the card then said
   // «nothing was downloaded» without anyone being asked).
   // On an iPhone or iPad tab the install screen comes first (install.js installGate): «I will install it» downloads nothing.
+  // Elffuss Link: a Central that says it makes this and has room for it makes it, and nothing is downloaded here
+  // (spec 001-suite-central-library FR-001). Never in kids mode: a child's pictures go through its own screens and the
+  // Central's kids rules (kids/kids.js). The Central's «no» in the chat's calm words (central-no.js).
+  central: () => centralHook(),
+  quietMs: () => globalThis.__chatGuards?.centralQuietMs,
   consent: async (q) => {
     // Kids mode: a child is never asked; only the parents' «Preparar» downloads (kids/kids.js prepare()).
     if (kidsAsr.allow) return true;
@@ -1803,6 +1818,20 @@ const media = createMediaTools({
     return li ? mediaGate(li, q, null) : Promise.resolve(false);
   },
 });
+
+// The Central for the media tools and for the tools open inside the page (appview.js), or null without one.
+function centralHook() {
+  const s = link?.status;
+  if (!s?.hub || document.documentElement.classList.contains('kids')) return null;
+  const flag = { 'text-to-image': 'draw', 'image-to-image': 'photo', cutout: 'cutout', 'image-to-video': 'video' };
+  const knows = (task) => !!s.hub.use_hub && !!s.hub[flag[task]];
+  return {
+    can: (task) => link.status.status === 'online' && knows(task),
+    away: (task) => link.status.status !== 'online' && knows(task),
+    run: (req, o) => link.task(req, o),
+    words: (e, l) => centralNo(e, l) || centralRefusal(e, l),
+  };
+}
 
 // Lets the model go from the graphics card, as a hidden tab does (watchHidden), and waits until it is gone.
 async function unloadLlm() {
@@ -1821,7 +1850,69 @@ async function runMedia(call, ctx) {
     const r = await media.run(call, { signal: ctx.signal, chat: chat?.id || null, lang, onProgress: ctx.progress });
     for (const k of ['prompt', 'text', 'image']) if (r.result?.[k] != null) ctx.summary[k] = r.result[k];
     return r;
-  } finally { mediaUi = null; }
+  } finally { mediaUi = null; paintLibCounts(); }
+}
+
+// ---------- Gallery and Documents (library.js) ----------
+// Everything Elffuss keeps in this browser, from the menu (and on a phone from the Apps sheet), and from the card of
+// what was just made. «Usar en el chat» puts the file above the box as an attachment of the next message.
+const lib = createLibrary({
+  dialog: $('lib'),
+  lang: () => lang,
+  use: (rec) => useInChat(rec),
+  goTo: (chatId, mediaId) => goToMedia(chatId, mediaId),
+  chatTitle: async (id) => (await store.get(id).catch(() => null))?.title || null,
+  upload: async (files) => {
+    const failed = [];
+    for (const f of files) {
+      if (!kindOf(f)) { failed.push(f.name); continue; }
+      try { await attachFile(f, { base: AI_BASE, chat: null }); } catch (e) { console.warn('[chat] upload', e); failed.push(f.name); }
+    }
+    paintLibCounts();
+    return failed;
+  },
+  ask: (text) => { closeSide(); ui.input.value = text; autosize(); ui.input.focus(); },
+  onChange: () => paintLibCounts(),
+});
+repaints.add(() => lib.repaint());
+
+/** The number of things in each tab, where an entry shows it (data-lib-count; the sheet's tabs count on their own). */
+async function paintLibCounts() {
+  const nodes = document.querySelectorAll('[data-lib-count]');
+  if (!nodes.length) return;
+  const n = await lib.counts().catch(() => null);
+  for (const node of nodes) node.textContent = n?.[node.dataset.libCount] ? String(n[node.dataset.libCount]) : '';
+}
+
+/** A kept file above the box, as an attachment of the next message; it stays where it was kept (reused). */
+async function useInChat(head) {
+  const rec = await getMedia(head?.id);
+  if (!rec) return;
+  if (pending.some((p) => p.rec?.id === rec.id)) { ui.input.focus(); return; }
+  const a = { ...attachmentOf(rec), reused: true };
+  pending.push({ file: { name: rec.name || rec.id }, rec: a, error: null });
+  closeSide();
+  paintChips();
+  autosize();
+  ui.input.focus();
+}
+
+/** The conversation a file belongs to, scrolled to where it is shown. */
+async function goToMedia(chatId, mediaId) {
+  closeSide();
+  await openChat(chatId);
+  const node = ui.thread.querySelector(`[data-media="${CSS.escape(mediaId)}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: 'center' });
+  node.classList.add('is-found');
+  setTimeout(() => node.classList.remove('is-found'), 1800);
+}
+
+function openLib(which, from) {
+  closeSide();
+  if (ui.sheet?.open) ui.sheet.close();
+  lib.open(which).catch((e) => console.warn('[chat] library', e));
+  void from;
 }
 
 // The «Crear como app» button of a page shown as code (see runTurn): builds it as app.create would, in that message.
@@ -1948,7 +2039,7 @@ function paintMediaCard(li, card, body, m, r, c) {
       body.append(f);
     }
     if (what) body.append(el('b', 'tc-title', what));
-    body.append(el('span', 'tc-line', t('mediaHere')));
+    body.append(el('span', 'tc-line', r.media.central ? t('mediaHereCentral') : t('mediaHere')));
     card.append(body);
     const acts = el('div', 'tc-actions');
     const a = el('a', 'mini-btn tc-download');
@@ -1956,6 +2047,13 @@ function paintMediaCard(li, card, body, m, r, c) {
     a.append(document.createTextNode(t('mediaDownload')));
     a.download = downloadName(r.media);
     acts.append(a);
+    // Where it is kept from now on: the Gallery, open on it (library.js).
+    const g = el('button', 'mini-btn tc-gallery');
+    g.type = 'button';
+    g.innerHTML = svg('i-image');
+    g.append(document.createTextNode(t('mediaGallery')));
+    g.addEventListener('click', () => lib.open('gallery', r.media.id));
+    acts.append(g);
     card.append(acts);
     const fig = el('figure', 'tc-media');
     fig.append(mediaElement(r.media.kind, r.media.id, what));
@@ -2538,7 +2636,9 @@ async function send(text, { typed = false, attach = [] } = {}) {
   const kept = attach.map((a) => ({ id: a.id, kind: a.kind, name: a.name, mime: a.mime, source: a.source,
     meta: { ...(a.meta || {}), ...(a.kind === 'doc' ? { pages: a.pages, chars: a.chars, truncated: a.truncated, read: a.excerpt?.length || 0 } : {}) } }));
   const context = attach.map((a) => (a.kind === 'doc' ? docContext(a, lang) : mediaContext(a, lang))).join('\n\n');
-  if (attach.length) setMediaChat(attach.map((a) => a.id), chat.id).catch(() => {});
+  // A file taken from the Gallery or Your documents (reused) stays where it was: deleting this chat does not delete it.
+  const claim = attach.filter((a) => !a.reused);
+  if (claim.length) setMediaChat(claim.map((a) => a.id), chat.id).catch(() => {});
   chat.messages.push({ role: 'user', content: text, ...(typed && text.length <= TYPED_MAX ? { typed: true } : {}),
     ...(kept.length ? { attach: kept, context } : {}) });
   await save();
@@ -2600,6 +2700,10 @@ function thinkBudget(step, voiceTurn) {
 const guard = (key, gpu, cpu = gpu) => { const g = globalThis.__chatGuards?.[key]; return g != null ? g : device.cpu ? cpu : gpu; };
 const WEB_TOOL_MS = () => guard('webToolMs', 45_000);
 const STALL_MS = () => guard('stallMs', 120_000, 300_000);
+// A step on the Central with nothing from it (no word, no reading progress) for this long says so in the message, with
+// «Parar» at hand; the watchdog above still decides when to give it up. Kiko's phone stayed silent while his Central's
+// tab was hidden and its engine waited for a frame (fixed in the engine 20c16f5; the chat still says it).
+const CENTRAL_QUIET_MS = () => guard('centralQuietMs', 15_000);
 const TURN_MS = () => guard('turnMs', 5 * 60_000, 12 * 60_000);
 
 // The visible time since a moment, hidden spells left out.
@@ -3020,15 +3124,22 @@ async function runTurn(li, mine, ctl, reason) {
           const relay = () => stepCtl.abort();
           ctl.signal.addEventListener('abort', relay, { once: true });
           let beat = Date.now(), stalled = false;
+          const quietLine = () => li.querySelector('.central-quiet');
           const dog = setInterval(() => {
             if (document.hidden) { beat = Date.now(); return; }
+            if (stepWhere === 'central' && !quietLine() && Date.now() - beat > CENTRAL_QUIET_MS()) {
+              const q = el('p', 'note central-quiet', t('centralQuiet'));
+              q.setAttribute('role', 'status');
+              li.append(q);
+            }
             if (Date.now() - beat > STALL_MS()) { stalled = true; stepCtl.abort(); }
           }, 1000);
           const pending = eng.chat(history, system, (tok) => {
             raw += tok;
             beat = Date.now();
+            quietLine()?.remove();
             if (!queued) { queued = true; requestAnimationFrame(paint); }
-          }, { signal: stepCtl.signal, ifFull, onPrefill: (done, total) => { beat = Date.now(); if (!finished && !raw) paintReading(li, done, total); } });
+          }, { signal: stepCtl.signal, ifFull, onPrefill: (done, total) => { beat = Date.now(); quietLine()?.remove(); if (!finished && !raw) paintReading(li, done, total); } });
           return untilStopped(pending, stepCtl.signal).catch((e) => {
             if (stalled && !ctl.signal.aborted && stepWhere === 'local') {
               recoverEngine(pending);
@@ -3039,7 +3150,7 @@ async function runTurn(li, mine, ctl, reason) {
               throw Object.assign(new Error('central lost'), { code: 'central-lost', cause: e });
             }
             throw e;
-          }).finally(() => { clearInterval(dog); ctl.signal.removeEventListener('abort', relay); });
+          }).finally(() => { clearInterval(dog); quietLine()?.remove(); ctl.signal.removeEventListener('abort', relay); });
         };
         let result, closed = false, tighter = 0, centralLost = null;
         let history = fit.history;
@@ -3189,6 +3300,9 @@ async function runTurn(li, mine, ctl, reason) {
       // passes an older one the user did not name (measured: «ahora de noche» after the watercolour went back to the
       // first fox), gets it put in, so edits chain.
       if (editImage && call.tool === 'image.generate' && call.args?.image !== editImage && !String(lastUser?.content || '').toLowerCase().includes(String(call.args?.image || '#').toLowerCase())) call.args = { ...(call.args || {}), image: editImage };
+      // «Quítale el fondo» is the background taken out (image.cutout), not a new picture from it: a model that calls
+      // image.generate with the picture for it gets the right tool, with the same picture.
+      if (call.tool === 'image.generate' && call.args?.image && cutoutAsked(lastUser?.content || '')) call = { ...call, tool: 'image.cutout', args: { image: call.args.image } };
       const sig = call.tool + ':' + JSON.stringify(call.args || {});
       if (sig === forcedSig && !call.forced && !nudged) {
         // The model asks for the page the chat already read for it: it is told so once, and answers from it.
@@ -3549,7 +3663,7 @@ async function addFiles(files) {
       }
       return attachFile(file, { base: AI_BASE, chat: chat?.id || null })
         .then((rec) => { p.rec = rec; }, (e) => { console.warn('[chat] attach', e); p.error = t('attFailed'); })
-        .finally(() => { paintChips(); autosize(); });
+        .finally(() => { paintChips(); autosize(); paintLibCounts(); });
     });
   }
   autosize();
@@ -3835,9 +3949,36 @@ function wire() {
         row.addEventListener('click', () => { ui.sheet.close(); openLinkSheet(); });
         body.prepend(row);
       }
+      // The Gallery and Your documents next, before the tools: on a phone this sheet is the first place looked in.
+      const shelf = document.createElement('ul');
+      shelf.className = 'app-list sheet-lib';
+      // In the page's two languages, as the rest of the sheet (it is built once).
+      const both = (cls, en, es) => {
+        const x = el('span', cls);
+        const a = el('span', null, en); a.dataset.l = 'en';
+        const b = el('span', null, es); b.dataset.l = 'es'; b.lang = 'es';
+        x.append(a, b);
+        return x;
+      };
+      for (const [which, ic, en, es] of [['gallery', 'i-image', ['Gallery', 'What Elffuss made for you'], ['Galería', 'Lo que Elffuss ha hecho para ti']],
+        ['docs', 'i-doc', ['Documents', 'What you attached, and what Elffuss wrote'], ['Documentos', 'Lo que adjuntas y lo que Elffuss escribe']]]) {
+        const li = document.createElement('li');
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'app-link tool-link sheet-lib-row';
+        b.dataset.openLib = which;
+        b.insertAdjacentHTML('afterbegin', svg(ic, 'tool-icon'));
+        b.append(both('app-name', en[0], es[0]), both('app-line', en[1], es[1]));
+        b.addEventListener('click', () => openLib(which, b));
+        li.append(b);
+        shelf.append(li);
+      }
+      body.querySelector('.sheet-central') ? body.querySelector('.sheet-central').after(shelf) : body.prepend(shelf);
     }
     ui.sheet.showModal();
   });
+  for (const b of document.querySelectorAll('.side [data-open-lib]')) b.addEventListener('click', () => openLib(b.dataset.openLib, b));
+  paintLibCounts();
   document.querySelector('[data-close-apps]')?.addEventListener('click', () => ui.sheet.close());
   $('mem-link')?.addEventListener('click', (e) => openMemory(e.currentTarget));
   document.querySelector('[data-close-mem]')?.addEventListener('click', closeMemory);
@@ -3876,7 +4017,11 @@ async function boot() {
   startTheme({ bridge, onTexts: () => { applyLang(lang); paintList(); } }).catch((e) => console.warn('[chat] theme', e));
   wire();
   // The app open inside the page is marked in the sidebar, like the open chat.
-  appview.start({ onChange: (key) => {
+  appview.start({
+    central: centralHook,
+    // What a tool made inside the page (Imagen, Vídeo), kept in the Gallery with no chat.
+    keep: (item) => putMedia({ ...item, source: 'made', chat: null }).then(paintLibCounts, (e) => console.warn('[chat] keep', e)),
+    onChange: (key) => {
     if (wide()) setSide(key ? true : sideHidden);
     for (const l of document.querySelectorAll('.app-link')) {
       let host = ''; try { host = new URL(l.href).host; } catch { /* — */ }

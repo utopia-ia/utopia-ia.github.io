@@ -25,6 +25,14 @@
 // A tool inside the frame asks this page to open its links to the chat or to another app ({ type: 'elffuss:open' },
 // elffuss-ai shared/embed.js), after this page has told it which hosts it opens ({ type: 'elffuss:embed' }); links to
 // anything else it opens in a tab itself.
+//
+// The chat's Central and Gallery, for a tool inside the frame (elffuss-ai shared/embed.js hostCentral): this page tells
+// the tool which tasks its Central makes now ({ type: 'elffuss:central', tasks, away }, again whenever that changes) and
+// runs one for it through Link ({ type: 'elffuss:task' } → 'elffuss:task.progress' … 'elffuss:task.end' |
+// 'elffuss:task.err' with the chat's own words; 'elffuss:task.abort' stops it). It goes with this device and the
+// Central's rules, as the chat's own pictures do; a tool never reaches Link. What a tool makes is kept in the Gallery
+// ({ type: 'elffuss:keep' }). Only the tools that make pictures and videos (CENTRAL_HOSTS), only from their own frame
+// and origin, and everything checked here before it goes on.
 import { mirror } from './mirror.js';
 
 const APPS = {
@@ -36,6 +44,12 @@ const APPS = {
   'claw.elffuss.com': { key: 'claw', name: { en: 'Claw', es: 'Claw' }, color: 'var(--ef-claw)' },
   'braid.elffuss.com': { key: 'braid', name: { en: 'Braid', es: 'Braid' }, color: 'var(--ef-braid)' },
 };
+// The tools that may ask for the Central and keep what they make in the Gallery, and what each may ask for.
+const CENTRAL_HOSTS = { 'image.elffuss.com': ['text-to-image'], 'video.elffuss.com': ['image-to-video'] };
+const MOVES = ['dolly-in', 'orbit', 'swing', 'zoom-pan', 'vertigo'];
+const KEEP_MIME = { image: ['image/png', 'image/jpeg', 'image/webp'], video: ['video/mp4', 'video/webm'], audio: ['audio/wav', 'audio/mpeg', 'audio/ogg', 'audio/webm'] };
+const KEEP_MAX = 64 * 1024 * 1024;
+let host = { central: () => null, keep: null };
 const BY_KEY = Object.fromEntries(Object.entries(APPS).map(([host, a]) => [a.key, { ...a, host }]));
 // What the apps ask the browser for: the microphone and the screen's sound (Translator, Copilot), the camera, the
 // clipboard, full screen (a video), sound that starts on its own, keeping the screen on, and the share sheet (how a
@@ -140,11 +154,67 @@ function card(app, url) {
 }
 function paintCards() { for (const e of loaded.values()) e.box?._paint?.(); }
 
-// Tells a frame which hosts this page opens in place (the tool then routes its links here, see above).
+// Tells a frame which hosts this page opens in place (the tool then routes its links here, see above), and a tool that
+// may use the Central what it makes now.
 function tell(entry) {
   const app = Object.values(BY_KEY).find((a) => loaded.get(a.key) === entry);
   if (!app || !entry.frame?.contentWindow) return;
   try { entry.frame.contentWindow.postMessage({ type: 'elffuss:embed', hosts: Object.keys(APPS) }, `https://${app.host}`); } catch { /* — */ }
+  tellCentral(app, entry);
+}
+function tellCentral(app, entry) {
+  const may = CENTRAL_HOSTS[app.host];
+  if (!may || !entry.frame?.contentWindow) return;
+  const c = host.central();
+  const tasks = c ? may.filter((t) => c.can(t)) : [];
+  const away = c ? may.filter((t) => !c.can(t) && c.away?.(t)) : [];
+  try { entry.frame.contentWindow.postMessage({ type: 'elffuss:central', tasks, away }, `https://${app.host}`); } catch { /* — */ }
+}
+/** The Central changed (connected, gone, what it makes): the tools open here are told. */
+export function centralChanged() {
+  for (const app of Object.values(BY_KEY)) { const e = loaded.get(app.key); if (e?.frame) tellCentral(app, e); }
+}
+
+// A task a tool asks of the Central, checked here (Link and the Central check it again).
+const running = new Map();     // `${key}:${rid}` → AbortController
+function centralTask(app, entry, d) {
+  const reply = (m, transfer = []) => { try { entry.frame.contentWindow.postMessage({ ...m, rid: d.rid }, `https://${app.host}`, transfer); } catch { /* the frame is gone */ } };
+  const c = host.central();
+  const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
+  const no = (code) => reply({ type: 'elffuss:task.err', code, words: c?.words?.({ code }, lang) || '' });
+  if (!Number.isSafeInteger(d.rid) || running.has(`${app.key}:${d.rid}`)) return;
+  if (!(CENTRAL_HOSTS[app.host] || []).includes(d.task) || !c?.can(d.task)) return no('unavailable');
+  const req = { task: d.task };
+  if (d.task === 'text-to-image') {
+    const prompt = typeof d.prompt === 'string' ? d.prompt.replace(/\s+/g, ' ').trim().slice(0, 1000) : '';
+    if (!prompt) return no('policy');
+    req.prompt = prompt;
+  }
+  if (Number.isInteger(d.seed) && d.seed >= 0 && d.seed <= 0xffffffff) req.seed = d.seed;
+  if (d.task === 'image-to-video') {
+    if (!(d.image instanceof ArrayBuffer) || d.image.byteLength > 2 * 1024 * 1024 || !['image/jpeg', 'image/png'].includes(d.mime)) return no('photo');
+    req.image = d.image; req.mime = d.mime;
+    if (MOVES.includes(d.move)) req.move = d.move;
+  }
+  const ctl = new AbortController();
+  const id = `${app.key}:${d.rid}`;
+  running.set(id, ctl);
+  c.run(req, { signal: ctl.signal, onProgress: (p) => reply({ type: 'elffuss:task.progress', step: p.step | 0, steps: p.steps | 0 }) })
+    .then((r) => {
+      const bytes = r?.bytes ?? r?.png;
+      if (!(bytes instanceof ArrayBuffer)) return no('failed');
+      reply({ type: 'elffuss:task.end', bytes, mime: r.mime, width: r.width | 0, height: r.height | 0 }, [bytes]);
+    }, (e) => { if (!ctl.signal.aborted) reply({ type: 'elffuss:task.err', code: String(e?.code || 'failed'), words: c.words?.(e, lang) || '' }); })
+    .finally(() => running.delete(id));
+}
+
+// What a tool made, kept in the Gallery with the chat's other things (no chat: it was made in the tool).
+function keep(d) {
+  if (!host.keep || !(d.bytes instanceof ArrayBuffer) || d.bytes.byteLength > KEEP_MAX || !KEEP_MIME[d.kind]?.includes(d.mime)) return;
+  const m = d.meta && typeof d.meta === 'object' ? d.meta : {};
+  const num = (v) => (Number.isFinite(v) && v >= 0 && v < 1e7 ? v : undefined);
+  const meta = { width: num(m.width), height: num(m.height), seconds: num(m.seconds), seed: num(m.seed), ...(typeof m.prompt === 'string' ? { prompt: m.prompt.slice(0, 1000) } : {}), ...(m.central === true ? { central: true } : {}) };
+  host.keep({ kind: d.kind, mime: d.mime, blob: new Blob([d.bytes], { type: d.mime }), name: typeof d.name === 'string' ? d.name.slice(0, 120) : '', meta });
 }
 
 function show(key, url) {
@@ -240,6 +310,11 @@ function onMessage(e) {
   if (e.origin !== `https://${BY_KEY[key].host}`) return;
   const d = e.data;
   if (d?.type === 'elffuss:hello') { tell(x); return; }
+  if (CENTRAL_HOSTS[BY_KEY[key].host]) {
+    if (d?.type === 'elffuss:task') { centralTask(BY_KEY[key], x, d); return; }
+    if (d?.type === 'elffuss:task.abort') { running.get(`${key}:${d.rid}`)?.abort(); return; }
+    if (d?.type === 'elffuss:keep') { keep(d); return; }
+  }
   if (d?.type !== 'elffuss:open' || typeof d.href !== 'string') return;
   let url;
   try { url = new URL(d.href); } catch { return; }
@@ -251,8 +326,10 @@ function onMessage(e) {
   if (!open(url.href)) window.open(url.href, '_blank', 'noopener');
 }
 
-export function start({ onChange } = {}) {
+export function start({ onChange, central, keep: keepIt } = {}) {
   if (onChange) onShow = onChange;
+  if (central) host.central = central;
+  if (keepIt) host.keep = keepIt;
   addEventListener('popstate', fromHash);
   addEventListener('message', onMessage);
   const key = mirror ? null : linked();

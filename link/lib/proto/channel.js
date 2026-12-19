@@ -15,7 +15,7 @@
 import { LinkError } from '../core/bytes.js';
 import { channelCiphers } from '../core/session.js';
 import { ByteBudget, Reassembler, fragment } from '../core/framing.js';
-import { validate } from './schemas.js';
+import { checkRole, validate } from './schemas.js';
 import { dec, enc } from './common.js';
 
 const JSON_TYPE = 1;
@@ -33,11 +33,13 @@ export class SecureChannel {
    * @param o.role      'S' (satellite) or 'H' (hub): what we are; we accept the other side's messages
    * @param o.onMessage (ch, msg) => void
    * @param o.onClose   (code) => void   called once, on violation, AEAD failure or transport close
+   * @param o.peerRole  on the hub: the satellite's role ('device'); its words are checked against ROLE_WORDS
    */
-  static async create({ session, dcs, role, onMessage, onClose, maxDcMessage = 64 * 1024 }) {
+  static async create({ session, dcs, role, onMessage, onClose, maxDcMessage = 64 * 1024, peerRole = null }) {
     const c = new SecureChannel();
     c.role = role;
     c.peer = role === 'S' ? 'H' : 'S';
+    c.peerRole = peerRole;
     c.ciphers = await channelCiphers(session);
     c.dcs = dcs;
     c.onMessage = onMessage;
@@ -70,6 +72,7 @@ export class SecureChannel {
         const done = this.reasm[ch].push(pt);
         if (!done) return;
         const m = validate(ch, this.peer, dec(done.payload));
+        if (this.peerRole) checkRole(ch, this.peerRole, m);
         this.onMessage(ch, m);
       } catch (e) {
         this.shut(e?.code === 'decrypt' ? 'aead' : 'protocol', e);

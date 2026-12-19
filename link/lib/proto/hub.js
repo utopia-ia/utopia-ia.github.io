@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 //
-// The Central (hub) side of elffuss-link/v1, F1: pairing window (§5.2, §14.1),
+// The Central (hub) side of elffuss-link/v1 and v2 (SECURITY.md §15), F1: pairing window (§5.2, §14.1),
 // pairing handshake and approval (§5.4-§5.6), device records (§5.8, §14.3),
 // reconnection with the two-phase ratchet and clone evidence (§6.2-§6.5,
 // §14.4, §14.5), rendezvous ids (§6.6), the RPC enforcement point for remote
@@ -16,10 +16,13 @@
 // proto/kids.js in the RPC path for devices of a `child` profile.
 
 import { LinkError, b64url, b64urlDecode, base32 } from '../core/bytes.js';
-import { sha256 } from '../core/primitives.js';
+import { randomBytes, sha256 } from '../core/primitives.js';
 import { createProfileKeys, newKek, newProfileRecord, rotateProfileKeys } from '../core/profile-keys.js';
 import { defaultKidsPolicy, issuePolicy, makeExitVerifier, newPolicySigner, signPolicy } from '../core/policy.js';
 import { KidsGuard } from './kids.js';
+import { KIDS_WHATS, KidsLog } from './kids-log.js';
+import { SecLog, legacyFact, oldLine } from './seclog.js';
+import { Gateway } from './gateway.js';
 import { kidsImagePrompt, kidsPhotoPrompt } from './kids-prompts.js';
 import { photoShape } from './photo.js';
 import { importPsk } from '../core/noise.js';
@@ -34,8 +37,8 @@ import { checkCompact } from './sdp.js';
 import { pairingWhere, verdict } from './near.js';
 import { Scheduler, BusyError } from './scheduler.js';
 import {
-  APP_VER, COOLDOWN_S, PAIR_ROTATE_S, PAIR_WINDOW_S, PING_MISSES, PING_MS, RECORD_DAYS, SUITE,
-  cleanName, dec, enc, fingerprintWords, hex, nowS, randomId, utcDayOf,
+  APP_VER, COOLDOWN_S, PAIR_ROTATE_S, PAIR_WINDOW_S, PING_MISSES, PING_MS, PROTO_MAX, PROTO_V2_FROM, QUOTA_MEDIA_FROM, RECORD_DAYS, SUITE,
+  appVerAtLeast, cleanName, dec, enc, fingerprintWords, hex, nowS, randomId, utcDayOf,
 } from './common.js';
 import { MAX_RESULT, PHOTO_TASKS } from './schemas.js';
 
@@ -43,6 +46,10 @@ const PAIR_TTL_S = 130;
 const OFFER_TTL_MS = 3 * 60_000; // the device holder has three minutes to answer a profile offer
 const PART_BYTES = 192 * 1024; // a picture travels in parts of this size (base64 in one rpc message ≤ 256 KiB)
 const MAX_PICTURE = 8 * 1024 * 1024;
+// Limits (spec 001). Text answers `quota`, which every frame knows in llm.err; a picture answers `quota` only to a frame
+// that knows it in task.err (app_ver ≥ QUOTA_MEDIA_FROM) and `busy` to older ones (plan §Deployment, step 3).
+const QUOTA_TEXT = 'Has pedido mucho a tu Central en poco tiempo. Espera un rato.';
+const QUOTA_MEDIA = 'Tu Central está ocupada.';
 const UNAVAILABLE = {
   'text-to-image': 'Tu Central no puede dibujar ahora.',
   'image-to-image': 'Tu Central no puede convertir fotos en dibujos ahora.',
@@ -53,6 +60,21 @@ const SUPERSEDE_GRACE_MS = 2000;
 const STUN = [{ urls: 'stun:stun.elffuss.com:3478' }];
 
 const deviceIdOf = async (pub) => base32(await sha256(pub));
+/** The apps a child's device may use: the main app, and its preview for tests on real phones (pages/link/frame.js). */
+const KIDS_APPS = new Set(['elffuss.com', 'pre.elffuss.com']);
+/** Sessions in which an enrolled device could not be offered v2 before the owner is told (SECURITY.md §15.4 point 3). */
+export const PROTO_MISSES = 3;
+
+/** A copy of `xs` in uniformly random order (Fisher-Yates over crypto randomness). */
+function shuffled(xs) {
+  const a = [...xs];
+  for (let i = a.length - 1; i > 0; i--) {
+    const r = randomBytes(4);
+    const j = (((r[0] << 24) | (r[1] << 16) | (r[2] << 8) | r[3]) >>> 0) % (i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 export class Hub {
   /**
@@ -81,7 +103,8 @@ export class Hub {
     h.idmap = new Map(); // rv id hex -> { device_id, day } | { pairing: sidhex }
     h.convs = new Map(); // rcorr -> conversation state
     h.replay = new ReplayCache();
-    h.scheduler = new Scheduler();
+    // people first, devices second, weighted by the priority the owner set (spec 001 FR-018)
+    h.scheduler = new Scheduler({ weightOf: (p) => h.gateway?.weightOf(p) ?? 2, textFirst: () => h.gateway?.textFirst !== false });
     h.offers = new Map(); // offer id -> { devId, profileId, resolve, reject, timer }
     h.win = { state: 'idle' };
     h.msg2Fail = 0;
@@ -108,9 +131,12 @@ export class Hub {
     this.hubId = await sha256(me.static.publicKey);
     this.words = await fingerprintWords(me.static.publicKey);
     for (const d of (await this.state.get('devices')) ?? []) this.devices.set(d.device_id, d);
+    // Devices paired before 2026-12-07 held `compute.media` only in a child profile: every one may ask for pictures now.
+    let widened = false;
+    for (const d of this.devices.values()) if (d.scopes && !d.scopes['compute.media']) (d.scopes['compute.media'] = true), (widened = true);
+    if (widened) await this.state.put('devices', [...this.devices.values()]);
     this.meta = (await this.state.get('meta')) ?? { failures: 0, cooldownUntil: 0, name: this.name };
     if (this.meta.name) this.name = this.meta.name;
-    this.audit = (await this.state.get('audit')) ?? [];
     this.owner = (await this.state.get('owner')) ?? null;
     // F4/F5: the keys DB wrap key and the policy signing key; profiles, the owner one implicit since F1.
     if (!me.kek || !me.policySign) {
@@ -122,6 +148,28 @@ export class Hub {
     this.profiles = new Map(((await this.state.get('profiles')) ?? []).map((p) => [p.profile_id, p]));
     if (!this.profiles.has(this.ownerProfileId)) this.profiles.set(this.ownerProfileId, newProfileRecord({ kind: 'owner', name: 'Principal', now: this.now(), profile_id: this.ownerProfileId }));
     this.policyCache = new Map();
+    // Spec 001: the security log (facts, never use) and, apart, a child's activity under the child's policy. The old
+    // `audit` list is migrated on the first load: its kids lines move to the kids log, the rest become facts or go.
+    this.seclog = new SecLog({ state: this.state, now: () => this.now(), onChange: () => this.emit({ type: 'seclog' }) });
+    this.kidsLog = new KidsLog({
+      state: this.state, now: () => this.now(), viewOf: (p) => this.policyOf(p)?.activity_view ?? null,
+      onChange: (entry) => this.emit({ type: 'kids-activity', entry }),
+    });
+    await this.seclog.load({ profileOf: (id) => this.devices.get(id)?.profile_id ?? null, takeRest: (rest) => this.kidsLog.load({ moved: rest }) });
+    if (!this.kidsLog.loaded) await this.kidsLog.load();
+    // Limits (spec 001 plan §Limits): counted in memory. Only the owner's choices are stored (levels, «Solo avisar» or
+    // «Aplicar», priorities, the schedule for the others, pauses); the one fact is the machine-rate one. Without a
+    // choice, «Solo avisar» runs for the first 7 days from the day this code first ran, then «Aplicar».
+    const limits = (await this.state.get('limits')) ?? {};
+    this.gateway = new Gateway({
+      now: () => this.now(), settings: limits,
+      onRate: (who) => this.seclog.record({
+        kind: 'limit.rate', actor: { t: 'device', device: who.device, profile: who.profile }, about: who.profile,
+        outcome: this.gateway.mode === 'enforce' ? 'limited' : 'seen',
+      }),
+    });
+    this.gateway.scheduler = this.scheduler;
+    if (!Number.isSafeInteger(limits.observeFrom)) await this.state.put('limits', this.gateway.settings());
     this.kidsFilterSha = this.kidsFilterList ? b64url(await sha256(this.kidsFilterList)) : null;
     this.kids = new KidsGuard({ state: this.state, now: () => this.now(), filterList: this.kidsFilterList, pictureList: this.kidsPictureList, log: ({ what, ...rest }) => this.log(what, rest) });
   }
@@ -131,24 +179,113 @@ export class Hub {
     this.emit({ type: 'devices', devices: this.list() });
   }
 
+  /**
+   * The hub's log calls, by their names of before. A child's activity goes to the kids log; the rest becomes a fact of
+   * the security log (proto/seclog.js `legacyFact`) or nothing: a device's connection is its use, and `extra` crosses
+   * only as closed values (no note, no name).
+   */
   async log(what, extra = {}) {
-    const at = this.now();
-    // A child's pictures fold into one line per device, profile and local day, with a count `n`, moved to the top as it
-    // grows. Since the chat draws a picture for every answer (2026-12-01), one line each would push pairings, revokes
-    // and «Posible intermediario» out of the last 500 within days.
-    const day = (ms) => new Date(ms).toLocaleDateString('sv');
-    const i = what === 'kids-picture'
-      ? this.audit.findIndex((a) => a.what === what && a.device === extra.device && a.profile === extra.profile && day(a.at) === day(at))
-      : -1;
-    if (i >= 0) {
-      const [prev] = this.audit.splice(i, 1);
-      this.audit.unshift({ ...prev, at, n: (prev.n ?? 1) + 1 });
-    } else {
-      this.audit.unshift({ at, what, ...extra });
-      this.audit.length = Math.min(this.audit.length, 500);
+    if (KIDS_WHATS.includes(what)) return void (await this.kidsLog.add({ what, ...extra }));
+    const input = legacyFact(what, extra, { profileOf: (id) => this.devices.get(id)?.profile_id ?? null });
+    if (input) await this.seclog.record(input);
+  }
+
+  /** Who a device is for the limits: its group by its profile's kind. */
+  whoOf(d) {
+    const kind = this.profiles.get(d.profile_id)?.kind;
+    return { device: d.device_id, profile: d.profile_id ?? null, group: kind === 'owner' ? 'owner' : kind === 'child' ? 'kids' : 'adults' };
+  }
+
+  /** When a device was last seen, by local day: the hour of a turn is that person's use. */
+  seen(d) {
+    const t = new Date(this.now());
+    d.last_seen = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+  }
+
+  /** The owner chose a level for a group (Seguridad → Límites); passkey first. */
+  async setLimitLevels(levels, { uv = false } = {}) {
+    return this.setLimits({ levels }, { uv });
+  }
+
+  /**
+   * The owner's choices for the limits (Seguridad → Límites y prioridades), passkey first: `levels` per group, `mode`
+   * ('observe' «Solo avisar» | 'enforce' «Aplicar» | 'auto'), `priorities` { profile_id: 'alta' | 'normal' | 'baja' },
+   * `schedule` for the others ({ from, to } or null) and `textFirst`. One line in the log for the limits, one for the
+   * priorities when they changed.
+   */
+  async setLimits(patch = {}, { uv = false } = {}) {
+    if (this.owner && !uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
+    const g = this.gateway;
+    const rest = () => JSON.stringify([g.levels, g.chosen, g.schedule, g.textFirst]);
+    const before = [rest(), JSON.stringify(g.priorities)];
+    if (patch.levels) g.setLevels(patch.levels);
+    if (Object.hasOwn(patch, 'mode')) g.setMode(patch.mode);
+    if (patch.priorities) g.setPriorities(Object.fromEntries(Object.entries(patch.priorities).filter(([id]) => this.profiles.has(id))));
+    if (Object.hasOwn(patch, 'schedule')) g.setSchedule(patch.schedule);
+    if (Object.hasOwn(patch, 'textFirst')) g.textFirst = patch.textFirst !== false;
+    await this.state.put('limits', g.settings());
+    // a line only for what changed: saving the sheet as it was says nothing
+    if (rest() !== before[0]) await this.seclog.record({ kind: 'limits.changed', actor: { t: 'owner' }, about: null, outcome: 'allowed' });
+    if (JSON.stringify(g.priorities) !== before[1]) await this.seclog.record({ kind: 'priority.changed', actor: { t: 'owner' }, about: null, outcome: 'allowed' });
+    this.emit({ type: 'limits' });
+  }
+
+  /**
+   * «Pausar 1 h» a device or a person ({ device } or { profile }): what it has queued or running stops, and its requests
+   * get `busy` until then. The owner's choice: it applies in «Solo avisar» too. One line says who paused whom.
+   */
+  async pause(target) {
+    const t = target.device ? { t: 'device', id: target.device } : { t: 'profile', id: target.profile };
+    if (t.t === 'device' ? !this.devices.has(t.id) : !this.profiles.has(t.id) || t.id === this.ownerProfileId) throw new LinkError('not-found', 'No está en la Central');
+    const until = this.gateway.pause(t);
+    await this.state.put('limits', this.gateway.settings());
+    const stop = new BusyError();
+    for (const d of this.devices.values()) if (t.t === 'device' ? d.device_id === t.id : d.profile_id === t.id) this.scheduler.abortDevice(d.device_id, stop);
+    await this.seclog.record({ kind: 'pause.set', actor: { t: 'owner' }, about: null, target: t.t === 'device' ? { t: 'device', device: t.id } : { t: 'profile', profile: t.id }, outcome: 'allowed' });
+    this.emit({ type: 'limits' });
+    return until;
+  }
+
+  /** «Reanudar»: the pause ends now. Passkey first, as reactivating a device: a child at the Central cannot lift its own. */
+  async unpause(target, { uv = false } = {}) {
+    if (this.owner && !uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
+    const t = target.device ? { t: 'device', id: target.device } : { t: 'profile', id: target.profile };
+    if (!this.gateway.unpause(t)) return false;
+    await this.state.put('limits', this.gateway.settings());
+    await this.seclog.record({ kind: 'pause.lifted', actor: { t: 'owner' }, about: null, target: t.t === 'device' ? { t: 'device', device: t.id } : { t: 'profile', profile: t.id }, outcome: 'allowed' });
+    this.emit({ type: 'limits' });
+    return true;
+  }
+
+  /** The machine's pressure as the page reads it (status.js): at 'critical' («Al límite») no new remote pictures. */
+  setLoad(state) {
+    this.gateway.setLoad(state);
+  }
+
+  /**
+   * A refusal of the gateway in the words the device knows (FR-019). Text: `quota` with the time to come back. Pictures:
+   * `quota` only to frames that know it in task.err (app_ver ≥ QUOTA_MEDIA_FROM), `busy` to the others. A pause is
+   * `busy` with its end, the schedule for the others is `schedule` with the time it opens; a full queue and the load
+   * rule are `busy`.
+   */
+  limitErr(sess, kind, v) {
+    const until = v.resume ? ` hasta las ${v.resume}` : '';
+    const resume = v.resume ? { resume: v.resume } : {};
+    switch (v.code) {
+      case 'pause': return ['busy', `Tu Central te ha puesto en pausa${until}.`, resume];
+      case 'schedule': return ['schedule', `Tu Central no atiende ahora. Vuelve a las ${v.resume}.`, resume];
+      case 'rate':
+      case 'quota': {
+        if (kind === 'media' && !appVerAtLeast(sess.appVer, QUOTA_MEDIA_FROM)) return ['busy', QUOTA_MEDIA, {}];
+        return v.code === 'rate' ? ['quota', QUOTA_TEXT, {}] : ['quota', `Has llegado al límite de tu Central${until}.`, resume];
+      }
+      default: return ['busy', QUOTA_MEDIA, {}];
     }
-    await this.state.put('audit', this.audit);
-    this.emit({ type: 'audit', entry: this.audit[0] });
+  }
+
+  /** The security log and the kids log in the line shape of before ({ at, what, device, profile, … }), newest first. */
+  get audit() {
+    return [...this.seclog.lines.map(oldLine), ...this.kidsLog.lines].sort((a, b) => b.at - a.at);
   }
 
   async setName(name) {
@@ -175,7 +312,7 @@ export class Hub {
   async start() {
     await this.connectRv();
     this.pingTimer = setInterval(() => this.pingAll(), PING_MS);
-    this.dayTimer = setInterval(() => this.resubscribe().catch(() => {}), 60_000);
+    this.dayTimer = setInterval(() => this.resubscribe({ enroll: true }).catch(() => {}), 60_000);
   }
 
   async connectRv() {
@@ -185,47 +322,167 @@ export class Hub {
     this.rv.onClose = () => {
       if (this.stopped) return;
       this.idmap.clear();
-      setTimeout(() => this.connectRv().catch(() => {}), 1000);
+      // 1 s, then twice as long each time up to 30 s, until a socket holds (a refused retry counts against the mailbox's
+      // limits too: a fixed second kept the Central out, 2026-12-06)
+      this.rvBackoff = Math.min(30_000, (this.rvBackoff || 500) * 2);
+      setTimeout(() => this.connectRv().catch(() => {}), this.rvBackoff);
     };
     await this.rv.open();
-    await this.resubscribe();
+    await this.resubscribe({ enroll: true });
+    // the wait starts again at 1 s once a socket has held for a minute
+    const rv = this.rv;
+    const held = setTimeout(() => this.rv === rv && !rv.closed && (this.rvBackoff = 0), 60_000);
+    held.unref?.();
     if (this.win.state === 'open') for (const c of this.win.codes.values()) if (!c.killed) await this.rv.sub(c.tokSid, { pairing: true }).catch(() => {});
   }
 
-  /** Subscribe today and tomorrow (and yesterday for 10 minutes after midnight) for every live device (§6.6). */
-  async resubscribe() {
-    if (!this.rv || this.rv.closed) return;
+  /** The days a device's ids are listened on: today and tomorrow, and yesterday for 10 minutes after midnight (§6.6). */
+  subDays() {
     const now = this.now();
     const today = utcDayOf(now);
     const days = [today, today + 1];
     if (now - today * 86_400_000 < 10 * 60_000) days.push(today - 1);
+    return days;
+  }
+
+  /**
+   * Subscribe every live device's ids for subDays(). Serialized: the minute timer, a pairing, a lock and a revoke each
+   * see the result of the one before, so one pass can never unsubscribe ids that another just added. `enroll`: only
+   * the passes that do not follow a session (the minute timer, a new socket) may start listening on a device's v2 ids
+   * (enrollV2).
+   */
+  resubscribe({ enroll = false } = {}) {
+    const run = (this.subQueue ?? Promise.resolve()).then(() => this.resubscribeNow({ enroll }));
+    this.subQueue = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Start listening on the v2 ids of every device that has shown an app able to move (v2_capable) and is not listened
+   * on in v2 yet: in the first enrolling pass of each UTC day only, when every device subscribes a new day anyway.
+   * A SUB for new ids right after a session would tell the untrusted mailbox which ids are v2, and it could refuse
+   * exactly those for good while v1 kept working (review of dd10b0b, v2-handshakes-001). Here they arrive in a batch
+   * with every device's next day, in random order, so refusing them means refusing v1 ids too.
+   */
+  async enrollV2(now) {
+    const today = utcDayOf(now);
+    if (today <= (this.meta.v2_enroll_day ?? -1)) return;
+    let changed = false;
+    for (const d of this.devices.values()) {
+      if (d.v2_capable && !d.v2_listen && (d.min_version ?? 1) < 2) {
+        d.v2_listen = true;
+        changed = true;
+      }
+    }
+    if (changed) await this.saveDevices();
+    this.meta.v2_enroll_day = today;
+    await this.state.put('meta', this.meta);
+  }
+
+  async resubscribeNow({ enroll = false } = {}) {
+    if (!this.rv || this.rv.closed) return;
+    const now = this.now();
+    if (enroll) await this.enrollV2(now);
+    const days = this.subDays();
     const want = new Map();
     for (const d of this.devices.values()) {
       if (d.expires_at < now) continue;
-      for (const day of days) {
-        const tok = await rvToken(this.me.kSub, b32bytes(d), day);
-        const id = await mailboxId(tok);
-        want.set(hex(id), { device_id: d.device_id, day, tok, id });
+      for (const version of this.versionsOf(d)) {
+        for (const day of days) {
+          const tok = await rvToken(this.me.kSub, b32bytes(d), day, version);
+          const id = await mailboxId(tok);
+          want.set(hex(id), { device_id: d.device_id, day, tok, id, version, ok: false });
+        }
       }
     }
     for (const [h, v] of this.idmap) if (!v.pairing && !want.has(h)) {
       this.rv.unsub(v.id);
       this.idmap.delete(h);
     }
-    for (const [h, v] of want) if (!this.idmap.has(h)) {
-      this.idmap.set(h, v);
-      await this.rv.sub(v.tok).catch((e) => this.log('rv-sub', { code: e.code }));
+    this.subRefused ??= new Set();
+    for (const h of this.subRefused) if (!want.has(h)) this.subRefused.delete(h);
+    let fresh = null;
+    // New ids in random order: the order must not say which are v1 and which v2 (the mailbox sees only opaque ids).
+    for (const [h, v] of shuffled([...want].filter(([x]) => !this.idmap.has(x)))) {
+      this.idmap.set(h, v); // routes what arrives while the SUB is in flight
+      try {
+        await withTimeout(this.rv.sub(v.tok), 15_000, 'timeout');
+        v.ok = true; // SUB_OK: the mailbox delivers this id to us
+        this.subRefused.delete(h);
+      } catch (e) {
+        // Refused (limit, conflict), timed out or the socket went: forget it so the next pass asks again.
+        if (this.idmap.get(h) === v) this.idmap.delete(h);
+        if (!this.subRefused.has(h)) {
+          this.subRefused.add(h);
+          fresh = { code: e.code, n: (fresh?.n ?? 0) + 1 };
+        }
+      }
     }
+    // One line per pass, and only for ids not reported before: the mailbox is untrusted and must not be able to push
+    // the evidence out of the audit log.
+    if (fresh) await this.log('rv-sub', fresh);
   }
 
-  async rvIdsFor(d) {
+  /** True when every id the hub should hold for (device, version) today is confirmed by the mailbox (SUB_OK). */
+  async listening(d, version) {
+    for (const day of this.subDays()) {
+      const id = await mailboxId(await rvToken(this.me.kSub, b32bytes(d), day, version));
+      if (!this.idmap.get(hex(id))?.ok) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The mailbox namespaces the hub listens on for a device (SECURITY.md §15.4): v1 only until it is enrolled in v2
+   * (v2_listen) or has been offered v2, both until its first v2 session, then v2 only. A v1 frame for a device locked
+   * to v2 never even reaches the hub.
+   */
+  versionsOf(d) {
+    if ((d.min_version ?? 1) >= 2) return [2];
+    return (d.offered_version ?? 1) >= 2 || d.v2_listen ? [1, 2] : [1];
+  }
+
+  async rvIdsFor(d, version = 1) {
     // From yesterday at the earliest (the 10 minutes after midnight still use it): with the end renewed on every
     // session, counting from the pairing day would outgrow the 200-id cap.
     const from = Math.max(utcDayOf(d.paired_at), utcDayOf(this.now()) - 1);
     const to = utcDayOf(d.expires_at);
     const ids = [];
-    for (let day = from; day <= to && ids.length < 200; day++) ids.push(b64url(await mailboxId(await rvToken(this.me.kSub, b32bytes(d), day))));
+    for (let day = from; day <= to && ids.length < 200; day++) ids.push(b64url(await mailboxId(await rvToken(this.me.kSub, b32bytes(d), day, version))));
     return { rv_ids: ids, from_day: from, expires_at: d.expires_at };
+  }
+
+  /**
+   * Announce v2 to a satellite that can read the word (authenticated app_ver >= PROTO_V2_FROM; SECURITY.md §15.4).
+   * The phone moves to the v2 ids for good, so `proto` goes out only once the mailbox has confirmed (SUB_OK) every v2
+   * id the hub listens on today. This never subscribes anything itself: a device is listened on in v2 from its
+   * pairing (a new device, ids in one shuffled pass) or from the next day's enrolling pass (enrollV2). A session in
+   * which an enrolled device cannot be offered v2 counts; at PROTO_MISSES the owner is told (`proto-blocked`), because
+   * an untrusted mailbox that refuses on purpose must not keep a device classical in silence. Re-sent on every
+   * session, like rv.ids.
+   */
+  async offerV2(d, channel, appVer) {
+    if (!appVerAtLeast(appVer, PROTO_V2_FROM)) return false;
+    if (!d.v2_capable) {
+      d.v2_capable = true;
+      await this.saveDevices();
+    }
+    if (!this.versionsOf(d).includes(2)) return false; // not enrolled yet: the next day's pass does it
+    if (!(await this.listening(d, 2))) {
+      d.v2_misses = (d.v2_misses ?? 0) + 1;
+      await this.saveDevices();
+      if (d.v2_misses === PROTO_MISSES) await this.log('proto-blocked', { device: d.device_id });
+      return false;
+    }
+    const first = (d.offered_version ?? 1) < PROTO_MAX;
+    if (first || d.v2_misses) {
+      d.offered_version = PROTO_MAX;
+      delete d.v2_misses;
+      await this.saveDevices();
+    }
+    if (first) await this.log('proto-offered', { device: d.device_id, max: PROTO_MAX });
+    await channel.send('ctl', { t: 'proto', max: PROTO_MAX, ...(await this.rvIdsFor(d, 2)) });
+    return true;
   }
 
   async onDeliver(id, rcorr, frame) {
@@ -364,6 +621,7 @@ export class Hub {
         platform: cleanName(p.platform, '?'),
         app: cleanName(p.app, 'elffuss.com'),
         installed: p.installed === true,
+        app_ver: typeof p.app_ver === 'string' ? p.app_ver.slice(0, 32) : '',
         words: await fingerprintWords(rs),
       };
       // Any network (owner's decision, 2026-11-28; SECURITY.md §12): our STUN as well, so a phone on the other
@@ -397,6 +655,7 @@ export class Hub {
       session: conv.session,
       dcs: peer.channels,
       role: 'H',
+      peerRole: 'device',
       onMessage: (ch, m) => {
         if (m.t === 'hello') gotHello(m);
         else if (m.t === 'pair.ok') satOk.resolve(true);
@@ -462,7 +721,7 @@ export class Hub {
       fp: info.words.join(' · '),
       platform: info.platform,
       app: info.app,
-      scopes: { 'compute.llm': true },
+      scopes: { 'compute.llm': true, 'compute.media': true },
       paired_near: w.where === 'near',
       paired_at: now,
       expires_at: now + RECORD_DAYS * 86_400_000,
@@ -471,23 +730,37 @@ export class Hub {
       caps_reported: { installed: info.installed },
       tools_auto: false,
       local: false,
-      min_version: 1,
+      // A re-pairing never takes a device back (review of dd10b0b): the same device_id is the same static key, so it
+      // keeps its lock and its v2 state, and the phone keeps min_ver and its v2 ids too (sat.js pair()).
+      min_version: Math.max(1, old?.min_version ?? 1),
     };
+    const capable = appVerAtLeast(info.app_ver, PROTO_V2_FROM);
+    if (capable || old?.v2_capable) d.v2_capable = true;
+    if (old?.offered_version) d.offered_version = old.offered_version;
+    // A device the hub has no record of gets its v1 and v2 ids in the same shuffled pass, so the mailbox cannot tell
+    // them apart. A known one already holds its v1 ids, so new v2 ids alone would stand out: it waits for enrollV2.
+    if (old?.v2_listen || (!old && capable)) d.v2_listen = true;
     if (old) await this.log('re-paired', { device: d.device_id });
     this.devices.set(d.device_id, d);
     await this.keys.put(`dev:${d.device_id}`, await ratchet.newHubRecord(w.conv.out.psk0, nowS(now)));
     await this.saveDevices();
+    // Listen on the new device's ids before telling it any, so that `proto` can go out in this pairing session.
+    await this.resubscribe();
     const ids = await this.rvIdsFor(d);
     await w.channel.send('ctl', {
       t: 'pair.approved', device_id: d.device_id, hub_name: this.name, ...ids,
       caps: await this.caps(), scopes: Object.keys(d.scopes),
       profile: { id: d.profile_id, kind: 'owner', name: 'Principal' },
     });
+    // Pairing itself stays v1 while the QRs are v1 (release R1, SECURITY.md §15.4); a new satellite moves to v2 on
+    // its next reconnection.
+    await this.offerV2(d, w.channel, info.app_ver).catch(() => {});
     w.done = true;
     this.meta.failures = 0;
     await this.state.put('meta', this.meta);
     await this.log('paired', { device: d.device_id, name: d.name });
     const sess = this.adoptSession(d.device_id, w.channel, w.peer, 0, true);
+    sess.appVer = typeof info.app_ver === 'string' ? info.app_ver : ''; // which words this frame knows (spec 001 FR-019)
     w.channel.onMessage = (ch, m) => this.onSessionMessage(sess, ch, m);
     w.channel.onClose = (code) => this.onSessionClose(sess, code);
     this.closeWindow('paired');
@@ -499,7 +772,16 @@ export class Hub {
   // ------------------------------------------------------------------ reconnection (§6.2-§6.5)
 
   async reconnectMsg1(route, id, rcorr, frame) {
-    const hs = await reconnectResponder({ rvId: id, hubStatic: this.me.static, suite: this.suite });
+    // The version is the namespace of the id the frame came in on (SECURITY.md §15.4): never a guess, never the
+    // peer's word. The prologue binds both the id and the version, so a frame moved to the other namespace fails.
+    const version = route.version ?? 1;
+    const known = this.devices.get(route.device_id);
+    if (known && version < (known.min_version ?? 1)) {
+      // A v1 frame for a device already locked to v2 (only possible before the next resubscribe): dropped unread and
+      // silently, like any frame that does not authenticate; nothing unauthenticated reaches the audit log.
+      return;
+    }
+    const hs = await reconnectResponder({ rvId: id, hubStatic: this.me.static, suite: this.suite, version });
     let p;
     try {
       p = decodeReconnectMsg1(await hs.readMessage(frame, { padTo: RV_FRAME }));
@@ -550,7 +832,7 @@ export class Hub {
         this.rv.reply(rcorr, await sealFrame(session.send, enc({})));
         const out = await reconnectOutputs(session);
         await peer.opened();
-        await this.sessionUp({ devId, session, peer, out, gen: cls.gen });
+        await this.sessionUp({ devId, session, peer, out, gen: cls.gen, version, appVer: p.app_ver });
       } catch (e) {
         peer.close();
         await this.log('session-failed', { device: devId, code: e?.code ?? 'error' });
@@ -560,13 +842,13 @@ export class Hub {
     setTimeout(() => this.convs.get(rcorr) === conv && (this.convs.delete(rcorr), peer.close()), 30_000);
   }
 
-  async sessionUp({ devId, session, peer, out, gen }) {
+  async sessionUp({ devId, session, peer, out, gen, version = 1, appVer = '' }) {
     let gotHello;
     const hello = new Promise((r) => (gotHello = r));
     let sess = null;
     const early = [];
     const channel = await SecureChannel.create({
-      session, dcs: peer.channels, role: 'H',
+      session, dcs: peer.channels, role: 'H', peerRole: 'device',
       onMessage: (ch, m) => {
         if (!sess) return m.t === 'hello' ? gotHello(m) : early.push([ch, m]);
         this.onSessionMessage(sess, ch, m);
@@ -588,18 +870,27 @@ export class Hub {
     const d = this.devices.get(devId);
     if (!d || d.suspended) return channel.shut('suspended');
     sess = this.adoptSession(devId, channel, peer, gen, false);
-    d.last_seen = this.now();
+    sess.appVer = appVer; // which words this frame knows (spec 001 FR-019)
+    this.seen(d); // by day: the time of a connection is that person's use
     // A device in use never runs out (owner's decision, 2026-11-29; SECURITY.md §13): each session moves its end to
     // RECORD_DAYS from now, so only a device that has not connected for that long has to scan the code again.
-    d.expires_at = Math.max(d.expires_at, d.last_seen + RECORD_DAYS * 86_400_000);
+    d.expires_at = Math.max(d.expires_at, this.now() + RECORD_DAYS * 86_400_000);
     d.caps_reported = { ...d.caps_reported, installed: m.installed };
+    // Downgrade lock (SECURITY.md §15.4): after the first v2 session this device is v2 only, here and on the phone.
+    const locked = version > (d.min_version ?? 1);
+    if (locked) d.min_version = version;
     await this.saveDevices();
+    if (locked) {
+      await this.log('proto-lock', { device: devId, min_version: version });
+      await this.resubscribe();
+    }
     for (const [ch, x] of early) this.onSessionMessage(sess, ch, x);
     const started = await ratchet.beginRatchet(rec, out.x);
     out.x.fill(0);
     await this.keys.put(key, started.rec);
     await channel.send('ctl', { t: 'ratchet.commit', gen: started.commit.gen });
-    await channel.send('ctl', { t: 'rv.ids', ...(await this.rvIdsFor(d)) });
+    if ((d.min_version ?? 1) < 2) await channel.send('ctl', { t: 'rv.ids', ...(await this.rvIdsFor(d)) });
+    await this.offerV2(d, channel, appVer);
     await channel.send('ctl', { t: 'caps', caps: await this.caps() });
     await this.log('session', { device: devId, gen });
   }
@@ -701,7 +992,8 @@ export class Hub {
   /**
    * `task.run` text-to-image. Children: the policy's `dibujar`, the schedule and the word filter on the child's words,
    * all here; the prompt is the Central's (the kids style around the child's words), never the device's. The PNG goes back in parts
-   * with its sha256. Today only child devices hold `compute.media`.
+   * with its sha256. Every device holds `compute.media` since 2026-12-07 (owner: the suite on a phone asks the Central
+   * instead of downloading a model the phone cannot hold); adults' words go as they are, under the limits (spec 001).
    */
   async taskRun(sess, m) {
     const err = (code, message, extra = {}) => sess.channel.send('rpc', { t: 'task.err', cid: m.cid, code, message, ...extra }).catch(() => {});
@@ -717,6 +1009,9 @@ export class Hub {
     const d = this.devices.get(sess.device_id);
     if (sess.state !== 'committed') return refuse('hub-gone', 'Sesión sustituida');
     if (!d || d.suspended) return refuse('suspended', 'Este aparato está suspendido en la Central.');
+    const who = this.whoOf(d);
+    const asked = this.gateway.request(who); // a pause, then the per-minute bucket (spec 001)
+    if (!asked.ok) return refuse(...this.limitErr(sess, 'media', asked));
     const prof = this.profiles.get(d.profile_id);
     if (!prof) return refuse('scope', 'Este aparato no tiene perfil en la Central.');
     if (!d.scopes['compute.media']) return refuse('scope', 'Este aparato no puede pedir dibujos a la Central.');
@@ -725,7 +1020,7 @@ export class Hub {
     let prompt = look ? look.prompt : drawing ? m.prompt.replace(/\s+/g, ' ').trim() : '';
     if (prof.kind === 'child') {
       // a photo's request has no words of the child: the style's own are filtered, as the pictures list would
-      const r = d.app === 'elffuss.com'
+      const r = KIDS_APPS.has(d.app)
         ? await this.kids.checkTask({ profile: prof, policy: this.policyOf(prof.profile_id), deviceId: d.device_id, task: m.task, prompt: fromPhoto ? '' : prompt })
         : this.kids.refuse('policy');
       if (!r.ok) return refuse(r.code, r.message, r.resume ? { resume: r.resume } : {});
@@ -737,6 +1032,9 @@ export class Hub {
     // only what this Central announces (caps.media): a task it does not say is refused even when the frame can do it
     const announced = m.task === 'text-to-image' || this.mediaTasks.includes(m.task);
     if (!announced || !this.compute?.[maker] || !media.some((x) => x.task === m.task && x.fits)) return refuse('unavailable', UNAVAILABLE[m.task]);
+    // the schedule for the others, the load rule, the budgets and the queue (spec 001 FR-018–FR-021)
+    const admitted = this.gateway.admit(who, { kind: 'media', task: m.task, quick: !!m.quick, bytesIn: m.input?.size ?? 0 });
+    if (!admitted.ok) return refuse(...this.limitErr(sess, 'media', admitted));
     let photo = null;
     if (upload) {
       photo = await upload.promise.catch((e) => e);
@@ -744,12 +1042,15 @@ export class Hub {
     }
     const tid = randomId(16);
     await sess.channel.send('rpc', { t: 'task.ack', cid: m.cid, tid });
-    d.last_seen = this.now();
+    this.seen(d);
+    const used = { outTokens: 0, engineMs: 0, bytesOut: 0 };
     const onProgress = (p) => Number.isSafeInteger(p?.step) && Number.isSafeInteger(p?.steps) && p.steps > 0 && sess.channel.send('rpc', { t: 'task.progress', tid, step: Math.min(p.step, p.steps), steps: Math.min(p.steps, 1000) }).catch(() => {});
     const handle = this.scheduler.submit({
       device: sess.device_id,
+      profile: d.profile_id,
+      who,
       priority: 2,
-      run: (signal) =>
+      run: (signal) => this.timed(used, () =>
         maker === 'image'
           ? this.compute.image({
             prompt, ...(m.seed != null ? { seed: m.seed } : {}), ...(m.quick ? { quick: true } : {}),
@@ -757,7 +1058,7 @@ export class Hub {
           })
           : maker === 'cutout'
             ? this.compute.cutout({ image: photo, signal, onProgress })
-            : this.compute.video({ image: photo, move: m.move ?? 'dolly-in', signal, onProgress }),
+            : this.compute.video({ image: photo, move: m.move ?? 'dolly-in', signal, onProgress })),
     });
     sess.jobs.set(tid, handle);
     this.emit({ type: 'remote-task', device: d.name, state: 'start' });
@@ -771,6 +1072,7 @@ export class Hub {
       const limit = maker === 'video' ? MAX_RESULT : MAX_PICTURE;
       if (!bytes || !okKind || bytes.length > limit || !(res.width >= 1 && res.width <= 2048 && res.height >= 1 && res.height <= 2048)) throw Object.assign(new Error('bad result'), { code: 'internal' });
       for (let off = 0, seq = 0; off < bytes.length; off += PART_BYTES, seq++) await sess.channel.send('rpc', { t: 'task.part', tid, seq, data: b64url(bytes.subarray(off, off + PART_BYTES)) });
+      used.bytesOut = bytes.length;
       await sess.channel.send('rpc', { t: 'task.end', tid, mime, size: bytes.length, sha256: b64url(await sha256(bytes)), width: res.width, height: res.height });
       if (prof.kind === 'child') await this.log('kids-picture', { device: d.device_id, profile: prof.profile_id });
     } catch (e) {
@@ -779,6 +1081,7 @@ export class Hub {
       await sess.channel.send('rpc', { t: 'task.err', tid, code, message: msg }).catch(() => {});
     } finally {
       sess.jobs.delete(tid);
+      this.gateway.charge(who, used);
       this.emit({ type: 'remote-task', device: d.name, state: 'end' });
     }
   }
@@ -855,12 +1158,16 @@ export class Hub {
       return err('hub-gone', 'Sesión sustituida');
     }
     if (!d || d.suspended) return err('suspended', 'Este aparato está suspendido en la Central.');
+    // limits (spec 001): every request counts for the rate; in «Solo avisar» nothing is refused
+    const who = this.whoOf(d);
+    const asked = this.gateway.request(who); // a pause, then the per-minute bucket
+    if (!asked.ok) return err(...this.limitErr(sess, 'text', asked));
     // 2. profile and parental policy (§9.1, §27.2): the Central's own copy, its own clock, never the client's word.
     const prof = this.profiles.get(d.profile_id);
     if (!prof) return err('scope', 'Este aparato no tiene perfil en la Central.');
     let kids = null;
     if (prof.kind === 'child') {
-      const r = d.app === 'elffuss.com'
+      const r = KIDS_APPS.has(d.app)
         ? await this.kids.checkLlm({ profile: prof, policy: this.policyOf(prof.profile_id), deviceId: d.device_id, req: m })
         : this.kids.refuse('policy');
       if (!r.ok) return err(r.code, r.message, r.resume ? { resume: r.resume } : {});
@@ -878,10 +1185,14 @@ export class Hub {
     for (const x of history) size += x.content.length;
     if (size + system.length > 512 * 1024) return err('too-long', 'La conversación es demasiado larga para tu Central.');
     const maxTokens = Math.min(kids ? kids.maxTokens : m.maxTokens, model.maxOut);
+    // the schedule for the others, the budgets and the queue (spec 001 FR-018–FR-021)
+    const admitted = this.gateway.admit(who, { kind: 'text', bytesIn: size + system.length });
+    if (!admitted.ok) return err(...this.limitErr(sess, 'text', admitted));
     await kids?.commit(); // a child's activity counts from here, not for refused requests
     const job = randomId(16);
     await sess.channel.send('rpc', { t: 'llm.ack', cid: m.cid, job });
-    d.last_seen = this.now();
+    this.seen(d);
+    const used = { outTokens: 0, engineMs: 0, bytesOut: 0 };
     let seq = 0;
     let buf = '';
     let flushTimer = null;
@@ -902,14 +1213,16 @@ export class Hub {
     const gate = kids?.gate({ onText: deliver, onHit: () => handle?.cancel(Object.assign(new Error('filtered'), { code: 'filtered' })) }) ?? null;
     handle = this.scheduler.submit({
       device: sess.device_id,
+      profile: d.profile_id,
+      who,
       priority: 1,
-      run: (signal) =>
+      run: (signal) => this.timed(used, () =>
         this.compute.run({
           key: model.key, system, history, maxTokens, ifFull: kids ? 'trim' : m.ifFull ?? 'trim',
           reason: kids ? false : m.sampling.reason, signal,
           onTok: (t) => (gate ? gate.push(t) : deliver(t)),
           onPrefill: (phase) => sess.channel.send('rpc', { t: 'llm.prefill', job, phase }).catch(() => {}),
-        }),
+        })),
     });
     sess.jobs.set(job, handle);
     this.emit({ type: 'remote-turn', device: d.name, state: 'start' });
@@ -919,6 +1232,8 @@ export class Hub {
       clearTimeout(flushTimer);
       flush();
       const answer = gate ? gate.text : String(res.answer ?? '');
+      used.outTokens = res.tokens?.out ?? 0;
+      used.bytesOut = answer.length;
       await sess.channel.send('rpc', { t: 'llm.end', job, answer, tokens: res.tokens ?? { in: 0, out: 0 }, ...(gate?.stopped ? { filtered: true } : {}) });
     } catch (e) {
       if (gate?.stopped) {
@@ -936,7 +1251,18 @@ export class Hub {
       await sess.channel.send('rpc', { t: 'llm.err', job, code, message: msg, ...extra }).catch(() => {});
     } finally {
       sess.jobs.delete(job);
+      this.gateway.charge(who, used);
       this.emit({ type: 'remote-turn', device: d.name, state: 'end' });
+    }
+  }
+
+  /** Runs a job and adds the engine time it took to `used`. */
+  async timed(used, fn) {
+    const t0 = this.now();
+    try {
+      return await fn();
+    } finally {
+      used.engineMs += Math.max(0, this.now() - t0);
     }
   }
 
@@ -1028,7 +1354,7 @@ export class Hub {
    * Put a device in a profile (§21.2): owner passkey; for an adult profile
    * also that adult's own passkey (`adultUv`, the owner's cannot stand in);
    * and the holder's confirmation on the device itself. A move rotates the
-   * old profile's epoch. Only the main app (elffuss.com) joins a child
+   * old profile's epoch. Only the main app (elffuss.com, or its preview) joins a child
    * profile: no Claw or Code devices, no tools_auto.
    */
   async assignDevice(devId, profileId, { uv = false, adultUv = false, confirmed = false } = {}) {
@@ -1041,13 +1367,12 @@ export class Hub {
       await this.log('profile-declined', { device: devId, profile: profileId });
       throw new LinkError('profile-declined', `"${d.name}" no ha aceptado el perfil`);
     }
-    if (target.kind === 'child' && d.app !== 'elffuss.com') throw new LinkError('policy', 'Solo la app Elffuss puede estar en un perfil infantil.');
+    if (target.kind === 'child' && !KIDS_APPS.has(d.app)) throw new LinkError('policy', 'Solo la app Elffuss puede estar en un perfil infantil.');
     const from = d.profile_id;
     if (from === profileId) return;
     d.profile_id = profileId;
-    // A child device may also ask for pictures (the policy still decides); leaving a child profile gives back the
-    // scopes of a fresh pairing.
-    d.scopes = target.kind === 'child' ? { 'compute.llm': true, 'compute.media': true } : { 'compute.llm': true };
+    // Every profile may ask for pictures (a child's policy still decides); a move gives the scopes of a fresh pairing.
+    d.scopes = { 'compute.llm': true, 'compute.media': true };
     if (target.kind === 'child') d.tools_auto = false;
     await this.saveDevices();
     await this.rotateIfKeyed(from);
@@ -1079,7 +1404,7 @@ export class Hub {
     const target = this.profiles.get(profileId);
     if (!d || !target) throw new LinkError('not-found', 'no such device or profile');
     if (target.kind === 'adult' && !adultUv) throw new LinkError('uv-required', `Hace falta la passkey de "${target.name}"`);
-    if (target.kind === 'child' && d.app !== 'elffuss.com') throw new LinkError('policy', 'Solo la app Elffuss puede estar en un perfil infantil.');
+    if (target.kind === 'child' && !KIDS_APPS.has(d.app)) throw new LinkError('policy', 'Solo la app Elffuss puede estar en un perfil infantil.');
     const sess = this.sessions.get(devId);
     if (!sess || sess.state !== 'committed') throw new LinkError('not-connected', `"${d.name}" tiene que estar abierto y conectado a tu Central.`);
     for (const [id, o] of this.offers) if (o.devId === devId) this.settleOffer(id, false);
@@ -1143,6 +1468,17 @@ export class Hub {
     return prof?.kind === 'child' && prof.policy ? { d, prof } : null;
   }
 
+  /**
+   * Why a session gets no kids answer. `not-found` tells the device it has left its child profile (the frame drops its
+   * rules, pages/link/frame.js), so it is said only when that is true: a device still in a child profile but suspended,
+   * in a session that is no longer the committed one, or with no rules yet, gets `protocol`, which the frame reads as
+   * a fault and keeps what it has (security review 2026-12-07, notfound-wipes-on-suspend-or-supersede).
+   */
+  noKids(sess) {
+    const d = this.devices.get(sess.device_id);
+    return d && this.profiles.get(d.profile_id)?.kind === 'child' ? 'protocol' : 'not-found';
+  }
+
   kidsErr(sess, m, code = 'not-found') {
     return sess.channel.send('rpc', { t: 'kids.err', cid: m.cid, code, message: code === 'not-found' ? 'Este aparato no tiene normas de niños.' : 'Petición no válida.' }).catch(() => {});
   }
@@ -1150,7 +1486,7 @@ export class Hub {
   /** `policy.get` (§9.4): the signed policy and the key to verify it, child devices only. */
   async policyGet(sess, m) {
     const c = this.childOf(sess);
-    if (!c) return this.kidsErr(sess, m);
+    if (!c) return this.kidsErr(sess, m, this.noKids(sess));
     await this.refreshPolicy(c.prof.profile_id);
     const prof = this.profiles.get(c.prof.profile_id);
     const signed = prof.policy;
@@ -1166,7 +1502,7 @@ export class Hub {
   /** `kids.usage` (§27.3): offline time and exit-code failures reported; the Central's view comes back. */
   async kidsUsage(sess, m) {
     const c = this.childOf(sess);
-    if (!c) return this.kidsErr(sess, m);
+    if (!c) return this.kidsErr(sess, m, this.noKids(sess));
     const id = c.prof.profile_id;
     let u;
     try {
@@ -1215,9 +1551,19 @@ export class Hub {
     await this.log('unsuspended', { device: devId });
   }
 
-  async revoke(devId) {
+  /**
+   * «Desvincular» (§6.8), the owner's passkey first when there is one. A revoked device drops its record. From frame
+   * 1.2.0 a child's device keeps its rules and exit code and stays in kids mode (pages/link/frame.js); an older frame
+   * still drops them (kidsLeave), so this can never be cheaper than «Sacar del modo niños», which needs the passkey
+   * (security review, 2026-12-07). «Suspender» stays without it: it stops a device at once,
+   * changes nothing on it, and only «Reactivar» needs the passkey.
+   */
+  async revoke(devId, { uv = false } = {}) {
     const d = this.devices.get(devId);
     if (!d) return;
+    // a child's device needs it even with no owner passkey on record, as every other kids change does
+    const child = this.profiles.get(d.profile_id)?.kind === 'child';
+    if ((this.owner || child) && !uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
     const s = this.sessions.get(devId);
     if (s) {
       await s.channel.send('ctl', { t: 'dev.revoked' }).catch(() => {});
@@ -1226,6 +1572,7 @@ export class Hub {
     }
     this.scheduler.abortDevice(devId, Object.assign(new Error('revoked'), { code: 'hub-gone' }));
     this.devices.delete(devId);
+    this.gateway.forget(devId);
     await this.keys.delete(`dev:${devId}`);
     await this.saveDevices();
     await this.resubscribe();

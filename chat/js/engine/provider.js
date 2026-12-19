@@ -29,18 +29,11 @@
 import { requestDevice, readback } from './device.js';
 import { loadModel, createSession, errorParado, _setLote } from './model.js';
 
-// Contextos a intentar, del pedido hacia abajo por mitades, con un suelo. El
-// suelo NO es cero a propósito: por debajo de 2048 el modelo no puede ni con su
-// propio prompt de sistema, así que abrir con 512 sería entregar algo que carga
-// y no sirve, que es peor que decir que no cabe.
-const CONTEXTO_MINIMO = 2048;
-export function escaleraContexto(pedido) {
-  const pasos = [];
-  for (let c = Math.max(CONTEXTO_MINIMO, pedido | 0); c >= CONTEXTO_MINIMO; c = Math.floor(c / 2)) {
-    pasos.push(c);
-  }
-  return pasos;
-}
+// Contextos a intentar, del pedido hacia abajo por mitades, con un suelo. Es
+// la MISMA escalera con la que `fit()` elige el contexto: vive en fit.js para
+// que las dos no se separen. Se reexporta porque hay quien la lee de aquí.
+import { escaleraContexto, CTX_CPU } from './fit.js';
+export { escaleraContexto };
 import { createTokenizer } from './tokenizer.js';
 import { sample } from './sample.js';
 // Lo que usa la decodificación especulativa, por el espacio de nombres: una copia
@@ -136,8 +129,8 @@ async function tomarCerrojo(etiqueta) {
 }
 let modelo = null, sesion = null, tk = null, gpu = null, muestreo = null;
 let modoCpu = false;           // el modelo corre en la CPU (sin WebGPU utilizable)
-// Contexto máximo en la CPU: su caché va en f32 en la misma pestaña que los pesos.
-const CTX_CPU = 4096;
+// Contexto máximo en la CPU (`CTX_CPU`): vive en fit.js, que es quien decide
+// qué contexto se ofrece, y se importa arriba.
 // ¿Este modelo espera un bloque de razonamiento en el prompt? Se DEDUCE de la
 // plantilla que trae el propio fichero, no se cablea por nombre de modelo: así
 // un GGUF sin razonamiento no recibe un bloque que no entiende, y uno nuevo que
@@ -702,7 +695,15 @@ function conLatido(hacer, ms, queHacer) {
   });
 }
 
-export async function load(onProgress = () => {}) {
+// `opciones.ctx`: TOPE de contexto, el que devuelve `fit()` para este
+// ordenador. Sin él se pide el del registro. Hace falta porque la escalera solo
+// baja cuando el dispositivo SE NIEGA, y hay dispositivos que no se niegan: la
+// reserva de 64k sale bien y luego el sistema tira de intercambio. Con el tope,
+// la escalera empieza en el menor de los dos y sigue bajando si aun así falla.
+// Si ya hay un modelo cargado no se recarga por un tope distinto: se descarga
+// antes.
+export async function load(onProgress = () => {}, opciones = {}) {
+  const tope = Number.isFinite(opciones?.ctx) && opciones.ctx > 0 ? opciones.ctx : Infinity;
   // Una descarga a medias se espera ANTES de mirar `sesion`: `configure()`
   // descarga sin esperar, y sin esto un `load()` justo detrás vería la sesión
   // vieja todavía puesta, contestaría «ya está cargado» y la descarga la
@@ -831,7 +832,7 @@ export async function load(onProgress = () => {}) {
         // En la CPU los pesos van a la memoria del Worker. Contexto como mucho
         // CTX_CPU: la caché va en f32 dentro de la misma pestaña que los pesos.
         let ultimoCpu = -1;
-        const ctxCpu = Math.min(m.ctx || CTX_CPU, CTX_CPU);
+        const ctxCpu = Math.min(m.ctx || CTX_CPU, CTX_CPU, tope);
         sesion = await creaSesionCpuRemota(ranged, {
           contextLen: ctxCpu,
           // `__ELFFUSS_HILOS` fija los hilos (para medir); sin él, la mitad de los núcleos, como mucho 8.
@@ -878,15 +879,16 @@ export async function load(onProgress = () => {}) {
       // adaptador: se INTENTA y se baja al fallar, que es el único método que no
       // depende de un dato declarado que no todos los navegadores exponen.
       // (el aviso de espacio se da ANTES de descargar; ver `faltaSitio`)
-      let pedido = m.ctx, ultimoFallo = null;
-      for (const c of escaleraContexto(m.ctx)) {
+      const inicio = Math.min(m.ctx, tope);
+      let pedido = inicio, ultimoFallo = null;
+      for (const c of escaleraContexto(inicio)) {
         try { sesion = createSession(modelo, { contextLen: c }); pedido = c; break; }
         catch (e) { ultimoFallo = e; }
       }
       if (!sesion) throw ultimoFallo || new Error('no se pudo reservar ningún contexto');
       ctxEfectivo = pedido;
-      if (pedido !== m.ctx) {
-        console.warn(`[engine] ${m.label}: no cupo un contexto de ${m.ctx}, se abre con ${pedido}`);
+      if (pedido !== inicio) {
+        console.warn(`[engine] ${m.label}: no cupo un contexto de ${inicio}, se abre con ${pedido}`);
       }
       name = 'Elffuss Engine · ' + m.label;
       console.log(`[engine] ${m.label} listo desde ${donde} · ${sesion.state.summary()}`);

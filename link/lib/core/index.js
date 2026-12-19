@@ -5,7 +5,8 @@
 
 export { LinkError, b64url, b64urlDecode, equalCT, fromHex, toHex, wipe } from './bytes.js';
 export { X25519, P256, SUITES, randomBytes, sha256 } from './primitives.js';
-export { CipherState, Handshake, IKpsk2, XXpsk0, importPsk } from './noise.js';
+export { CipherState, Handshake, IKpsk2, IKpsk2hfs, XXpsk0, XXpsk0hfs, hybridSuite, importPsk } from './noise.js';
+export { MLKEM768 } from './mlkem.js';
 export * as schedule from './schedule.js';
 export { encodeQr, newPairingCode, parseQr, QR_MAX_TTL, QR_PREFIX } from './qr.js';
 export {
@@ -24,6 +25,7 @@ export {
   reconnectOutputs,
   reconnectResponder,
   sealFrame,
+  versionProfile,
 } from './session.js';
 export { ByteBudget, Reassembler, decodeFrame, encodeHeader, fragment } from './framing.js';
 export * as ratchet from './ratchet.js';

@@ -73,6 +73,16 @@ export function createState(device, hp, opts = {}) {
       bytes += st + cv;
     }
   }
+  // Qwen4: la convolución dilatada del PLE guarda los últimos (K−1)·n tokens de
+  // sus hc·E canales. Va en el MISMO mapa que los estados recurrentes, con clave
+  // 'ple', para que instantáneas, restauración y reset la traten igual sin saber
+  // que existe. Olvidarla en una instantánea no fallaría: el turno restaurado
+  // leería la ventana de otra conversación.
+  if (hp.ple) {
+    const cv = hp.ple.hist * hp.hcMult * hp.embd * 4;
+    ssm.set('ple', { state: buf(16, 'ple-s'), conv: buf(cv, 'ple-c') });
+    bytes += 16 + cv;
+  }
 
   // Buffers sombra para las instantáneas del estado recurrente. Se crean UNA vez
   // por ranura, la primera que se pida, y se reutilizan: crear ~96 buffers
@@ -119,12 +129,19 @@ export function createState(device, hp, opts = {}) {
     // Lo lee el forward para pedir el shader que corresponde. No es decorativo:
     // escribir y leer la caché con precisiones distintas no da error, da basura.
     kvF16,
+    // Qwen4: los últimos tokens ANTES de nPast (los n−1 que mira el hash de la
+    // tabla de n-gramas), el más reciente al final. Viven en la CPU porque el
+    // hash se calcula allí. Es estado como la ventana de la convolución: se
+    // fotografía y se restaura con ella; si no, el primer token tras restaurar
+    // buscaría las filas de los tokens de otra rama de la conversación.
+    previos: [],
 
     // Arrancar una conversación nueva: el estado recurrente vuelve a cero y la
     // caché KV se olvida. Es OBLIGATORIO entre secuencias — un estado SSM
     // arrastrado de otra conversación no da error, da respuestas contaminadas.
     reset() {
       state.nPast = 0;
+      state.previos = [];
       for (const { state: s, conv } of ssm.values()) {
         device.queue.writeBuffer(s, 0, new Float32Array(s.size / 4));
         device.queue.writeBuffer(conv, 0, new Float32Array(conv.size / 4));
@@ -178,6 +195,7 @@ export function createState(device, hp, opts = {}) {
       }
       device.queue.submit([enc.finish()]);
       r.past = state.nPast;
+      r.previos = state.previos.slice();
       return r.past;
     },
 
@@ -194,6 +212,7 @@ export function createState(device, hp, opts = {}) {
       }
       device.queue.submit([enc.finish()]);
       state.nPast = r.past;
+      state.previos = (r.previos || []).slice();
       return true;
     },
 
@@ -208,6 +227,7 @@ export function createState(device, hp, opts = {}) {
       const r = ranuras.get(nombre);
       if (!r || !r.sombra || r.past <= 0) return null;
       const past = r.past;
+      const previos = (r.previos || []).slice();
       const bpf = hp.kvHeads * hp.headDim * bytesKv;
       const fuentes = [];
       for (const [i, d] of r.sombra) fuentes.push([`s${i}`, d.state, 0, d.state.size], [`c${i}`, d.conv, 0, d.conv.size]);
@@ -230,7 +250,7 @@ export function createState(device, hp, opts = {}) {
         } finally {
           for (const [, dst] of lecturas) dst.destroy();
         }
-        return { past, bpf, kvF16, partes };
+        return hp.ple ? { past, bpf, kvF16, partes, previos } : { past, bpf, kvF16, partes };
       })();
     },
 
@@ -241,6 +261,8 @@ export function createState(device, hp, opts = {}) {
     importaInstantanea(nombre, datos) {
       const bpf = hp.kvHeads * hp.headDim * bytesKv;
       if (!datos || datos.bpf !== bpf || datos.kvF16 !== kvF16 || !(datos.past > 0) || datos.past > ctxLen) return false;
+      // Una foto de Qwen4 sin los tokens previos no describe el estado entero.
+      if (hp.ple && (!Array.isArray(datos.previos) || datos.previos.length > hp.ple.ngram - 1)) return false;
       const r = ranura(nombre);
       creaSombra(r, nombre);
       const destinos = new Map();
@@ -253,6 +275,7 @@ export function createState(device, hp, opts = {}) {
       }
       for (const { n, data } of datos.partes) device.queue.writeBuffer(destinos.get(n)[0], 0, data);
       r.past = datos.past;
+      r.previos = hp.ple ? datos.previos.slice() : [];
       return true;
     },
 
@@ -349,6 +372,16 @@ const ARQUITECTURAS = {
   llama:  { qGate: false, qkNorm: false, ropeMode: 'norm', ffnNorm: 'ffn_norm',            hibrida: false },
   lfm3:   { qGate: false, qkNorm: true,  ropeMode: 'neox', ffnNorm: 'ffn_norm',            hibrida: true,
             headGate: true, postNorms: true, conv: true },
+  // qwen4exp (Qwen4-35B-A3B): el esqueleto de qwen35 —GDN en tres de cada cuatro
+  // capas, atención con puerta en Q y QK-norm, RoPE NEOX parcial— con cuatro
+  // piezas nuevas que ve el forward por estas banderas (ver qwen4.js):
+  //   hc   el residual son `hyper_connection.count` copias; las normas de
+  //        entrada no existen, las sustituye la mezcla de las copias.
+  //   moe  el FFN son 256 expertos (8 por token) más uno compartido.
+  //   ple  tabla de n-gramas (engram) en una capa, leída fuera del dispositivo.
+  //   gdnSigmoide  la norma con puerta del GDN usa sigmoid(z), no silu(z).
+  qwen4exp: { qGate: true, qkNorm: true, ropeMode: 'neox', ffnNorm: null, hibrida: true,
+              hc: true, moe: true, gdnSigmoide: true },
 };
 
 export function readHParams(meta, tensors = null) {
@@ -372,7 +405,9 @@ export function readHParams(meta, tensors = null) {
   // Y explica la anomalía que había atribuido a otra cosa: con 65 bloques, la
   // regla «uno de cada cuatro es atención» daba 16 y el fichero tenía 17. No
   // había excepción: el 17º era la capa MTP, que no cuenta.
-  const nextn = meta['qwen35.nextn_predict_layers'] || 0;
+  // La clave lleva el nombre de la arquitectura: leerla siempre como `qwen35.`
+  // daba 0 en qwen4exp y ejecutaba la cabeza MTP como una capa más.
+  const nextn = meta[`${arch}.nextn_predict_layers`] || 0;
   const nLayers = nLayersFichero - nextn;
   const interval = g('full_attention_interval', 4);
   const heads = g('attention.head_count');
@@ -450,10 +485,51 @@ export function readHParams(meta, tensors = null) {
       `(inner ${ssmInner} / ${ssmVHeads} cabezas) contra key_dim ${ssmState}`);
   }
 
+  // qwen4exp: hiperconexiones, expertos y PLE. Todo de la cabecera; si falta
+  // una clave, `g` lanza en vez de inventar un valor.
+  const num = (v) => (typeof v === 'bigint' ? Number(v) : v);
+  const lista = (v) => [...v].map(num);
+  let q4 = {};
+  if (perfil.hc) {
+    const capasPle = g('ple.layers', null);
+    let ple = null;
+    if (capasPle && capasPle.length) {
+      if (capasPle.length !== 1) throw new Error(`PLE en ${capasPle.length} capas: solo se admite una`);
+      const ngram = g('ple.ngram_size');
+      const porGram = g('ple.heads_per_ngram');
+      const kernel = g('ple.conv_kernel');
+      ple = {
+        capa: num(capasPle[0]), ngram, porGram, cabezas: (ngram - 1) * porGram,
+        dimCabeza: g('embedding_length_per_layer_input'), kernel,
+        // La convolución va dilatada por el tamaño del n-grama: su ventana
+        // mira (K−1)·n tokens atrás.
+        hist: (kernel - 1) * ngram,
+        eos: g('ple.eos_token_id'), imagen: g('ple.image_token_id', 0),
+        multiplicadores: lista(g('ple.layer_multipliers')),
+        desplazamientos: lista(g('ple.head_offsets')),
+        vocabularios: lista(g('ple.head_vocab_sizes')),
+      };
+      if (ple.cabezas * ple.dimCabeza !== embd) {
+        throw new Error(`PLE: ${ple.cabezas} cabezas × ${ple.dimCabeza} no es el embedding (${embd})`);
+      }
+    }
+    const ratios = g('attention.compress_ratios', null);
+    q4 = {
+      hcMult: g('hyper_connection.count'), hcLowRank: g('hyper_connection.low_rank'),
+      nExpert: g('expert_count'), nExpertUsed: g('expert_used_count'),
+      expertFF: g('expert_feed_forward_length'), sharedFF: g('expert_shared_feed_forward_length'),
+      indexer: { cabezas: g('attention.indexer.head_count'), dim: g('attention.indexer.key_length'),
+        topK: g('attention.indexer.top_k'),
+        bloque: ratios ? Math.max(...lista(ratios)) : 0 },
+      ple,
+    };
+  }
+
   return {
     arch, ...perfil, nLayers, interval, layers, nextn, nLayersFichero,
-    embd, heads, kvHeads, headDim,
-    ffnLength: g('feed_forward_length'),
+    embd, heads, kvHeads, headDim, ...q4,
+    // Un MoE no tiene FFN denso: sin la clave, 0 (y el forward no la lee).
+    ffnLength: g('feed_forward_length', perfil.moe ? 0 : undefined),
     contextLength: g('context_length'),
     ropeFreqBase: g('rope.freq_base', 1e7),
     ropeDims: g('rope.dimension_count', 64),

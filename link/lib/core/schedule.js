@@ -219,10 +219,16 @@ export function utcDay(unixSeconds) {
   return Math.floor(unixSeconds / 86400);
 }
 
-/** tok_{D,d} = HMAC(k_sub, "sub" || device_id || d). */
-export function rvToken(kSub, deviceId, day) {
+/**
+ * tok_{D,d} = HMAC(k_sub, "sub" || device_id || d) for v1, and
+ * HMAC(k_sub, "sub/v2" || device_id || d) for v2 (SECURITY.md §15.4): the
+ * protocol version of a reconnection is the namespace of the mailbox id it
+ * arrives on, which only the hub hands out, inside an authenticated session.
+ */
+export function rvToken(kSub, deviceId, day, version = 1) {
   if (!isBytes(deviceId) || deviceId.length !== 32) throw new LinkError('range', 'device id must be 32 bytes');
-  return hmac(kSub, concat(utf8('sub'), deviceId, u32be(day)));
+  if (version !== 1 && version !== 2) throw new LinkError('protocol', `unknown protocol version ${version}`);
+  return hmac(kSub, concat(utf8(version === 1 ? 'sub' : 'sub/v2'), deviceId, u32be(day)));
 }
 
 /** id = SHA-256(tok)[0:16]; also the pairing mailbox sid from tok_sid (§5.1). */
@@ -246,13 +252,29 @@ export async function checkSubscription(tok, id) {
  * Pairing prologue: "elffuss-link/v1" || 0x01 || sid || hfp || exp, with
  * sid and hfp as their raw 16 bytes and exp as u32 big-endian seconds.
  */
-export function pairingPrologue({ sid, hfp, exp }) {
+export function pairingPrologue({ sid, hfp, exp }, version = 1) {
   if (!isBytes(sid) || sid.length !== 16 || !isBytes(hfp) || hfp.length !== 16) throw new LinkError('range', 'sid/hfp');
-  return concat(utf8(PROTOCOL_ID), Uint8Array.of(0x01), sid, hfp, u32be(exp));
+  return concat(utf8(prologueId(version)), Uint8Array.of(0x01), sid, hfp, u32be(exp));
 }
 
 /** Reconnection prologue: "elffuss-link/v1" || 0x02 || rv_id (16 bytes). */
-export function reconnectPrologue(rvId) {
+export function reconnectPrologue(rvId, version = 1) {
   if (!isBytes(rvId) || rvId.length !== 16) throw new LinkError('range', 'rv_id');
-  return concat(utf8(PROTOCOL_ID), Uint8Array.of(0x02), rvId);
+  return concat(utf8(prologueId(version)), Uint8Array.of(0x02), rvId);
+}
+
+/*
+ * v2 (SECURITY.md §15) changes only the prologue's protocol id, to
+ * "elffuss-link/v2". Every HKDF label above keeps its "elffuss-link/v1/…"
+ * string, so the psk chain of an existing pairing continues across the
+ * upgrade; v2 keys still differ from v1 keys because the Noise protocol name
+ * and this prologue enter h and ck.
+ */
+export const PROTOCOL_ID_V2 = 'elffuss-link/v2';
+export const PROTOCOL_VERSIONS = Object.freeze([1, 2]);
+
+function prologueId(version) {
+  if (version === 1) return PROTOCOL_ID;
+  if (version === 2) return PROTOCOL_ID_V2;
+  throw new LinkError('protocol', `unknown protocol version ${version}`);
 }

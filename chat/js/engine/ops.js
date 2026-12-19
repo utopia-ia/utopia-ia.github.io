@@ -225,9 +225,12 @@ function createContext(device, opts = {}) {
   // Buffers de trabajo reciclables. Un forward crea cientos de tensores
   // intermedios; sin reciclado se asignan y liberan cientos de buffers por
   // token, que es trabajo del driver por nada.
-  // El pico de memoria prestada SIN reciclar. No es decoración: el pozo solo se
-  // vacía al terminar un token, así que dentro de un prefill de N tokens se
-  // acumulan todos los intermedios de todas las capas, y cada uno escala con N.
+  // El pico de memoria PRESTADA (lo que está en uso, no lo que el pozo guarda
+  // libre). Dentro de una pasada cada capa devuelve sus intermedios al acabar
+  // (`recycleDesde`) y, en un prefill troceado, también su entrada (`devuelve`);
+  // el pozo entero vuelve con `recycle()`, que el modelo llama al terminar un
+  // token y, en un prefill troceado, entre lote y lote. Así que el pico es el de
+  // UNA pasada: escala con los tokens del lote, no con el prompt.
   // Sin este número, «cuánta memoria del dispositivo pide esto» era una suposición.
   ctx.picoBytes = 0;
   ctx.vivosBytes = 0;
@@ -240,8 +243,13 @@ function createContext(device, opts = {}) {
   // modelo dice ruido. Con la marca, un buffer reciclado es un valor nuevo.
   let reparto = 0;
   ctx.marcaDe = new WeakMap();
+  // La talla con la que el pozo entrega `bytes` con esa etiqueta: múltiplos de
+  // 256 B o, con PLAN, el escalón grueso de la atención. Aparte para que quien
+  // reserva una talla (ver `tallaAtencion`) sepa cuál conservar.
+  ctx.tallaDe = (bytes, label) =>
+    (ctx._plan && TALLA_GRUESA.has(label) ? tallaGruesa(bytes, ctx._topeTalla) : Math.max(4, Math.ceil(bytes / 256) * 256));
   ctx.alloc = function (bytes, label) {
-    const size = ctx._plan && TALLA_GRUESA.has(label) ? tallaGruesa(bytes, ctx._topeTalla) : Math.max(4, Math.ceil(bytes / 256) * 256);
+    const size = ctx.tallaDe(bytes, label);
     const free = ctx.scratchFree.get(size);
     let buf = free && free.pop();
     if (!buf) buf = device.createBuffer({ label, size, usage: storageUsage() });
@@ -253,7 +261,8 @@ function createContext(device, opts = {}) {
     return buf;
   };
 
-  // Devuelve al pozo todo lo prestado. Lo llama el modelo al terminar un token.
+  // Devuelve al pozo todo lo prestado. Lo llama el modelo al terminar un token
+  // y, en un prefill troceado, entre lote y lote.
   ctx.recycle = function () {
     for (const b of ctx.uniforms) ctx.uniformFree.push(b);
     ctx.uniforms = [];
@@ -281,6 +290,25 @@ function createContext(device, opts = {}) {
     if (globalThis.__ELFFUSS_PLAN === true) ordenaPozo(ctx);
   };
 
+  // DESTRUYE lo que el pozo guarda libre, salvo las tallas de `conserva`. No
+  // toca nada prestado. Lo usa un prefill troceado en dos momentos en que sabe
+  // que lo libre no va a volver: al empezar (lo que dejó el forward anterior o
+  // el último token: la atención de otra nKv, el lote corto de otro prompt) y
+  // antes de un último lote más corto que los demás, que no reutiliza ninguna
+  // talla del lote entero salvo la atención reservada. Sin esto, ese medio pozo
+  // muerto se sumaba al pico hasta que `recycle()` lo daba por viejo, dos
+  // reciclados después. `destroy()` es seguro con trabajo ya enviado.
+  ctx.sueltaLibres = function (conserva = null) {
+    const prestadas = new Set(ctx.scratch.map((e) => e.size));
+    for (const [size, lista] of ctx.scratchFree) {
+      if (conserva && conserva.has(size)) continue;
+      for (const b of lista) b.destroy();
+      ctx.scratchFree.delete(size);
+      // Si hay uno de esa talla prestado, su uso sigue contando.
+      if (!prestadas.has(size)) ctx._usoTalla.delete(size);
+    }
+  };
+
   // Devuelve al pozo lo prestado A PARTIR de una marca, salvo los buffers que
   // siguen vivos. Sirve para reciclar ENTRE CAPAS sin esperar al final del
   // forward: los intermedios de la capa N están muertos en cuanto la capa N ha
@@ -305,6 +333,26 @@ function createContext(device, opts = {}) {
     }
     ctx.scratch.length = marca;
     for (const e of quedan) ctx.scratch.push(e);
+  };
+
+  // Devuelve al pozo UN buffer prestado, esté donde esté. Es para la entrada de
+  // una capa: queda por debajo de la marca de la capa (se pidió antes), así que
+  // `recycleDesde` no la ve, y sin esto la salida de cada capa seguía prestada
+  // hasta el final de la pasada (la cadena residual: una fila de embedding por
+  // capa y por token del lote). Mismo orden de cola que `recycleDesde`: quien la
+  // reciba la escribe en un despacho POSTERIOR a todos los que la leyeron.
+  // Devuelve false si no estaba prestado (no es del pozo, o ya volvió).
+  ctx.devuelve = function (buf) {
+    for (let k = ctx.scratch.length - 1; k >= 0; k--) {
+      const e = ctx.scratch[k];
+      if (e.buf !== buf) continue;
+      ctx.scratch.splice(k, 1);
+      if (!ctx.scratchFree.has(e.size)) ctx.scratchFree.set(e.size, []);
+      ctx.scratchFree.get(e.size).push(e.buf);
+      ctx.vivosBytes -= e.size;
+      return true;
+    }
+    return false;
   };
 
   // Agrupa todo lo que ocurra dentro en UN command encoder y UN submit. Con ~423
@@ -525,6 +573,24 @@ const BG_TOPE = 1 << 15;
 // sin dispositivo revisa el WGSL de todo pipeline que enlaza uno de ellos en
 // los modelos de juguete.
 const TALLA_GRUESA = new Set(['scores', 'softmax.out', 'attn.parc']);
+
+// La talla de esos mismos tres en un prefill troceado. `reservada` es la del lote
+// más largo contra la nKv FINAL del forward (ver `topeAtencion` en model.js): la
+// misma en todos los lotes, así que el pozo entrega el mismo buffer lote tras
+// lote en vez de uno nuevo por lote que se queda muerto. Exacta por la misma
+// regla que la talla gruesa: los kernels recorren lo que dicen sus parámetros
+// (nKv, tokens, bloques), nunca el largo del buffer. Si la reserva no cabe en el
+// dispositivo, la exacta, como siempre. Sin `tope` (fuera de un prefill
+// troceado), la exacta. Con él, la talla que entrega el pozo se apunta en
+// `tope.tallas`: son las que el forward conserva cuando suelta el resto del
+// pozo antes de un último lote corto (ver `sueltaLibres`).
+function tallaAtencion(ctx, label, exacta, tope, reservada) {
+  if (!tope) return exacta;
+  const t = reservada > exacta && reservada <= ctx._topeTalla ? reservada : exacta;
+  tope.tallas?.add(ctx.tallaDe(t, label));
+  return t;
+}
+
 // `tope`: lo más grande que admite el dispositivo para un buffer que se enlaza
 // entero (el menor de `maxBufferSize` y `maxStorageBufferBindingSize`). El
 // escalón nunca pasa de la siguiente potencia de dos, así que con límites que
@@ -807,6 +873,13 @@ export function createQuantOps(device, opts = {}) {
   }
 
   return {
+    // La rejilla de un tipo, o null si no la lleva. La pide el matmul por
+    // experto de Qwen4, que tiene su propio shader y no pasa por `matmul`.
+    async rejilla(type) {
+      const t = info(type).table;
+      return t ? await tableBuf(t) : null;
+    },
+
     // Descuantiza un tensor completo a f32. No se usa en el forward — ahí
     // descuantiza el propio matmul, sin materializar nada. Existe porque es el
     // kernel que permite comparar peso a peso contra la referencia de CPU, que
@@ -1225,9 +1298,10 @@ export function createNNOps(device, opts = {}) {
 
     // Softmax por filas con máscara causal calculada en el shader. `ventana` > 0
     // añade la de atención por ventana deslizante (ver el shader).
-    async softmax(src, { rows, nKv, nQ, nPast = 0, scale = 1, ventana = 0 }) {
+    async softmax(src, { rows, nKv, nQ, nPast = 0, scale = 1, ventana = 0, tope = null }) {
       const p = await get('softmax_' + WG_SM, () => softmaxShader(WG_SM));
-      const dst = ctx.alloc(rows * nKv * 4, 'softmax.out');
+      const dst = ctx.alloc(tallaAtencion(ctx, 'softmax.out', rows * nKv * 4, tope,
+        tope ? rows / nQ * Math.max(nQ, tope.tokens) * Math.max(nKv, tope.nKv) * 4 : 0), 'softmax.out');
       const params = ctx.uniform([
         new Uint32Array([nKv, nQ, nPast, rows]), new Float32Array([scale]), new Uint32Array([ventana, 0, 0]),
       ]);
@@ -1297,8 +1371,10 @@ export function createSSMOps(device, opts = {}) {
       return out;
     },
 
-    async gatedNorm(src, w, z, rows, ne0, eps) {
-      const p = await get('gated_norm_' + WG, () => gatedNormShader(WG));
+    // `sigmoide` (Qwen4): puerta sigmoid(z) en vez de silu(z). Va en la clave
+    // del pipeline: con una sola clave el primero que compilara fijaría la puerta.
+    async gatedNorm(src, w, z, rows, ne0, eps, sigmoide = false) {
+      const p = await get('gated_norm_' + WG + (sigmoide ? '_sig' : ''), () => gatedNormShader(WG, sigmoide));
       const dst = ctx.alloc(rows * ne0 * 4, 'gnorm.out');
       const params = ctx.uniform([new Uint32Array([ne0, rows]), new Float32Array([eps, 0])]);
       await dispatchRows(ctx, 'gated_norm', p, [src, w, z, dst, params], rows);
@@ -1351,7 +1427,9 @@ export function createAttnOps(device, opts = {}) {
     },
 
     // QKᵀ SIN escalar ni enmascarar: de eso se encarga el softmax.
-    async scores(q, k, { headDim, heads, kvHeads, tokens, nKv, nPast = 0, kvF16 = false }) {
+    async scores(q, k, { headDim, heads, kvHeads, tokens, nKv, nPast = 0, kvF16 = false, tope = null }) {
+      const talla = tallaAtencion(ctx, 'scores', heads * tokens * nKv * 4, tope,
+        tope ? heads * Math.max(tokens, tope.tokens) * Math.max(nKv, tope.nKv) * 4 : 0);
       // La precisión va en la CLAVE del pipeline. Sin ella, la primera llamada
       // fijaría el shader y la segunda reutilizaría el compilado para la otra
       // precisión: leería la caché con el tipo equivocado y devolvería basura
@@ -1371,14 +1449,14 @@ export function createAttnOps(device, opts = {}) {
       if (puedeCompartir) {
         const pS = await get(`attn_scores_sh_${headDim}_${grupo}_${WG}${kvF16 ? '_h' : ''}`,
           () => attnScoresSharedShader({ headDim, grupo, kvF16, wg: WG }));
-        const dst = ctx.alloc(heads * tokens * nKv * 4, 'scores');
+        const dst = ctx.alloc(talla, 'scores');
         const params = ctx.uniform([new Uint32Array([headDim, heads, kvHeads, tokens, nKv, 0, 0, 0])]);
         await dispatchXYZ(ctx, 'attn_scores_sh', pS, [q, k, dst, params],
           Math.ceil(nKv / WG), kvHeads, tokens);
         return dst;
       }
       const p = await get(`attn_scores_${WG}${kvF16 ? '_h' : ''}`, () => attnScoresShader(WG, kvF16));
-      const dst = ctx.alloc(heads * tokens * nKv * 4, 'scores');
+      const dst = ctx.alloc(talla, 'scores');
       const params = ctx.uniform([new Uint32Array([headDim, heads, kvHeads, tokens, nKv, nPast, 0, 0])]);
       await dispatchN(ctx, 'attn_scores', p, [q, k, dst, params],
         Math.ceil(heads * tokens * nKv / WG));
@@ -1401,7 +1479,7 @@ export function createAttnOps(device, opts = {}) {
     // Si alguna falla NO se falla: se usa el camino de siempre, que da el mismo
     // resultado más despacio. Un modelo con otra forma tiene que seguir
     // corriendo.
-    async combine(probs, v, { headDim, heads, kvHeads, tokens, nKv, nPast = 0, kvF16 = false }) {
+    async combine(probs, v, { headDim, heads, kvHeads, tokens, nKv, nPast = 0, kvF16 = false, tope = null }) {
       const grupo = kvHeads > 0 ? heads / kvHeads : 0;
       const SUB = 64;
       const puedePartir = globalThis.__ELFFUSS_COMBINE_SPLIT !== false &&
@@ -1413,7 +1491,8 @@ export function createAttnOps(device, opts = {}) {
         const pS = await get(`attn_combine_split_${headDim}_${grupo}_${SUB}${kvF16 ? '_h' : ''}`,
           () => attnCombineSplitShader({ headDim, grupo, subTrozo: SUB, kvF16 }));
         const pR = await get(`combine_reduce_${WG_EW}`, () => combineReduceShader(WG_EW));
-        const parc = ctx.alloc(tokens * heads * bloques * headDim * 4, 'attn.parc');
+        const parc = ctx.alloc(tallaAtencion(ctx, 'attn.parc', tokens * heads * bloques * headDim * 4, tope,
+          tope ? Math.max(tokens, tope.tokens) * heads * bloquesCombine(Math.max(nKv, tope.nKv)) * headDim * 4 : 0), 'attn.parc');
         const dst = ctx.alloc(tokens * heads * headDim * 4, 'attn.out');
         const parS = ctx.uniform([new Uint32Array([headDim, heads, kvHeads, tokens, nKv, bloques, 0, 0])]);
         const parR = ctx.uniform([new Uint32Array([headDim, heads, tokens, bloques])]);

@@ -2,7 +2,7 @@
   "schema": "elffuss-home/link-pin@1",
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show), and frame/ is what its deploy/product-frame.mjs builds at that commit, served at /link/; node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "cbf30e11945ee97e63a33fad36c9f797a4a491f7",
+  "commit": "debcdec0f31f909297e14119d118e359d47bebc8",
   "files": [
     {
       "from": "client/link-client.js",
@@ -12,7 +12,7 @@
     {
       "from": "client/provider-remote.js",
       "to": "provider-remote.js",
-      "sha256": "b9a9ca1f1be9e0e4236dd5922f7d8fb0fc7d41b66c9a56df3234548670c44bd2"
+      "sha256": "68bd5571785ac34f9fae67d4227ac369eea4f65bb4da7a5f7f58f8de2b76675d"
     },
     {
       "from": "client/where.js",
@@ -32,7 +32,7 @@
     {
       "from": "proto/kids-prompts.js",
       "to": "proto/kids-prompts.js",
-      "sha256": "28f209920cf2724d6491c027507ae112a0d4fc6d092ca7d6b8e6aeb4e0ddc8a7"
+      "sha256": "7af45dd9d608125c8fdd9f0c07180acede34e0a9123a28f22ce1a03798b92bbb"
     },
     {
       "from": "core/bytes.js",
@@ -61,7 +61,7 @@
     "files": [
       {
         "to": "LINK-FRAME.json",
-        "sha256": "0385a9c9f5efa4e2ee30a5eb39ec88fa304d4b3cbb1519919c7360059b28f157"
+        "sha256": "ec469f48b9aa74b319f0403d7a555c9bda08615c8044da27f706902ead9f6d8e"
       },
       {
         "to": "frame.css",
@@ -69,11 +69,11 @@
       },
       {
         "to": "frame.html",
-        "sha256": "76f0605d6e4c5b737076bc343622afde5e65b1439cd96daa987c9e9525f5ab26"
+        "sha256": "dfab03f7c345e67e9425352cd584031fb4771e090b79c2954fb2e4907bbd36e5"
       },
       {
         "to": "frame.js",
-        "sha256": "740362f530232cd6594279f6cd31db3de3f47350bb026268447864ab782b34d0"
+        "sha256": "9f4c1fe3a5468a4f130c60f4dc0fa6b9646785778a4b3c3f2821fcfcbd054f7c"
       },
       {
         "to": "lib/core/bytes.js",
@@ -89,7 +89,7 @@
       },
       {
         "to": "lib/core/index.js",
-        "sha256": "49537b0df61cda04b26fc6ea80844c901b7356dff140ab4e7fab919195e0a390"
+        "sha256": "e274a83910c9815e64bbb997a7ca0deed989b61f83f2f891a145d154e825bb79"
       },
       {
         "to": "lib/core/keys.js",
@@ -108,8 +108,12 @@
         "sha256": "6591876a0836ad3156c25e246d11052ece40a4b7df9bd5fa5f29eba6a44c97c5"
       },
       {
+        "to": "lib/core/mlkem.js",
+        "sha256": "0d21856face0065dd3f1aed25d0ea9cd3e4b70094b0a56d8140adc938675f5a4"
+      },
+      {
         "to": "lib/core/noise.js",
-        "sha256": "f98bdc0c3453ed1c87038d57787865742da5e82696c7d99ccf64c3bb774204f6"
+        "sha256": "2fcbba5e657b730264945a9a2a2bc6682c6aa27865306a51a398879fc7b2b3d3"
       },
       {
         "to": "lib/core/oplog.js",
@@ -145,7 +149,7 @@
       },
       {
         "to": "lib/core/schedule.js",
-        "sha256": "0c86ba2bbbe0fc91f3e3a2d88422506c45726bc0e2dc3d3cc2bd85b276950897"
+        "sha256": "152f3f2122d25cf4d765a253734db645f1d32bebb034a28551f82ba5233e49bc"
       },
       {
         "to": "lib/core/seal.js",
@@ -153,19 +157,23 @@
       },
       {
         "to": "lib/core/session.js",
-        "sha256": "212af85bfdd48e80d1252c2d2b45d1e47e537429b533da68bf9d693e92243ee6"
+        "sha256": "121cc775c856d33a44f47c9f6e20a5f3ae4f3bced2350e076bd780101216a3e4"
       },
       {
         "to": "lib/proto/channel.js",
-        "sha256": "fa07a765e919a3b80067d9e2635deff1bb8abbbfcbc9d1759c228e1d2dc900bf"
+        "sha256": "05038eb32125c3eae8a150a7398ba52198ef71b1c5f5e9f7a57b43d1217f3787"
       },
       {
         "to": "lib/proto/common.js",
-        "sha256": "0c1a3b9f47cd8aeab717a4282f128015969d9a433748ac6eb90bb933fd725535"
+        "sha256": "81a17c1c3671c0a8e554164ebcbcc7608ac8a558fb9e9e9e52e861704ec3b293"
+      },
+      {
+        "to": "lib/proto/gateway.js",
+        "sha256": "4fdeccd100e453604121db296d440cb0a9e3bb26c628a701bb1c1dce14f5ace4"
       },
       {
         "to": "lib/proto/hub.js",
-        "sha256": "de98816d827b7068731d47be6facc4c28b55d187d4e5e543b60386da5ed09ce9"
+        "sha256": "65f52e039c89d2911a179cf7e895642b38580e7475f16e8ad56dc81d4a3ffde1"
       },
       {
         "to": "lib/proto/kids-data/filter-es-dibujo.starter.txt",
@@ -180,8 +188,12 @@
         "sha256": "55467d0b86ee42c7898ffeff5d6784fad133e2a36d4346ddf70b5b1f95736696"
       },
       {
+        "to": "lib/proto/kids-log.js",
+        "sha256": "690927aa59112786468acaa47e23b3a2df369a558549a4e63c7eb7bcbc8c44a2"
+      },
+      {
         "to": "lib/proto/kids-prompts.js",
-        "sha256": "28f209920cf2724d6491c027507ae112a0d4fc6d092ca7d6b8e6aeb4e0ddc8a7"
+        "sha256": "7af45dd9d608125c8fdd9f0c07180acede34e0a9123a28f22ce1a03798b92bbb"
       },
       {
         "to": "lib/proto/kids.js",
@@ -197,19 +209,23 @@
       },
       {
         "to": "lib/proto/sat.js",
-        "sha256": "d4f67b846512c7477986b56cd65b97b899dc01522c3f2a889847efe4ca82909c"
+        "sha256": "dbdb44c01a4158596af383b80dc2a98f5842ebd239b21bd47fc39ef6e8cbb807"
       },
       {
         "to": "lib/proto/scheduler.js",
-        "sha256": "048e764b7de8f2fc09170a585e4121f540f5aacd78252c7d76b0d0591bc668d3"
+        "sha256": "4bbbfbde600bb6db0f1240a03a02581ea1ee530af35181b7f520268cda003901"
       },
       {
         "to": "lib/proto/schemas.js",
-        "sha256": "17d2752198794d76e8302c4f1e4a1384c7491eaf415bcfa401c1d825ded76985"
+        "sha256": "2270c94f90e2aedab76575f089366f10dce208992bd4f439a54cffec9a08a64e"
       },
       {
         "to": "lib/proto/sdp.js",
         "sha256": "6af90e3a60313cb37ecd89729af86727f8e56b850082cc3e2d990529dab24879"
+      },
+      {
+        "to": "lib/proto/seclog.js",
+        "sha256": "81b7b9b93b71d3f726acbb17511a0108dc909c204626f45deb0aa6a4bba16ab7"
       },
       {
         "to": "lib/proto/wordlist-es.js",
@@ -228,8 +244,56 @@
         "sha256": "b201f05ca5810df68251e193a61707f06c5a2aebb40124e7bd708f347dcc3ce4"
       },
       {
+        "to": "lib/vendor/noble-curves-2.4.0/LICENSE",
+        "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/fft.js",
+        "sha256": "a4b2ff7ca33f4acc85d61f0e83ec3303c3f6b38ecc19b20d0f6462d820e518cf"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/modular.js",
+        "sha256": "9ced3aa10598277a735e54f7b61d88e929d565da884ba5385f9006ebb3b6aab2"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/utils.js",
+        "sha256": "77573344121fea1b1dcecaf4f52e18b32f7cbf3256af135b528693f39f9c3abc"
+      },
+      {
+        "to": "lib/vendor/noble-hashes-2.4.0/LICENSE",
+        "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
+      },
+      {
+        "to": "lib/vendor/noble-hashes-2.4.0/_u64.js",
+        "sha256": "b09da8c07fe8187c07649494cdb7cd0bcf13df90b506a9473d19e4d5f8c2e102"
+      },
+      {
+        "to": "lib/vendor/noble-hashes-2.4.0/sha3.js",
+        "sha256": "9a81e1edb24eae27b335533220167609cfb58008c5690e140ce478acdc669f32"
+      },
+      {
+        "to": "lib/vendor/noble-hashes-2.4.0/utils.js",
+        "sha256": "037ad49adb78168b6b699598fd33f85f7877456b1d28b4d032e2a1a16807947c"
+      },
+      {
+        "to": "lib/vendor/noble-post-quantum-0.7.1/LICENSE",
+        "sha256": "0dea4b70b40ca57e3cfe30186e3dbd245147fe4d83ac566e92e70203aac59034"
+      },
+      {
+        "to": "lib/vendor/noble-post-quantum-0.7.1/_crystals.js",
+        "sha256": "d7b9eaef195132d2f52df29d006365b8f4e50efaaed99f0ba04d6e7237312483"
+      },
+      {
+        "to": "lib/vendor/noble-post-quantum-0.7.1/ml-kem.js",
+        "sha256": "7fe751318b6b034de855015747dbe250e3bd2270d01b631fe3c2ab6ea0c88975"
+      },
+      {
+        "to": "lib/vendor/noble-post-quantum-0.7.1/utils.js",
+        "sha256": "40bc1d105cdbd88065ac658920713ba322c7887f592f9452c176915b245a8282"
+      },
+      {
         "to": "scan.js",
-        "sha256": "69d57bdbecbb398b1ce6797aba2e062323d5d4a44cd98d59b11d88118c96b488"
+        "sha256": "52796d5b082029f24e333c95df7350935eeb89ca1efd22e2acd22603b6a27bd0"
       },
       {
         "to": "shared/dom.js",

@@ -36,11 +36,14 @@ const jsonish = (maxLen) => (v) => {
   }
 };
 
+// Own fields only: `k in shape` also took what every object inherits (`constructor`, `toString`, `__proto__`), so a
+// paired device could add one of those of any size and it was never checked (found by the infra thread's red team,
+// 2026-12-06: a 5 KB `constructor` in llm.abort passed).
 function check(shape, v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  for (const k of Object.keys(v)) if (!(k in shape)) return false;
+  for (const k of Object.keys(v)) if (!Object.hasOwn(shape, k)) return false;
   for (const [k, f] of Object.entries(shape)) {
-    if (!(k in v)) {
+    if (!Object.hasOwn(v, k)) {
       if (f.optional) continue;
       return false;
     }
@@ -80,6 +83,9 @@ export const CTL = {
   'ratchet.commit': ['H', { gen: int(1, 0xffffffff) }],
   'ratchet.ack': ['S', { gen: int(1, 0xffffffff) }],
   'rv.ids': ['H', { rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42) }],
+  // elffuss-link/v2 (SECURITY.md §15.4): the hub speaks v2, and these are the device's v2 mailbox ids (namespace
+  // "sub/v2"). Sent only to satellites whose authenticated app_ver is >= 1.1.0, so older ones never see the word.
+  proto: ['H', { max: int(2, 2), rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42) }],
   caps: ['H', { caps: CAPS }],
   ping: ['B', { n: int(0, 0xffffffff) }],
   pong: ['B', { n: int(0, 0xffffffff) }],
@@ -146,7 +152,7 @@ export const RPC = {
   'task.end': ['H', { tid: JOB, mime: oneOf(...RESULT_MIMES), size: int(1, MAX_RESULT), sha256: b64(32), width: int(1, 2048), height: int(1, 2048) }],
   'task.err': ['H', {
     cid: opt(CID), tid: opt(JOB),
-    code: oneOf('busy', 'scope', 'policy', 'schedule', 'daily-limit', 'filtered', 'unavailable', 'aborted', 'hub-gone', 'internal', 'suspended'),
+    code: oneOf('busy', 'quota', 'scope', 'policy', 'schedule', 'daily-limit', 'filtered', 'unavailable', 'aborted', 'hub-gone', 'internal', 'suspended'),
     message: str(300), resume: opt(str(5, /^\d\d:\d\d$/)),
   }],
   'task.cancel': ['S', { tid: JOB }],
@@ -166,3 +172,25 @@ export function validate(ch, from, m) {
 }
 
 export { jsonish };
+
+// ---------------------------------------------------------------------------------------------------------------
+// Roles (infra thread, spec 001 FR-039, research R16; red team H6). The direction says who may send a word, not WHICH
+// satellite: a phone could send a node's words and a node a phone's. Each satellite role lists the words it may send;
+// a word outside its row is a protocol violation, like an unknown word. Today the only role is `device`; nodes (phase C)
+// add their row here, and the hub passes the role of each session to its channel.
+// ---------------------------------------------------------------------------------------------------------------
+
+export const ROLE_WORDS = Object.freeze({
+  device: Object.freeze({
+    ctl: Object.freeze(['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'profile.answer', 'ping', 'pong', 'bye']),
+    rpc: Object.freeze(['llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel']),
+  }),
+});
+
+/** Throws LinkError('protocol') when `role` may not send `m` on `ch`. Call after validate(). */
+export function checkRole(ch, role, m) {
+  const row = Object.hasOwn(ROLE_WORDS, role) ? ROLE_WORDS[role] : null;
+  const words = row && Object.hasOwn(row, ch) ? row[ch] : null;
+  if (!words || !words.includes(m.t)) throw new LinkError('protocol', `${m.t} is not a ${role}'s word`);
+  return m;
+}

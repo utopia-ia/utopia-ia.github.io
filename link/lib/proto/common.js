@@ -17,7 +17,36 @@ import { WORDS } from './wordlist-es.js';
  */
 export const SUITE = P256;
 
-export const APP_VER = '1.0.0';
+// Raised on every frame release from 1.2.0 on (spec 001 plan §Deployment, step 2): the Central gates each new word on
+// the session's authenticated app_ver, so a frame must say which words it knows.
+export const APP_VER = '1.2.0';
+/**
+ * Frames from this version accept `quota` (with `resume`) in task.err. The Central answers a picture over its limits
+ * with `quota` only to them; older frames get `busy`, which they know (spec 001 FR-019, deployment step 3).
+ */
+export const QUOTA_MEDIA_FROM = '1.2.0';
+/**
+ * elffuss-link/v2 (SECURITY.md §15.4). The hub announces `proto{max: 2}` only to
+ * satellites whose authenticated msg1/msg3 `app_ver` is at least PROTO_V2_FROM,
+ * so an older satellite never meets the new word (its schemas are closed).
+ */
+export const PROTO_MAX = 2;
+export const PROTO_V2_FROM = '1.1.0';
+
+const VER = /^(\d{1,6})(?:\.(\d{1,6}))?(?:\.(\d{1,6}))?/;
+const verParts = (s) => {
+  const m = typeof s === 'string' ? VER.exec(s) : null;
+  return m ? [1, 2, 3].map((i) => Number(m[i] ?? 0)) : null;
+};
+
+/** `a` >= `b` for major.minor.patch ("1.10.0" > "1.9.3"); anything unparsable counts as older. */
+export function appVerAtLeast(a, b) {
+  const x = verParts(a);
+  const y = verParts(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return true;
+}
 export const PAIR_WINDOW_S = 300; // §5.2
 export const PAIR_ROTATE_S = 30;
 export const RECORD_DAYS = 180; // §5.8 expires_at

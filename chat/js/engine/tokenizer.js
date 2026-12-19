@@ -85,6 +85,10 @@ const PRE_PATTERNS = {
 PRE_PATTERNS.llama3 = CONTRACTIONS + '|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+' +
   TAIL.replace('|\\p{N}|', '|\\p{N}{1,3}|').replace('%M%', '');
 PRE_PATTERNS.lfm2 = PRE_PATTERNS.llama3;
+// Qwen4 declara `qwen4` y llama.cpp le asigna el MISMO patrón que a qwen35. Sin
+// el alias caía al de qwen2 y se descuadraban solo los textos con marcas
+// combinantes, que es el fallo que menos se ve.
+PRE_PATTERNS.qwen4 = PRE_PATTERNS.qwen35;
 PRE_PATTERNS.default = PRE_PATTERNS.qwen2;
 
 // `ignore_merges` de llama.cpp: si el trozo del pre-tokenizador ENTERO ya es un

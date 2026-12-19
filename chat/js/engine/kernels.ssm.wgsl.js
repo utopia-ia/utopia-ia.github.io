@@ -180,7 +180,9 @@ fn main(@builtin(workgroup_id) wid : vec3<u32>,
 // RMSNorm con puerta: rms(x) · W · silu(z).
 // El peso se aplica ANTES de multiplicar por silu(z), y silu(z) NO entra en el
 // cálculo de la media cuadrática. Es rms(x)·W·silu(z), no rms(x·silu(z))·W.
-export function gatedNormShader(wg = 128) {
+// `sigmoide`: Qwen4 usa la MISMA norma con puerta pero la puerta es sigmoid(z)
+// y no silu(z) (la única diferencia numérica de su GDN con la de qwen35).
+export function gatedNormShader(wg = 128, sigmoide = false) {
   return /* wgsl */`
 const WG : u32 = ${wg}u;
 struct P { ne0 : u32, rows : u32, eps : f32, pad : u32 };
@@ -208,7 +210,7 @@ fn main(@builtin(workgroup_id) wid : vec3<u32>,
   let scale = inverseSqrt(scratch[0] / f32(p.ne0) + p.eps);
   for (var c = lid.x; c < p.ne0; c = c + WG) {
     let zc = z[base + c];
-    dst[base + c] = src[base + c] * scale * w[c] * (zc / (1.0 + exp(-zc)));
+    dst[base + c] = src[base + c] * scale * w[c] * (${sigmoide ? '1.0' : 'zc'} / (1.0 + exp(-zc)));
   }
 }`;
 }

@@ -12,11 +12,18 @@
 //   video.animate(image, preset?, …)       Video          → an MP4 or WebM   id vid-…   (image: an img-… of the chat)
 //   video.generate(prompt, seconds?)       TextToVideo    → an MP4 or WebM   id vid-…
 //
+//   image.cutout(image)                    RemoveBg       → a PNG            id img-…   (the background taken out)
+//
 // A run: estimate() first (nothing downloaded; a device that cannot run it gets the reason, never a crash), the
 // product's consent for what is still to download, the chat model unloaded (the graphics memory is the task's while
 // it runs; a phone tab has about 2 GB), the task, dispose(), and the chat model loaded again. The result is kept in
 // this browser (IndexedDB «elffuss-media», shared by the products of one origin) under an id the model can pass back
 // later. Stopping aborts through the turn's signal: the SDK ends its Worker and every GPU buffer goes with it.
+//
+// With a Central (Elffuss Link) that says it makes the picture and has room for it (the frame's status: hub.draw,
+// hub.cutout, hub.video), the product's `central` hook sends it there instead: nothing is downloaded here and the chat
+// model stays where it is. What the Central makes today: a picture from words (square), the background taken out, a
+// photo in 3D moving. A picture changed from another one, music, voices and videos from words are made here.
 
 const DB = 'elffuss-media';
 const STORE = 'media';
@@ -30,12 +37,13 @@ const STORE = 'media';
 export const AUDIO_TOOLS = true;
 const isAudioTool = (name) => name.startsWith('audio.');
 const offered = (name) => AUDIO_TOOLS || !isAudioTool(name);
-export const MEDIA_TOOL_NAMES = ['image.generate', 'image.describe', 'audio.music', 'audio.sfx', 'audio.speak', 'video.animate', 'video.generate'].filter(offered);
+export const MEDIA_TOOL_NAMES = ['image.generate', 'image.describe', 'image.cutout', 'audio.music', 'audio.sfx', 'audio.speak', 'video.animate', 'video.generate'].filter(offered);
 
 const CATALOG = {
   en: [
     '- image.generate(prompt, aspect?, image?, strength?): make a picture. Write `prompt` in ENGLISH (translate the user\'s request): subject, style, light, colours. aspect: "1:1", "16:9" or "9:16". To change a picture of this chat («as a watercolour», «at night»), pass its id as image (img-…) and the change as prompt; strength 0.3 keeps it close, 0.9 almost a new one (0.7 by default)',
     '- image.describe(image, question?): look at a picture of this chat again (its id, img-…): what it shows and the text written in it. For a picture whose description you do not have, or a detail of it (what a sign says)',
+    '- image.cutout(image): take the background out of a picture of this chat (its id, img-…): a PNG of what is in front, on a transparent background',
     '- audio.music(prompt, seconds?): make music. `prompt` in ENGLISH: genre, instruments, mood, tempo. seconds 5 to 60',
     '- audio.sfx(prompt, seconds?): make a sound effect. `prompt` in ENGLISH. seconds 1 to 20',
     '- audio.speak(text, lang?): read a text aloud. `text` in the user\'s language, as it should be heard; lang "es" or "en"',
@@ -45,6 +53,7 @@ const CATALOG = {
   es: [
     '- image.generate(prompt, aspect?, image?, strength?): hacer una imagen. Escribe `prompt` en INGLÉS (traduce lo que pide el usuario): tema, estilo, luz, colores. aspect: "1:1", "16:9" o "9:16". Para cambiar una imagen de esta conversación («en acuarela», «de noche»), pasa su id en image (img-…) y el cambio en prompt; strength 0.3 la deja parecida, 0.9 casi nueva (0,7 por defecto)',
     '- image.describe(image, question?): volver a mirar una imagen de esta conversación (su id, img-…): lo que muestra y el texto escrito en ella. Para una imagen cuya descripción no tienes, o un detalle (qué pone en un cartel)',
+    '- image.cutout(image): quitar el fondo de una imagen de esta conversación (su id, img-…): un PNG con lo que está delante, sobre fondo transparente',
     '- audio.music(prompt, seconds?): hacer música. `prompt` en INGLÉS: género, instrumentos, ánimo, tempo. seconds de 5 a 60',
     '- audio.sfx(prompt, seconds?): hacer un efecto de sonido. `prompt` en INGLÉS. seconds de 1 a 20',
     '- audio.speak(text, lang?): leer un texto en voz alta. `text` en el idioma del usuario, tal como debe sonar; lang "es" o "en"',
@@ -71,6 +80,7 @@ export const MEDIA_ALIASES = Object.fromEntries(Object.entries({
   sfx: 'audio.sfx', sound_effect: 'audio.sfx', make_sound: 'audio.sfx', 'audio.sound': 'audio.sfx',
   speak: 'audio.speak', tts: 'audio.speak', text_to_speech: 'audio.speak', say: 'audio.speak', 'audio.tts': 'audio.speak',
   describe_image: 'image.describe', image_describe: 'image.describe', 'image.look': 'image.describe', 'image.read': 'image.describe', look_at_image: 'image.describe', see_image: 'image.describe', 'image.see': 'image.describe',
+  cutout: 'image.cutout', remove_background: 'image.cutout', remove_bg: 'image.cutout', 'image.remove_background': 'image.cutout', 'image.remove-bg': 'image.cutout', background_removal: 'image.cutout',
   animate: 'video.animate', animate_image: 'video.animate', image_to_video: 'video.animate', 'image.animate': 'video.animate',
   generate_video: 'video.generate', make_video: 'video.generate', text_to_video: 'video.generate', 'video.create': 'video.generate',
 }).filter(([, tool]) => offered(tool)));
@@ -99,6 +109,8 @@ const SPEC = {
     need: (o) => (o.prompt ? null : 'prompt'),
     images: (o) => (o.image ? { image: o.image } : {}),
     estimate: (mod, o, env) => mod.TextToImage.estimate(env),
+    // The Central draws from words only (a square picture); a change of another picture is made here.
+    central: (o) => (o.image ? null : { task: 'text-to-image', prompt: o.prompt, seed: o.seed }),
     exec: (task, o, _img, signal, mod, pics) => {
       if (!pics.image) return task.generate({ prompt: o.prompt, ...(o.aspect ? { aspect: o.aspect } : {}), ...(o.seed != null ? { seed: o.seed } : {}) }, { signal });
       const prompt = pics.caption && mod.composePrompt ? mod.composePrompt(pics.caption, o.prompt).prompt : o.prompt;
@@ -110,6 +122,21 @@ const SPEC = {
     module: 'image-to-text', cls: 'ImageToText', kind: 'image', prefix: 'img', image: true, describe: true,
     args: (a) => ({ image: str(a.image ?? a.id ?? a.media), question: str(a.question ?? a.q) }),
     need: () => null,
+  },
+  // The background taken out: BEN2 (elffuss-ai remove-bg, WebAssembly) here, or the Central's 'cutout'.
+  'image.cutout': {
+    module: 'remove-bg', cls: 'RemoveBg', kind: 'image', prefix: 'img', image: true,
+    args: (a) => ({ image: str(a.image ?? a.id ?? a.media) }),
+    need: () => null,
+    // Never on a phone or a tablet (see cutoutEstimate); elsewhere the SDK's own check, which remove-bg only has inside
+    // its run: the same one here, before any download (a test double may bring its own estimate).
+    estimate: (mod, _o, env) => (handheld() ? { fits: false, reason: 'memory', device: null, downloadBytes: 0, missingBytes: 0 }
+      : mod.RemoveBg?.estimate ? mod.RemoveBg.estimate(env) : cutoutEstimate(env)),
+    central: () => ({ task: 'cutout' }),
+    exec: async (task, _o, img, signal) => {
+      const r = await task.run(img, { signal });
+      return { blob: r.png, mime: 'image/png', width: r.width, height: r.height, device: r.device };
+    },
   },
   'audio.music': {
     module: 'audio', cls: 'Music', kind: 'audio', prefix: 'aud',
@@ -140,6 +167,8 @@ const SPEC = {
       seconds: clamp(num(a.seconds ?? a.duration), 2, 15), aspect: VIDEO_ASPECT[str(a.aspect)] }),
     need: () => null,
     estimate: (mod, o, env) => mod.Video.estimate({ ...env, ...(o.seconds ? { seconds: o.seconds } : {}), ...(o.aspect ? { aspect: o.aspect } : {}) }),
+    // The Central's photo in 3D: the same camera moves (Link VIDEO_MOVES), its own length and shape.
+    central: (o) => ({ task: 'image-to-video', move: o.preset || 'dolly-in' }),
     exec: (task, o, img, signal) => task.run(img, { ...(o.preset ? { preset: o.preset } : {}), ...(o.seconds ? { seconds: o.seconds } : {}), ...(o.aspect ? { aspect: o.aspect } : {}), signal }),
   },
   'video.generate': {
@@ -177,6 +206,58 @@ const SPEC = {
 /** The kind of media a tool makes ('image', 'audio', 'video'). */
 export const mediaKindOf = (tool) => SPEC[tool]?.kind || null;
 
+/** A phone or a tablet (an iPad says «Macintosh» and has a touch screen). */
+const handheld = () => Boolean(globalThis.navigator?.userAgentData?.mobile || /iPhone|iPad|iPod|Android/i.test(globalThis.navigator?.userAgent || ''))
+  || (globalThis.navigator?.platform === 'MacIntel' && globalThis.navigator?.maxTouchPoints > 1);
+
+/**
+ * What taking the background out would download here, and whether it can run: remove-bg has no estimate() of its own,
+ * so this asks the same registry and the same check the SDK runs before its download (remove-bg/impl.js checkCanRun).
+ * On a phone or a tablet never: BEN2 wants a WebAssembly heap of 3.5 GiB, and the tab of an iPhone is closed at 2 GB
+ * (measured, the graphics card's memory inside it); the heap probe there can still say yes.
+ */
+async function cutoutEstimate({ store, base }) {
+  const sdk = (p) => import(new URL(`sdk/${p}`, base).href);
+  const [{ loadRegistry, getModel, defaultModelId, eagerFiles }, { probeWebGPU, chooseVariant }, impl] = await Promise.all([sdk('core/registry.js'), sdk('core/device.js'), sdk('remove-bg/impl.js')]);
+  const reg = await loadRegistry();
+  const m = getModel(reg, defaultModelId(reg, 'remove-bg'));
+  const choice = chooseVariant(m, 'auto', await probeWebGPU());
+  const files = eagerFiles(m, choice.variant);
+  const downloadBytes = files.reduce((s, f) => s + f.size, 0);
+  let reason = null;
+  try { impl.checkCanRun(); } catch { reason = 'memory'; }
+  let missingBytes = null;
+  if (store && files.length) {
+    try {
+      const has = await Promise.all(files.map((f) => store.has(f.url, f.size)));
+      missingBytes = files.reduce((s, f, i) => s + (has[i] ? 0 : f.size), 0);
+    } catch { reason ||= 'store-unavailable'; }
+  }
+  return { fits: !reason, reason, device: choice.device, downloadBytes, missingBytes };
+}
+
+/**
+ * A picture for the Central (Link's limits for a task that starts from a photo): JPEG, at most 1024 px a side and
+ * 2 MiB. Returns { bytes: ArrayBuffer, mime } or throws { code: 'photo' }.
+ */
+async function photoForCentral(blob) {
+  const bmp = await createImageBitmap(blob);
+  const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const g = c.getContext('2d');
+  // A transparent picture (a background taken out) goes on white: JPEG has no transparency, and black would show.
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, w, h);
+  g.drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  for (const quality of [0.88, 0.78, 0.62]) {
+    const b = c.convertToBlob ? await c.convertToBlob({ type: 'image/jpeg', quality }) : await new Promise((r) => c.toBlob(r, 'image/jpeg', quality));
+    if (b && b.size <= 2 * 1024 * 1024) return { bytes: await b.arrayBuffer(), mime: 'image/jpeg' };
+  }
+  throw Object.assign(new Error('photo'), { code: 'photo' });
+}
+
 // ---------- Words ----------
 const W = {
   en: {
@@ -201,7 +282,12 @@ const W = {
       'not-in-registry': 'this model is not available yet', 'sdk-unavailable': 'the media tools did not load on this page',
     },
     cannot: (r) => `It cannot be made on this device: ${r}.`,
+    centralOff: 'Your Central is not connected now: switch on its computer and ask again.',
+    centralFailed: 'Your Central could not make it now. Try again in a while.',
+    madeCentral: 'made by your Central',
+    named: { 'image.cutout': (n) => `${n} · background out`, 'video.animate': (n) => `${n} · moving` },
     stage: {
+      central: 'Asking your Central…', centralQuiet: 'Your Central has not answered yet. You can wait, or press Stop.', centralStep: (i, n) => `Your Central · step ${i} of ${n}`,
       checking: 'Checking the model…', loading: 'Loading the model…', ready: 'Model ready', done: 'Done',
       downloading: (a, b, p) => `Downloading the model · ${a} of ${b} · ${p} %`,
       encode: 'Reading the description…', step: (i, n) => `Step ${i} of ${n}`, decode: 'Decoding…', 'encode-png': 'Saving the picture…',
@@ -233,7 +319,12 @@ const W = {
       'not-in-registry': 'este modelo aún no está disponible', 'sdk-unavailable': 'las herramientas de imagen, audio y vídeo no han cargado en esta página',
     },
     cannot: (r) => `No se puede hacer en este dispositivo: ${r}.`,
+    centralOff: 'Tu Central no está conectada ahora: enciende su ordenador y vuelve a pedirlo.',
+    centralFailed: 'Tu Central no ha podido hacerlo ahora. Prueba otra vez dentro de un rato.',
+    madeCentral: 'hecho por tu Central',
+    named: { 'image.cutout': (n) => `${n} · sin fondo`, 'video.animate': (n) => `${n} · en movimiento` },
     stage: {
+      central: 'Pidiéndoselo a tu Central…', centralQuiet: 'Tu Central aún no ha contestado. Puedes esperar o pulsar Parar.', centralStep: (i, n) => `Tu Central · paso ${i} de ${n}`,
       checking: 'Comprobando el modelo…', loading: 'Cargando el modelo…', ready: 'Modelo listo', done: 'Hecho',
       downloading: (a, b, p) => `Descargando el modelo · ${a} de ${b} · ${p} %`,
       encode: 'Leyendo la descripción…', step: (i, n) => `Paso ${i} de ${n}`, decode: 'Decodificando…', 'encode-png': 'Guardando la imagen…',
@@ -341,6 +432,23 @@ async function tx(mode, fn) {
     }
   }
 }
+// Safari keeps no Blob in IndexedDB in a private window (nor does Playwright's WebKit, whose sessions are all private):
+// the put fails with «Error preparing Blob/File data to be stored in object store». Then the bytes are kept as an
+// ArrayBuffer (`bytes`) and every read gives the Blob back, so nothing else changes.
+async function save(rec) {
+  let r = rec;
+  if (r.bytes instanceof ArrayBuffer && r.blob) { const { blob, ...rest } = r; r = rest; }
+  try {
+    await tx('readwrite', (s) => (s ? s.put(r) : (mem.set(r.id, rec), null)));
+  } catch (e) {
+    if (!(r.blob instanceof Blob)) throw e;
+    const { blob, ...rest } = r;
+    const flat = { ...rest, mime: r.mime || blob.type || '', bytes: await blob.arrayBuffer() };
+    await tx('readwrite', (s) => (s ? s.put(flat) : (mem.set(r.id, rec), null)));
+  }
+}
+const thaw = (r) => (r && !r.blob && r.bytes instanceof ArrayBuffer ? { ...r, blob: new Blob([r.bytes], { type: r.mime || '' }) } : r);
+
 const ID_CHARS = 'abcdefghijkmnpqrstuvwxyz23456789';
 function newMediaId(prefix) {
   const r = crypto.getRandomValues(new Uint8Array(4));
@@ -373,7 +481,7 @@ export async function putMedia(item) {
   for (let k = 0; k < 5; k++) { id = newMediaId(PREFIX[item.kind] || 'med'); if (!(await getMedia(id))) break; }
   const rec = { id, kind: item.kind, mime: item.mime || item.blob?.type || '', name: item.name || id, size: item.blob?.size || 0,
     created: Date.now(), chat: item.chat || null, source: item.source || 'made', meta: item.meta || {}, blob: item.blob, text: item.text };
-  await tx('readwrite', (s) => (s ? s.put(rec) : (mem.set(id, rec), null)));
+  await save(rec);
   const { blob, text, ...head } = rec;
   return head;
 }
@@ -382,20 +490,20 @@ export async function putMedia(item) {
 export async function getMedia(id) {
   if (!id) return null;
   const r = await tx('readonly', (s) => (s ? s.get(String(id)) : { result: mem.get(String(id)) })).catch(() => null);
-  return r || null;
+  return thaw(r) || null;
 }
 
 /** The newest item of a kind in a chat (what a model that leaves the id out means), or null. */
 export async function latestMedia(kind, chat) {
   const all = await tx('readonly', (s) => (s ? (chat ? s.index('chat').getAll(chat) : s.getAll()) : { result: [...mem.values()].filter((r) => !chat || r.chat === chat) })).catch(() => []);
-  return (all || []).filter((r) => r.kind === kind).sort((a, b) => b.created - a.created)[0] || null;
+  return thaw((all || []).filter((r) => r.kind === kind).sort((a, b) => b.created - a.created)[0]) || null;
 }
 
 /** Give items attached before their chat existed to that chat. */
 export async function setMediaChat(ids, chat) {
   for (const id of ids || []) {
     const r = await getMedia(id);
-    if (r && r.chat !== chat) { r.chat = chat; await tx('readwrite', (s) => (s ? s.put(r) : (mem.set(id, r), null))).catch(() => {}); }
+    if (r && r.chat !== chat) { r.chat = chat; await save(r).catch(() => {}); }
   }
 }
 
@@ -404,6 +512,23 @@ export async function removeChatMedia(chat) {
   if (!chat) return;
   const all = await tx('readonly', (s) => (s ? s.index('chat').getAllKeys(chat) : { result: [...mem.values()].filter((r) => r.chat === chat).map((r) => r.id) })).catch(() => []);
   for (const id of all || []) await tx('readwrite', (s) => (s ? s.delete(id) : (mem.delete(id), null))).catch(() => {});
+}
+
+/**
+ * Everything kept in this browser, newest first, without blobs or texts (the Gallery and Documents list them):
+ * [{ id, kind, mime, name, size, created, chat, source, meta, hasText }].
+ */
+export async function listMedia() {
+  const all = await tx('readonly', (s) => (s ? s.getAll() : { result: [...mem.values()] })).catch(() => []);
+  return (all || []).map(({ blob, bytes, text, described, ...head }) => ({ ...head, hasText: !!text })).sort((a, b) => b.created - a.created);
+}
+
+/** Remove one item (from the Gallery or Documents). A chat that showed it says it is gone. */
+export async function deleteMedia(id) {
+  if (!id) return;
+  await tx('readwrite', (s) => (s ? s.delete(String(id)) : (mem.delete(String(id)), null)));
+  const u = urls.get(id);
+  if (u) { URL.revokeObjectURL(u); urls.delete(id); }
 }
 
 const urls = new Map();
@@ -430,8 +555,16 @@ export function downloadName(rec) {
  * @param {{ base: string|URL, lang: () => 'es'|'en',
  *   unloadLlm: () => Promise<void>, reloadLlm: () => Promise<void>|void,
  *   consent: (q: { tool: string, kind: string, bytes: number, total: number }) => Promise<boolean>,
- *   load?: (module: string) => Promise<any> }} hooks
+ *   load?: (module: string) => Promise<any>,
+ *   central?: () => null | { can(task: string): boolean, away?(task: string): boolean,
+ *     run(req: object, o: { signal?: AbortSignal, onProgress?: (p: { step: number, steps: number }) => void }) => Promise<{ bytes: ArrayBuffer, mime: string, width: number, height: number }>,
+ *     words?(err: object, lang: string): string|null } }} hooks
  *   `base`: the URL of vendor/elffuss-ai/ (ends with /). `load` replaces the SDK import (tests).
+ *   `central`: the product's Elffuss Link, or null without a Central. `can(task)`: online, in use on this device, and
+ *   the Central says it makes that task and has room for it ('text-to-image', 'cutout', 'image-to-video'); `away(task)`:
+ *   it would, but it is not connected now; `run(req)`: Link's task() ({ task, prompt?, seed?, move?, image?, mime? });
+ *   `words(err)`: the user's words for a refusal the chat must not work around here (a limit, a pause, its hours, a
+ *   rule), or null for one where the device may try itself (gone, not ready).
  */
 export function createMediaTools(hooks) {
   const base = new URL(String(hooks.base), globalThis.location?.href).href;
@@ -452,6 +585,48 @@ export function createMediaTools(hooks) {
   let busy = null;   // one media task at a time: they all want the whole graphics card
 
   /**
+   * One task on the Central: { out: { blob, mime, width, height } } when it made it, { say } when it said no in a way
+   * that holds here too, {} when this device may try (the Central is gone, its model is not ready, the picture could
+   * not be prepared). Throws an AbortError when `signal` stops it (the Central is told).
+   */
+  async function onCentral(cen, ct, { img, signal, onProgress, w, lang }) {
+    const stop = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
+    onProgress({ text: w.stage.central, pct: null });
+    let photo = null;
+    if (img) { try { photo = await photoForCentral(img); } catch { return {}; } }
+    if (signal?.aborted) throw stop();
+    const req = { task: ct.task, ...(ct.prompt ? { prompt: ct.prompt.slice(0, 1000) } : {}), ...(Number.isInteger(ct.seed) && ct.seed >= 0 && ct.seed <= 0xffffffff ? { seed: ct.seed } : {}),
+      ...(ct.move ? { move: ct.move } : {}), ...(photo ? { image: photo.bytes, mime: photo.mime } : {}) };
+    // Nothing from the Central for a while (no step): the card says so, «Parar» still there (hooks.quietMs: tests).
+    let quiet = null;
+    const hush = () => { clearTimeout(quiet); quiet = setTimeout(() => { try { onProgress({ text: w.stage.centralQuiet, pct: null }); } catch { /* painting */ } }, hooks.quietMs?.() ?? 20_000); };
+    hush();
+    const progress = (p) => {
+      hush();
+      if (!(p?.steps > 0)) return;
+      const i = Math.min(p.step | 0, p.steps);
+      try { onProgress({ text: w.stage.centralStep(Math.max(1, i), p.steps), pct: Math.round((i / p.steps) * 100) }); } catch { /* painting */ }
+    };
+    try {
+      // Stopped here at once, whatever the Central answers: it is told through the signal.
+      const r = await new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(stop()), { once: true });
+        cen.run(req, { signal, onProgress: progress }).then(resolve, reject);
+      });
+      clearTimeout(quiet);
+      const bytes = r?.bytes ?? r?.png;
+      if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength) return {};
+      const mime = r.mime || 'image/png';
+      return { out: { blob: new Blob([bytes], { type: mime }), mime, width: r.width | 0, height: r.height | 0 } };
+    } catch (e) {
+      clearTimeout(quiet);
+      if (signal?.aborted || e?.code === 'aborted' || e?.name === 'AbortError') throw stop();
+      const say = cen.words ? cen.words(e, lang) : null;
+      return say ? { say } : {};
+    }
+  }
+
+  /**
    * Run one call. Returns what the product's dispatcher returns: { text (what the model reads), result (what the card
    * shows and the chat stores), end (the turn is over), say? (what the user reads if the turn closes on it) }.
    * `onProgress({ text, pct })` paints the card while it runs. Throws an AbortError when `signal` stops it.
@@ -464,12 +639,12 @@ export function createMediaTools(hooks) {
     const summary = { tool: call.tool, ...(o.prompt ? { prompt: o.prompt.slice(0, 300) } : {}), ...(o.text ? { text: o.text.slice(0, 300) } : {}), ...(o.image ? { image: o.image } : {}) };
     const missing = spec.need(o);
     if (missing) return { text: 'ERROR: ' + w.needs(missing), result: { ...summary, error: w.needs(missing) } };
-    let img = null;
+    let img = null, srcName = '';
     if (spec.image) {
       const rec = o.image ? await getMedia(o.image) : await latestMedia('image', chat);
       if (!rec) return { text: 'ERROR: ' + (o.image ? w.notImage(o.image) : w.noImage), result: { ...summary, error: o.image ? w.notImage(o.image) : w.noImage } };
       if (rec.kind !== 'image') return { text: 'ERROR: ' + w.notImage(rec.id), result: { ...summary, error: w.notImage(rec.id) } };
-      img = rec.blob; summary.image = rec.id;
+      img = rec.blob; summary.image = rec.id; srcName = rec.name && rec.name !== rec.id ? rec.name : '';
     }
     // The pictures a call names besides `image` (image.generate's picture to start from, a story's start and end):
     // each read here, and the first one's description (looked at once, kept with it) for the prompt.
@@ -495,6 +670,25 @@ export function createMediaTools(hooks) {
       }
       return { text: w.seen(summary.image, d), result: { ...summary, described: { caption: d.caption, text: d.text } } };
     }
+    const named = (out) => (o.prompt || o.text || (srcName && w.named[call.tool] ? w.named[call.tool](srcName) : '') || '').slice(0, 60);
+    // 0. A Central that makes it and has room for it makes it: nothing is downloaded here and the chat model stays.
+    const ct = spec.central ? spec.central(o) : null;
+    const cen = ct && hooks.central ? hooks.central() : null;
+    let centralTried = false;
+    if (ct && cen?.can(ct.task)) {
+      centralTried = true;
+      const got = await onCentral(cen, ct, { img, signal, onProgress, w, lang });
+      if (got.say) return { text: got.say, say: got.say, result: { ...summary, central: true, error: got.say }, end: true };
+      if (got.out) {
+        const out = got.out;
+        const meta = { width: out.width, height: out.height, prompt: o.prompt || o.text, central: true, ...(o.image ? { from: o.image } : {}), ...(ct.move ? { move: ct.move } : {}) };
+        const rec = await putMedia({ kind: spec.kind, mime: out.mime, blob: out.blob, chat, source: 'made', name: named(out), meta });
+        const extra = [out.width && out.height ? `${out.width}×${out.height}` : '', w.madeCentral].filter(Boolean).join(', ');
+        onProgress({ text: w.stage.done, pct: 100 });
+        return { text: w.done(spec.kind, rec.id, extra), result: { ...summary, media: { id: rec.id, kind: rec.kind, mime: rec.mime, name: rec.name, width: out.width, height: out.height, central: true } }, end: true };
+      }
+      // It could not (gone, its model not ready): made here, as without a Central.
+    }
     while (busy) { try { await busy; } catch { /* the previous one reported its own end */ } }
     let release;
     busy = new Promise((r) => { release = r; });
@@ -506,11 +700,12 @@ export function createMediaTools(hooks) {
       // 1. Can it run here, and what is still to download? Nothing is downloaded to know.
       let est;
       if (!mod || !e) est = { fits: false, reason: 'sdk-unavailable' };
-      else try { est = await spec.estimate(mod, o, { store: e.store }); } catch (err) { est = { fits: false, reason: err?.code || 'device-unsupported' }; }
+      else try { est = await spec.estimate(mod, o, { store: e.store, base }); } catch (err) { est = { fits: false, reason: err?.code || 'device-unsupported' }; }
       if (!est.fits) {
+        // With a Central for it, what to do about the Central, not the reason this device cannot.
         const why = w.reasons[est.reason] || est.reason || w.reasons['device-unsupported'];
-        const say = w.cannot(why);
-        return { text: say, say, result: { ...summary, cannot: true, reason: est.reason, error: say }, end: true };
+        const say = centralTried ? w.centralFailed : ct && cen?.away?.(ct.task) ? w.centralOff : w.cannot(why);
+        return { text: say, say, result: { ...summary, cannot: true, reason: est.reason, error: say, ...(centralTried || cen ? { central: true } : {}) }, end: true };
       }
       // 2. The first time, the user agrees to what is missing.
       const toGet = est.missingBytes == null ? est.downloadBytes : est.missingBytes;
@@ -538,7 +733,7 @@ export function createMediaTools(hooks) {
       // 4. Kept in this browser, under an id the model can pass back.
       const mime = out.mime || out.blob?.type || (spec.kind === 'image' ? 'image/png' : spec.kind === 'audio' ? 'audio/wav' : 'video/mp4');
       const meta = { width: out.width, height: out.height, seconds: out.seconds, seed: out.seed, model: out.model, prompt: o.prompt || o.text, ...(out.device ? { device: out.device } : {}), ...(o.story ? { story: true } : {}), ...(o.image ? { from: o.image } : {}) };
-      const rec = await putMedia({ kind: spec.kind, mime, blob: out.blob, chat, source: 'made', name: (o.prompt || o.text || '').slice(0, 60), meta });
+      const rec = await putMedia({ kind: spec.kind, mime, blob: out.blob, chat, source: 'made', name: named(out), meta });
       const extra = out.width && out.height ? `${out.width}×${out.height}${out.seconds ? `, ${Math.round(out.seconds * 10) / 10} s` : ''}` : out.seconds ? `${Math.round(out.seconds * 10) / 10} s` : '';
       onProgress({ text: w.stage.done, pct: 100 });
       return { text: w.done(spec.kind, rec.id, extra), result: { ...summary, media: { id: rec.id, kind: rec.kind, mime: rec.mime, name: rec.name, width: out.width, height: out.height, seconds: out.seconds } }, end: true };
@@ -589,7 +784,7 @@ export function createMediaTools(hooks) {
       }
       const described = { caption: String(out?.caption || '').trim(), text: String(out?.text || '').trim(), at: Date.now() };
       const fresh2 = await getMedia(id);
-      if (fresh2) { fresh2.described = described; await tx('readwrite', (s) => (s ? s.put(fresh2) : (mem.set(id, fresh2), null))).catch(() => {}); }
+      if (fresh2) { fresh2.described = described; await save(fresh2).catch(() => {}); }
       return described;
     } finally {
       try { await task?.dispose(); } catch { /* releasing */ }

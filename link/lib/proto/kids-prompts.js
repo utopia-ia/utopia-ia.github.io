@@ -44,7 +44,7 @@ export function promptFor(policy) {
 // lists) inside a picture-book style that asks for something friendly and safe. SANA-Sprint is distilled without
 // guidance, so there is no negative prompt to lean on: the words that must not be drawn are stopped before (the
 // pictures list), and a safety classifier on the result does not exist yet (SECURITY.md §11). The style is the one of
-// the «El claro» drawings (gouache, coloured pencil, soft rounded shapes), so what Fus draws looks like its clearing.
+// the «El claro» drawings (gouache, coloured pencil, soft rounded shapes), so what Elffuss draws looks like its clearing.
 
 export const KIDS_IMAGE_STYLE = "children's picture book illustration, gouache painting with colored pencil texture, bright cheerful colors, warm golden daylight, soft rounded shapes, cute and friendly, gentle and safe for young children, whimsical and cozy, no text";
 export const KIDS_IMAGE_MAX_WORDS = 300;

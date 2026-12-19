@@ -21,6 +21,9 @@ import { $, el } from './shared/dom.js';
 
 const RV_URL = 'wss://rv.elffuss.com/';
 const PRODUCTS = ['https://elffuss.com', 'https://claw.elffuss.com', 'https://code.elffuss.com'];
+// The preview of elffuss.com, for tests on real phones before a release. Only as its own same-origin frame
+// (pre.elffuss.com/link/frame.html, its own storage): link.elffuss.com/frame never takes it as an embedder.
+const PREVIEW = 'https://pre.elffuss.com';
 const root = $('#root');
 
 // Framed only, by exactly one product origin (§4.5). Without ancestorOrigins (Firefox) the origin
@@ -30,7 +33,7 @@ if (window.top === window) {
   throw new Error('top-level');
 }
 const ancestors = location.ancestorOrigins;
-const PARENT = ancestors && ancestors.length === 1 && PRODUCTS.includes(ancestors[0]) ? ancestors[0] : null;
+const PARENT = ancestors && ancestors.length === 1 && (PRODUCTS.includes(ancestors[0]) || (ancestors[0] === PREVIEW && location.origin === PREVIEW)) ? ancestors[0] : null;
 if (!PARENT) {
   root.textContent = 'Un producto de Elffuss (origen no verificable).';
   throw new Error('unverifiable embedder');
@@ -88,12 +91,13 @@ postKids();
     }
     if (ev.type === 'ping') post({ t: 'pings', okPings: ev.okPings });
     if (ev.type === 'status' && ev.status === 'online') kidsRefresh();
-    if (ev.type === 'status' && ev.status === 'none' && ev.why === 'revoked') kidsLeave(); // the parent unlinked it at the Central
+    // A revocation does NOT take a child's device out of kids mode (security review, 2026-12-07): it keeps its rules
+    // and its exit code, and only the parents' exit code («Sacar del modo niños») ends it. Unlinking at the Central,
+    // by mistake or by someone at the computer, must never unlock a child's device.
     if (ev.type === 'policy-changed') kidsRefresh();
     if (ev.type === 'profile-offer') showOffer(ev);
   },
 });
-window.__sat = sat; // inspection from tests (same origin only)
 navigator.storage?.persist?.().catch(() => {});
 
 function postStatus() {
@@ -173,7 +177,7 @@ window.addEventListener('message', (e) => {
           onPrefill: (phase) => post({ t: 'llm.prefill', rid: m.rid, phase }),
         })
         .then((r) => post({ t: 'llm.end', rid: m.rid, answer: r.answer, tokens: r.tokens }))
-        .catch((err) => post({ t: 'llm.err', rid: m.rid, code: err.code ?? (err.name === 'AbortError' ? 'aborted' : 'hub-gone'), name: err.name, message: String(err.message), partial: String(err.partial ?? ''), promptTokens: err.promptTokens, contextTokens: err.contextTokens, answerTokens: err.answerTokens }))
+        .catch((err) => post({ t: 'llm.err', rid: m.rid, code: err.code ?? (err.name === 'AbortError' ? 'aborted' : 'hub-gone'), name: err.name, message: String(err.message), partial: String(err.partial ?? ''), promptTokens: err.promptTokens, contextTokens: err.contextTokens, answerTokens: err.answerTokens, ...(err.resume ? { resume: err.resume } : {}) }))
         .finally(() => state.calls.delete(m.rid));
       return;
     }
@@ -463,7 +467,7 @@ function renderScanStart(error) {
 
 async function startScan() {
   state.busy = true;
-  // The camera fills the whole panel, as a phone's own code reader does (Kiko, 2026-11-27: «se ve en una ventana muy
+  // The camera fills the whole panel, as a phone's own code reader does (the owner, 2026-11-27: «se ve en una ventana muy
   // chica… queda muy cutre»), with a square to aim at, the title over the top and the line and «Cancelar» over the foot.
   const video = el('video', { class: 'cam', autoplay: true, muted: true, playsinline: true });
   const note = el('p', { class: 'scan-note', id: 'scan-note', role: 'status', text: 'Apunta al código que sale en la Central.' });

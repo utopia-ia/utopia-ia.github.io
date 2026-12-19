@@ -7,7 +7,9 @@
 //  - while the keyboard is up, the app is exactly as tall as what the keyboard leaves visible (--app-h on #app, read
 //    by chat.css), so the box sits on the keyboard and the header stays in sight;
 //  - the window itself never scrolls in this app (body overflow hidden; the conversation scrolls inside .scroller),
-//    so any scroll of it is the keyboard's leftover, and is undone, with the keyboard up and after it goes.
+//    so any scroll of it is the keyboard's leftover, and is undone, with the keyboard up and after it goes;
+//  - #app carries data-keyboard while the keyboard is up, so chat.css can make room in what is left: with the install
+//    plate and the whole greeting in it, an empty chat piled them on top of each other and on the box (Kiko, 2026-12-07).
 
 const TYPING = 'textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=button]):not([type=submit]), [contenteditable=""], [contenteditable="true"]';
 const MIN_KEYBOARD = 120; // px: a smaller drop in the visible height is the browser's own bars, not a keyboard
@@ -19,6 +21,7 @@ export function fitToKeyboard(app, win = window) {
   const typing = () => !!win.document.activeElement?.matches?.(TYPING);
   const sync = () => {
     const up = typing() && vv.height < full - MIN_KEYBOARD;
+    app.toggleAttribute('data-keyboard', up);
     if (up) app.style.setProperty('--app-h', `${Math.round(vv.height)}px`);
     else {
       app.style.removeProperty('--app-h');

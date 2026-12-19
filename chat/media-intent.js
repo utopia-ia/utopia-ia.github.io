@@ -127,6 +127,7 @@ export function needsMediaTools(text, { attachments = 0, hasMedia = false } = {}
   const t = normalize(raw);
   if (hasMedia && REFERS.some((re) => re.test(t))) return { media: true, why: 'reference' };
   if (hasMedia && CHANGE.test(t)) return { media: true, why: 'reference' };
+  if (hasMedia && CUTOUT.test(t)) return { media: true, why: 'reference' };
   if (ONLY_MEDIA.some((re) => re.test(t))) return { media: true, why: 'phrase' };
   const d = DRAW.exec(t);
   if (d && !d[1].trim().split(' ').some((w) => BLOCK.test(w))) return { media: true, why: 'request' };
@@ -151,6 +152,12 @@ export function needsMediaTools(text, { attachments = 0, hasMedia = false } = {}
   }
   return { media: false, why: null };
 }
+
+// Taking the background out of a picture («quítale el fondo», «sin fondo», «remove the background»): image.cutout, not
+// a new picture. Measured: asked «quítale el fondo», a small model calls image.generate with the picture and a prompt.
+const CUTOUT = /\b(?:quita(?:le|lo|la|r|rle)?|elimina(?:le|r|rle)?|borra(?:le|r|rle)?|saca(?:le|r|rle)?)\s+(?:el|su)\s+fondo\b|\bsin (?:el )?fondo\b|\b(?:remove|take out|cut out|erase|delete|drop)\s+(?:the |its |his |her |their )?background\b|\bno background\b|\bbackground (?:removed|out|off)\b|\brecorta(?:la|lo|r|rla|rlo)?\b|\bcut ?out\b|\bcutout\b/;
+/** Does the user ask to take the background out of a picture? */
+export const cutoutAsked = (text) => CUTOUT.test(normalize(text));
 
 /** True when a text (the conversation so far) holds a media id: the conversation has a media item. */
 export const hasMediaIn = (text) => MEDIA_ID.test(String(text || ''));

@@ -13,10 +13,17 @@
 //       answerTokens) when ifFull is 'error' and it does not fit, exactly as the engine,
 //     with code 'hub-gone' (+ .partial) when the Central is lost mid-turn, so the
 //       product can keep the partial answer and run the turn again on its own model,
-//     with code 'busy' when the Central's owner needs it («Tu Central está ocupada»).
+//     with code 'busy' when the Central's owner needs it («Tu Central está ocupada»),
+//     with code 'quota' when this device is over the Central's limits, and 'schedule'
+//       when the Central does not attend now (spec 001 FR-019); these three carry
+//       .resume ('HH:MM', the time to ask again) when the Central said it and it is
+//       a valid time. The message is built here from code and resume, never taken
+//       from the Central's text.
 //
 // What comes back is untrusted text from another computer: tool calls in it
 // are proposals the product must ask about (client/taint.js), never orders.
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function createRemoteProvider(link, { maxTokens = 3000 } = {}) {
   let sampling = { razonar: null };
@@ -32,13 +39,22 @@ export function createRemoteProvider(link, { maxTokens = 3000 } = {}) {
     }
     const T = {
       busy: 'Tu Central está ocupada.',
+      quota: 'Has llegado al límite de tu Central.',
+      schedule: 'Tu Central no atiende ahora.',
       'hub-gone': 'Se perdió la conexión con tu Central',
       'model-missing': 'Este modelo no está cargado en tu Central.',
       suspended: 'Tu Central ha suspendido este aparato.',
       'too-long': 'La conversación es demasiado larga para tu Central.',
     };
+    // with the time to ask again (a pause is busy with a resume)
+    const AT = {
+      busy: (h) => `Tu Central te ha puesto en pausa hasta las ${h}.`,
+      quota: (h) => `Has llegado al límite de tu Central hasta las ${h}.`,
+      schedule: (h) => `Tu Central no atiende ahora. Vuelve a las ${h}.`,
+    };
     const code = T[m?.code] ? m.code : 'hub-gone';
-    return Object.assign(new Error(T[code]), { code, remote: true, partial });
+    const resume = AT[code] && HHMM.test(m?.resume ?? '') ? m.resume : null;
+    return Object.assign(new Error(resume ? AT[code](resume) : T[code]), { code, remote: true, partial, ...(resume ? { resume } : {}) });
   }
 
   return {

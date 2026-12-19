@@ -48,3 +48,25 @@ export function centralNo(e, lang = 'es') {
       return null;
   }
 }
+
+const REFUSAL = {
+  es: {
+    policy: 'Tu Central no hace eso.',
+    scope: 'Este aparato no puede pedir imágenes ni vídeos a tu Central.',
+    suspended: 'Este aparato está en pausa en tu Central.',
+  },
+  en: {
+    policy: 'Your Central does not make that.',
+    scope: 'This device cannot ask your Central for pictures or videos.',
+    suspended: 'This device is paused on your Central.',
+  },
+};
+
+/**
+ * The words for a picture or video the Central refused for a rule (spec 001-suite-central-library FR-004): a request it
+ * does not make ('policy'), a device it does not serve ('scope', 'suspended'). The device does not make it either.
+ * null for anything else: a Central that is gone or not ready, where the device may try (media-tools.js).
+ */
+export function centralRefusal(e, lang = 'es') {
+  return (REFUSAL[lang] || REFUSAL.en)[e?.code] ?? null;
+}

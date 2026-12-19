@@ -4,8 +4,8 @@
   "engine": {
     "repo": "elffuss-engine",
     "branch": "public-clean",
-    "commit": "66a122208dcfa0757c9e7a7a06a3c2b8d3181a7c",
-    "engineCommit": "26f1dbd1d529af4e483dc6459ccaee024a3651d0",
+    "commit": "627b4b661049c4cfe17fd8025ce69907c10afd7b",
+    "engineCommit": "2beb048424caaf9619920899413916dd19927f36",
     "dir": "js",
     "files": [
       {
@@ -42,6 +42,16 @@
         "from": "js/device.js",
         "to": "engine/device.js",
         "sha256": "d77613b8dc39b8cc4d374fa0a73a8cd7ca7872e00a47fdfe92c8a07e88a26155"
+      },
+      {
+        "from": "js/engram.js",
+        "to": "engine/engram.js",
+        "sha256": "2e296ce76e9c70bbd404a44f4a43adec6ddc2eed7ca40c5855b4d87c6a6dc237"
+      },
+      {
+        "from": "js/fit.js",
+        "to": "engine/fit.js",
+        "sha256": "e1265de76114149cfbf2cca2a2cb5e53cceb24032944cf54dc7b1f55ca386b5a"
       },
       {
         "from": "js/gguf.js",
@@ -116,7 +126,7 @@
       {
         "from": "js/kernels.ssm.wgsl.js",
         "to": "engine/kernels.ssm.wgsl.js",
-        "sha256": "38c64a5a5c710ea570ea7ce90c6eda180f402382486b2a85355c081cc757a584"
+        "sha256": "2bb4861b2464e63e4b9ab4d74c8f76ac015e0d74327faab2bdfa2f027930eab3"
       },
       {
         "from": "js/kernels.topk.wgsl.js",
@@ -126,7 +136,7 @@
       {
         "from": "js/kernels.wgsl.js",
         "to": "engine/kernels.wgsl.js",
-        "sha256": "e271619d37e51e4d9cdb9718eaf29610b425f75537509468c4753f50469bcb49"
+        "sha256": "dd229b39e7146acbde7ef20f742c799ff0725b368af99de93b54f5e222013332"
       },
       {
         "from": "js/memory-cards.js",
@@ -176,7 +186,7 @@
       {
         "from": "js/model.js",
         "to": "engine/model.js",
-        "sha256": "0038ea3141254580a4b0e5fe4dcf3225f7d2b45ca44caa53792cc70c8ef56432"
+        "sha256": "df3370a3f644cbadeba7b2ad65e589198b9ad5b88b7e2e13e9e0628999f0594f"
       },
       {
         "from": "js/moss-cpu.js",
@@ -216,7 +226,7 @@
       {
         "from": "js/ops.js",
         "to": "engine/ops.js",
-        "sha256": "beec4bab5d02fafbac0a5f86cb6cfe15620e655429dc4830e37a0da3014bbba5"
+        "sha256": "8038ab17ec756029dfa6172b2416b7e2270aab646fd00dcef60a7543789321c2"
       },
       {
         "from": "js/ops.topk.js",
@@ -226,7 +236,7 @@
       {
         "from": "js/provider.js",
         "to": "engine/provider.js",
-        "sha256": "49e461e4869d2585926ec1f3141a8f20e1f479bd6dd11e5ecd2b869715f5d818"
+        "sha256": "e787a1e9d6bd0aba835b5ecc3461f1fa6071d6372e4311943c8497d035316d7d"
       },
       {
         "from": "js/quant-tables.js",
@@ -234,9 +244,14 @@
         "sha256": "5f27228b8700cfc2202e14c049cab168c7af97d9f0af9c0dedee94f333488fe5"
       },
       {
+        "from": "js/qwen4.js",
+        "to": "engine/qwen4.js",
+        "sha256": "93347d295fb778a0a0e23175bbee5e1c9c75b2a66534150d1023595df465293c"
+      },
+      {
         "from": "js/registro.js",
         "to": "engine/registro.js",
-        "sha256": "a70b371bb204682023b8e0a46b8d49ac110ff696f3442ee57d13ee8d61723fa7"
+        "sha256": "b2083d710901dbf4560f9613a50ee60c781cfd243968da448d1ae6b731efeb1f"
       },
       {
         "from": "js/repack.js",
@@ -251,12 +266,12 @@
       {
         "from": "js/state.js",
         "to": "engine/state.js",
-        "sha256": "daaf31b5758e5241c61393a500971b8ec4b3824dd4b618b61c672da2f46a6950"
+        "sha256": "b451109a4574689d0c4308005a64d6e4199d61b6fe087256554da50e47b61f79"
       },
       {
         "from": "js/tokenizer.js",
         "to": "engine/tokenizer.js",
-        "sha256": "76d6c934ec7e5db51c32c917e2ac000d105a1e71bcc464f6ca5ba27f20710b41"
+        "sha256": "62d8d1f1d0ab5e9b8889ac1bd533e98b19bc24321ece5a20a8958a5e0bc1e6ce"
       },
       {
         "from": "js/topk.js",

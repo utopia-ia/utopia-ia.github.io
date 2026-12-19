@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 //
-// elffuss-link/v1 handshakes and session keys on top of noise.js:
-//   pairing      Noise_XXpsk0 with the QR psk (§5.4), satellite = initiator
-//   reconnection Noise_IKpsk2 with psk_dev_gen (§6.2), satellite = initiator
+// elffuss-link handshakes and session keys on top of noise.js:
+//   pairing      v1 Noise_XXpsk0, v2 Noise_XXpsk0+hfs, with the QR psk (§5.4), satellite = initiator
+//   reconnection v1 Noise_IKpsk2, v2 Noise_IKpsk2+hfs, with psk_dev_gen (§6.2), satellite = initiator
+// v2 (SECURITY.md §15) adds an ephemeral ML-KEM-768 to both handshakes and
+// uses the prologue id "elffuss-link/v2"; everything else is shared.
 // Every rendezvous frame is exactly RV_FRAME bytes (§6.2, §7.1). DataChannel
 // messages use per-channel, per-direction keys derived from the split keys
 // (§6.1, §8.2) with implicit 64-bit counters and a 2^24 / 12 h limit (§6.7).
@@ -11,7 +13,7 @@
 
 import { LinkError, b64url, b64urlDecode, equalCT, utf8, wipe } from './bytes.js';
 import { X25519, EMPTY } from './primitives.js';
-import { CipherState, DEFAULT_MAX_MESSAGES, Handshake, IKpsk2, XXpsk0 } from './noise.js';
+import { CipherState, DEFAULT_MAX_MESSAGES, Handshake, IKpsk2, IKpsk2hfs, XXpsk0, XXpsk0hfs, hybridSuite } from './noise.js';
 import {
   bindKey,
   channelKey,
@@ -27,6 +29,18 @@ export const RV_FRAME = 4096;
 export const MAX_SESSION_MS = 12 * 60 * 60 * 1000; // §6.7
 export const CHANNELS = Object.freeze({ ctl: 0, rpc: 1, bulk: 2 }); // §8.1
 
+/**
+ * Pattern pair and Noise suite of a protocol version. `suite` is the DH suite
+ * of the release (P256 in production); v2 adds ML-KEM-768 to it.
+ */
+export function versionProfile(version, suite = X25519) {
+  if (version === 1) return { version, pairing: XXpsk0, reconnect: IKpsk2, suite };
+  if (version === 2) return { version, pairing: XXpsk0hfs, reconnect: IKpsk2hfs, suite: suite.kem ? suite : hybridSuite(suite) };
+  throw new LinkError('protocol', `unknown protocol version ${version}`);
+}
+
+const testKem = ({ testE1Seed, testKemRandomness }) => ({ testE1Seed, testKemRandomness });
+
 // ---------------------------------------------------------------- pairing (§5.4)
 
 /**
@@ -34,12 +48,14 @@ export const CHANNELS = Object.freeze({ ctl: 0, rpc: 1, bulk: 2 }); // §8.1
  * QR psk. Aborts with `wrong-hub` as soon as msg2 reveals a static key whose
  * SHA-256[0:16] is not the QR's hfp, before any payload is processed.
  */
-export function pairingInitiator({ qr, psk, deviceStatic, suite = X25519, testEphemeral }) {
+export function pairingInitiator({ qr, psk, deviceStatic, suite = X25519, version = 1, testEphemeral, ...t }) {
+  const v = versionProfile(version, suite);
   return Handshake.create({
-    pattern: XXpsk0,
-    suite,
+    pattern: v.pairing,
+    suite: v.suite,
     initiator: true,
-    prologue: pairingPrologue(qr),
+    prologue: pairingPrologue(qr, version),
+    ...testKem(t),
     s: deviceStatic,
     psks: [psk],
     e: testEphemeral,
@@ -50,12 +66,14 @@ export function pairingInitiator({ qr, psk, deviceStatic, suite = X25519, testEp
 }
 
 /** Hub side, one handshake per `sid` of the pairing window. */
-export function pairingResponder({ sid, hfp, exp, psk, hubStatic, suite = X25519, testEphemeral }) {
+export function pairingResponder({ sid, hfp, exp, psk, hubStatic, suite = X25519, version = 1, testEphemeral, ...t }) {
+  const v = versionProfile(version, suite);
   return Handshake.create({
-    pattern: XXpsk0,
-    suite,
+    pattern: v.pairing,
+    suite: v.suite,
     initiator: false,
-    prologue: pairingPrologue({ sid, hfp, exp }),
+    prologue: pairingPrologue({ sid, hfp, exp }, version),
+    ...testKem(t),
     s: hubStatic,
     psks: [psk],
     e: testEphemeral,
@@ -82,12 +100,14 @@ export async function pairingOutputs(session) {
 // ---------------------------------------------------------------- reconnection (§6.2)
 
 /** Satellite side: knows the hub static and holds psk_dev_gen. */
-export function reconnectInitiator({ rvId, deviceStatic, hubStaticPub, psk, suite = X25519, testEphemeral }) {
+export function reconnectInitiator({ rvId, deviceStatic, hubStaticPub, psk, suite = X25519, version = 1, testEphemeral, ...t }) {
+  const v = versionProfile(version, suite);
   return Handshake.create({
-    pattern: IKpsk2,
-    suite,
+    pattern: v.reconnect,
+    suite: v.suite,
     initiator: true,
-    prologue: reconnectPrologue(rvId),
+    prologue: reconnectPrologue(rvId, version),
+    ...testKem(t),
     s: deviceStatic,
     rs: hubStaticPub,
     psks: [psk],
@@ -99,12 +119,14 @@ export function reconnectInitiator({ rvId, deviceStatic, hubStaticPub, psk, suit
  * Hub side. The psk is not known until msg1's static and `gen` are read:
  * call `hs.addPsk(psk_gen)` after checking `pc`, before writing msg2.
  */
-export function reconnectResponder({ rvId, hubStatic, suite = X25519, testEphemeral }) {
+export function reconnectResponder({ rvId, hubStatic, suite = X25519, version = 1, testEphemeral, ...t }) {
+  const v = versionProfile(version, suite);
   return Handshake.create({
-    pattern: IKpsk2,
-    suite,
+    pattern: v.reconnect,
+    suite: v.suite,
     initiator: false,
-    prologue: reconnectPrologue(rvId),
+    prologue: reconnectPrologue(rvId, version),
+    ...testKem(t),
     s: hubStatic,
     e: testEphemeral,
   });

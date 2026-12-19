@@ -17,6 +17,34 @@
 // Registro de modelos. `bytes` no es decorativo: se compara con el
 // content-length real y avisa si el fichero de origen ha cambiado, porque un
 // cambio de cuantización aguas arriba altera la salida sin previo aviso.
+//
+// LA HUELLA, para decidir si un modelo cabe en un ordenador antes de ofrecerlo
+// (`fit()` en fit.js). Todo en bytes, medido con la reserva del propio motor
+// (los pesos subidos, el estado de `createState` y el pozo de intermedios tras
+// leer un prompt) y no con una cuenta aparte:
+//   family, name   el modelo, para agrupar sus tamaños bajo un nombre
+//   quant          la cuantización (no se enseña: se enseña `quality`)
+//   quality        1 ligera … 4 máxima, entre los tamaños de UNA familia
+//   rank           el orden entre familias por lo medido en tareas de agente
+//                  (mismo banco, mismo ejecutor); null si no se ha medido
+//   disk_only      { id, bytes }: lo que se lee de disco mientras corre; las
+//                  variantes que lo comparten llevan el mismo `id`
+//   resident       los pesos en el dispositivo (con todos los expertos)
+//   fixed_state    estados recurrentes y ventanas de convolución, con las dos
+//                  copias que guarda el proveedor ('sistema' y 'turno')
+//   kv_per_token   la caché KV por ficha de contexto, en f16
+//   work           los intermedios de leer un prompt, de base
+//   work_per_token lo que crecen por cada ficha más de prompt leída en UN
+//                  forward. El forward troceado recicla entre lotes, así que lo
+//                  que crece es la atención reservada para el contexto entero:
+//                  cero con la atención fusionada. `work + ctx·work_per_token`
+//                  queda por encima de los tres puntos medidos (un lote y dos
+//                  prompts largos), no por debajo.
+//   max_buffer     el mayor tensor: un tensor va en un buffer y tiene que caber
+//                  en los límites del adaptador
+//   needs          capacidades del adaptador sin las que no corre (hoy ninguna:
+//                  sin f16 la caché va en f32, y eso lo cuenta `fit()`)
+//   cpu            tiene camino por procesador (sin tarjeta)
 export const MODELS = {
   // LFM3-1.7B (LiquidAI) en Q8_0: el modelo POR DEFECTO del motor.
   //
@@ -46,6 +74,9 @@ export const MODELS = {
     muestreo: { temperature: 0.1, topP: 1, topK: 50, minP: 0, presence: 0, repeatPenalty: 1.1 },
     lote: 512,
     licencia: 'https://m1.elffuss.com/lfm3-1.7b.LICENSE.txt',
+    family: 'lfm3-1.7b', name: 'LFM3 1.7B', quant: 'Q8_0', quality: 4, rank: 3, disk_only: null,
+    resident: 1837991168, fixed_state: 1917552, kv_per_token: 22528,
+    work: 215172096, work_per_token: 0, max_buffer: 278528000, needs: [], cpu: true,
   },
 
   // El mismo LFM3 en el QAD-Q4_0 de LiquidAI (entrenado para esa cuantización),
@@ -77,6 +108,11 @@ export const MODELS = {
     // escritura (barrido del 7-nov, rondas alternas). 256 y 1024 quedan igual.
     loteOrdenador: 512,
     licencia: 'https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/bad5729bba61d076fff20d2548e62526665af215/LICENSE',
+    // La huella, con el lote de ordenador (512): el trabajo es el de LFM3 Q8_0,
+    // que tiene las mismas activaciones.
+    family: 'lfm3-1.7b', name: 'LFM3 1.7B', quant: 'Q4_0', quality: 3, rank: 3, disk_only: null,
+    resident: 1041368320, fixed_state: 1917552, kv_per_token: 22528,
+    work: 215172096, work_per_token: 0, max_buffer: 215040000, needs: [], cpu: true,
   },
 
   // MiniCPM5-2B en Q8_0.
@@ -106,11 +142,20 @@ export const MODELS = {
     // el bloque y cuenta el razonamiento dentro de este tope.
     razona: true,
     presupuesto: 4000,
+    family: 'minicpm5-2b', name: 'MiniCPM5 2B', quant: 'Q8_0', quality: 4, rank: 2, disk_only: null,
+    resident: 2674565120, fixed_state: 0, kv_per_token: 43008,
+    work: 16751104, work_per_token: 3474, max_buffer: 284098564, needs: [], cpu: false,
   },
 
   'qwen35-0.8b': {
     label: 'Qwen3.5 0.8B · Q8_0',
-    url: 'https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q8_0.gguf',
+    // FIJADO a una revisión, no `main`. El 26-nov el repositorio de origen
+    // subió un fichero nuevo con otra disposición de tensores (q/k/v junto con
+    // la puerta en `attn_qkv_gate`, beta y alfa juntos en `ssm_beta_alpha`), y
+    // con `main` el modelo cargaba y fallaba en la primera lectura del prompt:
+    // «falta el tensor blk.0.attn_qkv.weight». Esta revisión guarda el fichero
+    // de siempre (el de `bytes`, el mismo contenido desde el 16-jul).
+    url: 'https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/004fd086eccea9f7cf867aa07ba328773beef81d/Qwen3.5-0.8B-Q8_0.gguf',
     bytes: 833592096,
     // 64k, medido en los dos modelos: la reserva funciona y el prefill NO cambia
     // (el contexto cuesta memoria, no tiempo — solo se paga por los tokens que
@@ -122,6 +167,9 @@ export const MODELS = {
     // al usuario sin modelo: un contexto de 16k sigue siendo ocho veces el de
     // antes y no se parece en nada a no tener modelo.
     ctx: 65536,
+    family: 'qwen35-0.8b', name: 'Qwen3.5 0.8B', quant: 'Q8_0', quality: 4, rank: 1, disk_only: null,
+    resident: 800881920, fixed_state: 60604416, kv_per_token: 12288,
+    work: 19880448, work_per_token: 1028, max_buffer: 270172164, needs: [], cpu: false,
   },
   // El 27B, en dos fragmentos. Es una opción avanzada por lo que CUESTA, no por
   // lo que falle: la descarga es grande y el prefill de un prompt largo, lento;
@@ -195,6 +243,11 @@ export const MODELS = {
     // cortaba.
     muestreo: { temperature: 0.7, topP: 0.8, topK: 20, minP: 0, presence: 1.5, repeatPenalty: 1 },
     tope: 2000,
+    // `quality` 4: el ternario es el formato en que se entrenó, no una
+    // cuantización que pierda frente a otro fichero del mismo modelo.
+    family: 'bonsai-27b', name: 'Bonsai 27B', quant: 'PQ2_0', quality: 4, rank: 4, disk_only: null,
+    resident: 7195047936, fixed_state: 470679552, kv_per_token: 65536,
+    work: 73599488, work_per_token: 2447, max_buffer: 337715204, needs: [], cpu: false,
     // El prompt compacto ESTUVO aquí y se ha quitado. La razón de ponerlo era
     // de velocidad: el completo tarda más en procesarse y el usuario espera
     // mirando una caja quieta. Pero un prompt recortado deja al modelo sin

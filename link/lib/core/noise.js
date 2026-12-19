@@ -4,7 +4,11 @@
 // Noise Protocol Framework (revision 34) on WebCrypto, cipher AESGCM, hash
 // SHA256, DH from primitives.js. The engine is driven by token lists so the
 // official cacophony/snow vectors can exercise it; the protocol itself only
-// uses the two patterns exported at the bottom (§5.4 XXpsk0, §6.2 IKpsk2).
+// uses the patterns exported at the bottom: v1 §5.4 XXpsk0 and §6.2 IKpsk2,
+// and v2 (SECURITY.md §15) the same two with the "hfs" modifier of the Noise
+// KEM-based hybrid forward secrecy extension (rev. 1): tokens `e1` / `ekem1`
+// carry an ephemeral ML-KEM-768 key and ciphertext, and the KEM output is
+// mixed in with MixKey right after the ciphertext.
 //
 // Choices beyond the Noise spec, all documented in SECURITY.md:
 //  - PSKs are non-extractable HKDF CryptoKeys; MixKeyAndHash runs inside
@@ -17,6 +21,7 @@
 
 import { LinkError, concat, equalCT, isBytes, readU16be, u16be, u64be, utf8, wipe } from './bytes.js';
 import { X25519, aeadDecrypt, aeadEncrypt, hkdf, importAesKey, importHkdfKey, sha256, EMPTY } from './primitives.js';
+import { MLKEM768 } from './mlkem.js';
 
 const HASHLEN = 32;
 const TAGLEN = 16;
@@ -185,7 +190,17 @@ export function unpad(framed, size) {
 // ---------------------------------------------------------------- HandshakeState
 
 const DH_TOKENS = new Set(['ee', 'es', 'se', 'ss']);
-const ALL_TOKENS = new Set(['e', 's', 'psk', ...DH_TOKENS]);
+const KEM_TOKENS = new Set(['e1', 'ekem1']);
+const ALL_TOKENS = new Set(['e', 's', 'psk', ...DH_TOKENS, ...KEM_TOKENS]);
+
+/**
+ * Hybrid suite for the "hfs" modifier: the DH functions of `dh` plus a KEM.
+ * The Noise name of the DH section is "<dh>+<kem>", e.g. "P256+MLKEM768".
+ */
+export function hybridSuite(dh, kem = MLKEM768) {
+  if (!dh?.id || dh.kem) throw new LinkError('pattern', 'hybridSuite needs a plain DH suite');
+  return Object.freeze({ ...dh, id: `${dh.id}+${kem.id}`, kem });
+}
 
 /**
  * Pattern descriptor: { name, pre: { i: [...], r: [...] }, msgs: [[tokens]...] }.
@@ -209,6 +224,8 @@ export class Handshake {
    * @param {Uint8Array} [o.rs]   remote static public key (pre-message)
    * @param {CryptoKey[]} [o.psks] HKDF keys consumed in order by psk tokens
    * @param {{privateKey, publicKey}} [o.e]   fixed ephemeral (TEST VECTORS ONLY)
+   * @param {Uint8Array} [o.testE1Seed]  fixed 64-byte ML-KEM seed for `e1` (TEST VECTORS ONLY)
+   * @param {Uint8Array} [o.testKemRandomness] fixed 32-byte m for `ekem1` (TEST VECTORS ONLY)
    * @param {(rs:Uint8Array)=>void|Promise<void>} [o.verifyRemoteStatic] called as soon
    *        as the remote static is decrypted, before the rest of the message;
    *        throwing aborts the handshake.
@@ -218,6 +235,12 @@ export class Handshake {
     const hs = new Handshake();
     hs.pattern = checkPattern(o.pattern);
     hs.suite = o.suite ?? X25519;
+    const usesKem = hs.pattern.msgs.some((m) => m.some((t) => KEM_TOKENS.has(t)));
+    if (usesKem !== !!hs.suite.kem) throw new LinkError('pattern', usesKem ? 'pattern needs a hybrid suite' : 'hybrid suite needs an hfs pattern');
+    hs.e1 = null; // local KEM key pair, { privateKey, publicKey }
+    hs.re1 = null; // remote KEM public key
+    hs.testE1Seed = o.testE1Seed ?? null;
+    hs.testKemRandomness = o.testKemRandomness ?? null;
     hs.initiator = !!o.initiator;
     hs.s = o.s ?? null;
     hs.e = o.e ?? null;
@@ -348,6 +371,16 @@ export class Handshake {
           parts.push(await this.ss.encryptAndHash(this.s.publicKey));
         } else if (t === 'psk') {
           await this.mixPsk();
+        } else if (t === 'e1') {
+          // Sent like a static key: encrypted when a key exists (hfs §4).
+          this.e1 = await this.suite.kem.generate(this.testE1Seed ? { testSeed: this.testE1Seed } : {});
+          parts.push(await this.ss.encryptAndHash(this.e1.publicKey));
+        } else if (t === 'ekem1') {
+          if (!this.re1) throw new LinkError('pattern', 'missing key for ekem1');
+          const { ciphertext, sharedSecret } = await this.suite.kem.encapsulate(this.re1, this.testKemRandomness ? { testRandomness: this.testKemRandomness } : {});
+          parts.push(await this.ss.encryptAndHash(ciphertext));
+          await this.ss.mixKey(sharedSecret);
+          wipe(sharedSecret);
         } else {
           await this.mixDh(t);
         }
@@ -402,6 +435,17 @@ export class Handshake {
           if (this.verifyRemoteStatic) await this.verifyRemoteStatic(rs.slice());
         } else if (t === 'psk') {
           await this.mixPsk();
+        } else if (t === 'e1') {
+          const n = this.suite.kem.publicKeyLength + (this.ss.cs.hasKey() ? TAGLEN : 0);
+          this.re1 = await this.ss.decryptAndHash(take(n));
+        } else if (t === 'ekem1') {
+          if (!this.e1) throw new LinkError('pattern', 'missing key for ekem1');
+          const n = this.suite.kem.ciphertextLength + (this.ss.cs.hasKey() ? TAGLEN : 0);
+          const ct = await this.ss.decryptAndHash(take(n));
+          const k = await this.suite.kem.decapsulate(this.e1.privateKey, ct);
+          await this.ss.mixKey(k);
+          wipe(k);
+          this.e1.privateKey.wipe();
         } else {
           await this.mixDh(t);
         }
@@ -419,9 +463,17 @@ export class Handshake {
     }
   }
 
+  dropKem() {
+    this.e1?.privateKey.wipe();
+    this.e1 = null;
+    this.testE1Seed = null;
+    this.testKemRandomness = null;
+  }
+
   fail() {
     this.failed = true;
     this.e = null;
+    this.dropKem();
     this.psks = [];
     if (this.ss) {
       wipe(this.ss.ck);
@@ -455,6 +507,7 @@ export class Handshake {
     wipe(this.ss.ck);
     this.ss = null;
     this.e = null;
+    this.dropKem();
   }
 
   /** Session material once finished (see maybeFinish). */
@@ -484,6 +537,27 @@ export const IKpsk2 = Object.freeze({
   msgs: [
     ['e', 'es', 's', 'ss'],
     ['e', 'ee', 'se', 'psk'],
+  ],
+});
+
+/** v2 pairing (SECURITY.md §15): Noise_XXpsk0+hfs_<dh>+MLKEM768_AESGCM_SHA256. */
+export const XXpsk0hfs = Object.freeze({
+  name: 'XXpsk0+hfs',
+  pre: { i: [], r: [] },
+  msgs: [
+    ['psk', 'e', 'e1'],
+    ['e', 'ee', 'ekem1', 's', 'es'],
+    ['s', 'se'],
+  ],
+});
+
+/** v2 reconnection (SECURITY.md §15): Noise_IKpsk2+hfs_<dh>+MLKEM768_AESGCM_SHA256. */
+export const IKpsk2hfs = Object.freeze({
+  name: 'IKpsk2+hfs',
+  pre: { i: [], r: ['s'] },
+  msgs: [
+    ['e', 'es', 'e1', 's', 'ss'],
+    ['e', 'ee', 'ekem1', 'se', 'psk'],
   ],
 });
 

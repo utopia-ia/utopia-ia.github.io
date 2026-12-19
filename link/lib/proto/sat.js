@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 //
-// The satellite side of elffuss-link/v1, F1 (spec §5.3-§5.8, §6.2-§6.5,
+// The satellite side of elffuss-link/v1 and v2 (SECURITY.md §15), F1 (spec §5.3-§5.8, §6.2-§6.5,
 // §10.3, §14.2, §14.4). It lives in the `link.elffuss.com` frame: the device
 // static key, the hub record and its psk never reach the product page, which
 // only gets the narrow lnk.* RPC (pages/link/frame.js).
@@ -40,6 +40,8 @@ export class Satellite {
     Object.assign(s, {
       store: o.store, rvFactory: o.rv, rtc: o.rtc, device: o.device, now: o.now ?? (() => Date.now()),
       suite: o.suite ?? SUITE, onEvent: o.onEvent ?? (() => {}),
+      // What this frame reports as app_ver (tests stand in an older satellite with it).
+      appVer: o.appVer ?? APP_VER,
     });
     s.status = 'none';
     s.session = null;
@@ -105,7 +107,7 @@ export class Satellite {
       const p2 = dec(await hs.readMessage(f2, { padTo: RV_FRAME }));
       const hubName = cleanName(p2.hub_name, 'Central');
       if (!hubNameAllowed(hubName)) throw new LinkError('hub-name', 'Nombre de Central no permitido');
-      conv.send(await hs.writeMessage(enc({ device_name: this.device.name, platform: this.device.platform, app: this.device.app, app_ver: APP_VER, installed: !!this.device.installed }), { padTo: RV_FRAME }));
+      conv.send(await hs.writeMessage(enc({ device_name: this.device.name, platform: this.device.platform, app: this.device.app, app_ver: this.appVer, installed: !!this.device.installed }), { padTo: RV_FRAME }));
       const f4 = await conv.next(15_000);
       const session = hs.session;
       const out = await pairingOutputs(session);
@@ -123,6 +125,8 @@ export class Satellite {
       const hubPub = hs.remoteStatic();
       const words = await fingerprintWords(hubPub);
       const waits = { hello: deferred(), approved: deferred() };
+      // `proto` comes right after pair.approved, before attach(): keep it for the session handler.
+      const early = [];
       let confirm;
       const confirmed = new Promise((r) => (confirm = r));
       this.confirmSas = () => confirm(true);
@@ -134,6 +138,7 @@ export class Satellite {
           else if (m.t === 'pair.approved' || m.t === 'pair.denied') waits.approved.resolve(m);
           else if (this.session?.channel === channel) this.sessionHandler(ch, m);
           else if (m.t === 'ping') channel.send('ctl', { t: 'pong', n: m.n }).catch(() => {});
+          else if (m.t === 'proto') early.push([ch, m]);
         },
         onClose: (code) => {
           waits.hello.reject(new LinkError('link-fail', 'La Central cerró la conexión.'));
@@ -149,7 +154,7 @@ export class Satellite {
       }
       const sel = await peer.selected();
       const near = verdict(sel);
-      await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near, app_ver: APP_VER, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
+      await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near, app_ver: this.appVer, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
       this.setStatus('sas');
       ui.onSas?.({ sas: out.sas, hubName, hubWords: words });
       const raced = await Promise.race([confirmed, waits.approved.promise.then((m) => ({ early: m }))]);
@@ -164,17 +169,26 @@ export class Satellite {
       const ap = await withTimeout(waits.approved.promise, 150_000);
       if (ap.t !== 'pair.approved') throw new LinkError(ap.code, deniedText(ap.code));
       const now = this.now();
+      const hubId = b64url(await sha256(hubPub));
+      // Pairing again with the same Central never takes this device back to v1 (review of dd10b0b): keep the lock
+      // and the v2 ids, which the Central keeps listening on (hub.js approve()). Until `proto` arrives, a locked
+      // record without v2 ids knocks nowhere rather than in v1.
+      const prev = this.rec?.hub_id === hubId && this.rec?.device_id === ap.device_id ? this.rec : null;
       this.rec = {
-        hub_static_pub: hubPub, hub_id: b64url(await sha256(hubPub)), hub_name: cleanName(ap.hub_name, hubName), hub_words: words.join(' · '),
+        hub_static_pub: hubPub, hub_id: hubId, hub_name: cleanName(ap.hub_name, hubName), hub_words: words.join(' · '),
         device_id: ap.device_id, gen: 0, psk: out.psk0, rv_ids: ap.rv_ids, from_day: ap.from_day, expires_at: ap.expires_at,
         paired_at: now, home_net: null, use_hub: false, far_ok: true, tools_auto: false, profile: ap.profile, caps: ap.caps,
+        ...((prev?.min_ver ?? 1) >= 2 ? { min_ver: prev.min_ver } : {}),
+        ...(prev?.v2 ? { v2: prev.v2 } : {}),
       };
       await this.store.put('hub', this.rec);
       await this.store.delete('tombstone');
       this.tomb = null;
       this.attach(channel, peer, null);
+      for (const [ch, m] of early.splice(0)) this.sessionHandler(ch, m);
       return this.rec;
     } catch (e) {
+      hs.fail(); // a handshake cut short (timeout, refusal) drops its ephemeral keys now, not at GC (§15.1)
       peer?.close();
       conv.close();
       this.setStatus(this.rec ? 'idle' : 'none', { error: e.code });
@@ -199,8 +213,16 @@ export class Satellite {
 
   // ------------------------------------------------------------------ reconnection (§6.2, §14.4)
 
-  todayId() {
-    const r = this.rec;
+  /**
+   * v2 once this hub has announced it (`proto`, SECURITY.md §15.4), v1 before: never a v2 frame to a hub that has
+   * not said it speaks v2, never a v1 frame after the first v2 session (min_ver), and no fallback either way.
+   */
+  version() {
+    return this.rec.v2 ? 2 : 1;
+  }
+
+  todayId(version = this.version()) {
+    const r = version === 2 ? this.rec.v2 : this.rec;
     const i = utcDayOf(this.now()) - r.from_day;
     if (i < 0 || i >= r.rv_ids.length || this.now() > r.expires_at) return null;
     return b64urlDecode(r.rv_ids[i], 16);
@@ -216,7 +238,9 @@ export class Satellite {
   async doConnect() {
     if (!this.rec) throw new LinkError('none', 'Sin Central');
     if (this.session) return this.session;
-    const rvId = this.todayId();
+    const version = this.version();
+    if (version < (this.rec.min_ver ?? 1)) throw new LinkError('protocol', 'record locked to a newer protocol version');
+    const rvId = this.todayId(version);
     if (!rvId) {
       this.setStatus('ids-expired');
       throw new LinkError('ids-expired', `Hace mucho que no conectas con "${this.rec.hub_name}": vuelve a escanear su código.`);
@@ -226,16 +250,17 @@ export class Satellite {
     this.setStatus('connecting');
     let peer = null;
     let conv = null;
+    let hs = null;
     try {
       await this.rvOpen();
-      const hs = await reconnectInitiator({ rvId, deviceStatic: dev, hubStaticPub: rec.hub_static_pub, psk: rec.psk, suite: this.suite });
+      hs = await reconnectInitiator({ rvId, deviceStatic: dev, hubStaticPub: rec.hub_static_pub, psk: rec.psk, suite: this.suite, version });
       const ePub = await hs.localEphemeral();
       const pc = await computePc(await pcKey(rec.psk), rec.gen, ePub);
       // Every session may use our STUN, whatever far_ok an older record holds (SECURITY.md §12); ICE still prefers
       // the LAN pair at home.
       const path = 'stun';
       conv = this.rv.conversation(rvId);
-      conv.send(await hs.writeMessage(encodeReconnectMsg1({ app_ver: APP_VER, gen: rec.gen, path, pc, ts: nowS(this.now()) }), { padTo: RV_FRAME }));
+      conv.send(await hs.writeMessage(encodeReconnectMsg1({ app_ver: this.appVer, gen: rec.gen, path, pc, ts: nowS(this.now()) }), { padTo: RV_FRAME }));
       const f2 = await conv.next(8000);
       let p2;
       try {
@@ -276,13 +301,19 @@ export class Satellite {
         channel.shut('bind');
         throw new LinkError('bind-mismatch', 'posible intermediario');
       }
+      if (version > (this.rec.min_ver ?? 1)) {
+        // Key confirmation passed on a v2 session: from now on this hub only ever gets v2 from us (§15.4).
+        this.rec = { ...this.rec, min_ver: version };
+        await this.store.put('hub', this.rec);
+      }
       const sel = await peer.selected();
-      await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near: verdict(sel), app_ver: APP_VER, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
+      await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near: verdict(sel), app_ver: this.appVer, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
       this.attach(channel, peer, out.x);
       for (const [ch, m] of early) this.sessionHandler(ch, m);
       early = [];
       return this.session;
     } catch (e) {
+      hs?.fail(); // e.g. no msg2 within 8 s: the ML-KEM seed and dk go now, not at GC (§15.1)
       conv?.close();
       peer?.close();
       if (!this.session) this.setStatus(this.status === 'suspended' ? 'suspended' : e.code === 'ids-expired' ? 'ids-expired' : e.code === 'link-fail' ? 'link-fail' : 'away', { error: e.code });
@@ -339,6 +370,10 @@ export class Satellite {
         }
         case 'rv.ids':
           this.rec = { ...this.rec, rv_ids: m.rv_ids, from_day: m.from_day, expires_at: m.expires_at };
+          return this.store.put('hub', this.rec);
+        case 'proto':
+          // The hub speaks v2 (§15.4); these are this device's v2 mailbox ids. The next reconnection uses them.
+          this.rec = { ...this.rec, v2: { rv_ids: m.rv_ids, from_day: m.from_day, expires_at: m.expires_at } };
           return this.store.put('hub', this.rec);
         case 'caps':
           this.rec = { ...this.rec, caps: m.caps };
