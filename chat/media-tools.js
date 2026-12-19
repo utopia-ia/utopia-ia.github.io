@@ -280,6 +280,7 @@ const W = {
       'webcodecs-unavailable': 'this browser cannot encode video (no WebCodecs)', 'offscreencanvas-unavailable': 'this browser cannot draw off screen',
       'webgl2-unavailable': 'this browser has no WebGL 2', 'device-unsupported': 'this device cannot run this model', 'no-webgpu-variant': 'this model has no WebGPU version',
       'not-in-registry': 'this model is not available yet', 'sdk-unavailable': 'the media tools did not load on this page',
+      'central-only': 'on the Central\'s own computer only what your Central makes is made',
     },
     cannot: (r) => `It cannot be made on this device: ${r}.`,
     centralOff: 'Your Central is not connected now: switch on its computer and ask again.',
@@ -317,6 +318,7 @@ const W = {
       'webcodecs-unavailable': 'este navegador no puede codificar vídeo (no tiene WebCodecs)', 'offscreencanvas-unavailable': 'este navegador no puede dibujar fuera de pantalla',
       'webgl2-unavailable': 'este navegador no tiene WebGL 2', 'device-unsupported': 'este dispositivo no puede ejecutar este modelo', 'no-webgpu-variant': 'este modelo no tiene versión para WebGPU',
       'not-in-registry': 'este modelo aún no está disponible', 'sdk-unavailable': 'las herramientas de imagen, audio y vídeo no han cargado en esta página',
+      'central-only': 'en el ordenador de la Central solo se hace lo que hace tu Central',
     },
     cannot: (r) => `No se puede hacer en este dispositivo: ${r}.`,
     centralOff: 'Tu Central no está conectada ahora: enciende su ordenador y vuelve a pedirlo.',
@@ -565,6 +567,9 @@ export function downloadName(rec) {
  *   it would, but it is not connected now; `run(req)`: Link's task() ({ task, prompt?, seed?, move?, image?, mime? });
  *   `words(err)`: the user's words for a refusal the chat must not work around here (a limit, a pause, its hours, a
  *   rule), or null for one where the device may try itself (gone, not ready).
+ *   `onlyCentral()`: true on the Central's own computer (Link spec local-profiles FR-086): no model loads in this tab
+ *   (the Central has the graphics card), so what the Central does not make is refused, and nothing is looked at or
+ *   heard here.
  */
 export function createMediaTools(hooks) {
   const base = new URL(String(hooks.base), globalThis.location?.href).href;
@@ -689,6 +694,10 @@ export function createMediaTools(hooks) {
       }
       // It could not (gone, its model not ready): made here, as without a Central.
     }
+    if (hooks.onlyCentral?.()) {
+      const say = centralTried ? w.centralFailed : ct && cen?.away?.(ct.task) ? w.centralOff : w.cannot(w.reasons['central-only']);
+      return { text: say, say, result: { ...summary, cannot: true, reason: 'central-only', error: say, central: true }, end: true };
+    }
     while (busy) { try { await busy; } catch { /* the previous one reported its own end */ } }
     let release;
     busy = new Promise((r) => { release = r; });
@@ -758,6 +767,7 @@ export function createMediaTools(hooks) {
     const rec = await getMedia(id);
     if (!rec || rec.kind !== 'image') return { error: w.notImage(id), reason: 'not-image' };
     if (rec.described && !fresh) return { caption: rec.described.caption || '', text: rec.described.text || '', cached: true };
+    if (hooks.onlyCentral?.()) return { error: w.reasons['central-only'], reason: 'central-only' };
     while (busy) { try { await busy; } catch { /* the previous one reported its own end */ } }
     let release;
     busy = new Promise((r) => { release = r; });
@@ -801,6 +811,7 @@ export function createMediaTools(hooks) {
    */
   async function transcribe(samples, { signal, onProgress = () => {}, lang = hooks.lang(), language = lang } = {}) {
     const w = words(lang);
+    if (hooks.onlyCentral?.()) return { error: w.cannot(w.reasons['central-only']), reason: 'central-only' };
     const stop = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
     while (busy) { try { await busy; } catch { /* the previous one reported its own end */ } }
     let release;

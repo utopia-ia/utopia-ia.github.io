@@ -23,12 +23,22 @@ export const KINDS = Object.freeze({
   'session.superseded': 'attack',
   'central.copy': 'attack',
   'device.clone': 'attack',
+  'node.clone': 'attack',
   'rv.conflict': 'attack',
   'rv.refused': 'attack',
   'device.not-upgraded': 'attack',
+  'device.old-message': 'attack',
+  'device.old-message-far': 'attack',
+  'device.clock-off': 'attack',
   'access.probe': 'attack',
   'skill.denied': 'attack',
   'skill.killed': 'attack',
+  // the Central's own computer (spec local-profiles): someone kept trying a profile's computer password, or a device
+  // tried several profiles, or knocked with a seat token that was not its own, or connected as if from far away
+  'login.locked': 'attack',
+  'login.spray': 'attack',
+  'seat.foreign': 'attack',
+  'local.far': 'attack',
   // access: someone else's things (from the sharing phase on)
   'access.allowed': 'access',
   'access.denied': 'access',
@@ -76,12 +86,18 @@ export const KINDS = Object.freeze({
   'pause.lifted': 'admin',
   'log.cleared': 'admin',
   'log.copied': 'admin',
+  // the Central's own computer (spec local-profiles): its local window, a browser linked through it, and the owner
+  // setting or removing a computer password at the Central (an adult setting their own from their phone is their use)
+  'local.window': 'admin',
+  'local.linked': 'admin',
+  'login.set': 'admin',
+  'login.removed': 'admin',
 });
 
 export const WHATS = Object.freeze(['photo', 'video', 'file', 'album', 'conversation', 'app', 'text', 'picture', 'messages', 'calendar', 'pairing', 'session']);
 export const OUTCOMES = Object.freeze(['allowed', 'denied', 'limited', 'seen']);
 /** Kinds folded per local day, with no time of day kept (first = last = local midnight). */
-export const FOLD_DAY = Object.freeze(['limit.rate', 'skill.notice']);
+export const FOLD_DAY = Object.freeze(['limit.rate', 'skill.notice', 'device.clock-off', 'local.far']);
 /**
  * Which category goes first when the log is full: limit, then people, then access, then attack; admin last. Attack
  * lines come in at the pace of whoever attacks; what the owner changed must not be pushed out by them.
@@ -196,9 +212,12 @@ export const NOTICE_RULES = Object.freeze({
   'session.superseded': { count: 1, per: 'actor' },
   'central.copy': { count: 1, per: 'actor' },
   'device.clone': { count: 1, per: 'actor' },
+  'node.clone': { count: 1, per: 'actor' },
   'rv.conflict': { count: 3, window: DAY, per: 'central' },
   'rv.refused': { count: 3, window: HOUR, per: 'central' },
   'device.not-upgraded': { count: 1, per: 'actor', daily: true },
+  'device.old-message': { count: 1, per: 'actor' },
+  'device.old-message-far': { count: 1, per: 'actor' },
   'access.probe': { count: 1, per: 'actor' },
   'access.bulk': { count: 1, per: 'actor' },
   'limit.rate': { count: 1, per: 'actor', daily: true, quietable: true },
@@ -206,6 +225,12 @@ export const NOTICE_RULES = Object.freeze({
   'people.unapproved': { count: 1, per: 'actor', daily: true },
   'people.fork': { count: 1, per: 'actor', daily: true },
   'people.blackholed': { count: 50, window: DAY, per: 'actor', daily: true },
+  // spec local-profiles FR-004, FR-045: every new browser of this computer; a lock at most once a day; a device that
+  // tried several profiles; a seat token that was not this device's. local.far: none until research R13 is measured.
+  'local.linked': { count: 1, per: 'actor' },
+  'login.locked': { count: 1, per: 'actor', daily: true },
+  'login.spray': { count: 1, per: 'actor' },
+  'seat.foreign': { count: 1, per: 'actor' },
 });
 
 /** Reconnect failures that are evidence (rule 8); any other is an ordinary reconnect, shown live and never stored. */
@@ -247,7 +272,10 @@ export function legacyFact(what, extra = {}, { profileOf = () => null } = {}) {
     case 'unsuspended': return admin('device.unsuspended', onDevice);
     case 'revoked': return admin('device.revoked', onDevice);
     case 'suspended':
-      return x.by === 'evidence' ? (dev ? { kind: 'device.clone', actor: dev, about, outcome: 'denied' } : null) : admin('device.suspended', onDevice);
+      // code 'clock-far': the evidence came after this device's clock was once over a day ahead (storage-sync-01)
+      return x.by === 'evidence'
+        ? dev ? { kind: 'device.clone', actor: dev, about, ...(x.why === 'clock-far' ? { code: 'clock-far' } : {}), outcome: 'denied' } : null
+        : admin('device.suspended', onDevice);
     case 'profile-created': return admin('profile.created', { ...onProfile, about: profile });
     case 'policy': return admin('policy.changed', { ...onProfile, about: profile });
     case 'profile-epoch': return admin('profile.epoch', { ...onProfile, about: profile });

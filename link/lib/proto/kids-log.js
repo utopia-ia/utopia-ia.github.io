@@ -9,7 +9,7 @@
 // grows: since the chat draws a picture for every answer (2026-12-01), one line each would push the rest out of the
 // last 500 within days.
 
-export const KIDS_WHATS = Object.freeze(['kids-picture', 'kids-filter', 'kids-policy', 'kids-exit-fail', 'kids-exit-reset']);
+export const KIDS_WHATS = Object.freeze(['kids-picture', 'kids-filter', 'kids-policy', 'kids-exit-fail', 'kids-exit-reset', 'kids-local-switch']);
 const FIELDS = ['device', 'profile', 'code', 'tool', 'where', 'category', 'count', 'text'];
 export const MAX_KIDS_LINES = 500;
 

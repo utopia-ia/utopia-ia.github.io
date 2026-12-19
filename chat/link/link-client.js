@@ -16,10 +16,34 @@
 // One frame per page. It stays in the page always (moving an iframe reloads it):
 // hidden as a 1-pixel box, or shown as the visible panel (scanner, SAS,
 // «Usar esta Central») when the user opens it from the app's settings.
+//
+// «¿Quién eres?» (spec local-profiles): a product that keeps each person's things
+// apart passes `who: true`; only then may the frame link this computer to the
+// Central open in the same browser. Then 'who' events say who is seated, and the
+// product reloads into that person's stores (contracts/who.md).
 
 const DEFAULT_FRAME = 'https://link.elffuss.com/frame';
+const WHO_STATES = ['ask', 'in', 'out', 'closed'];
+const WHO_KINDS = ['owner', 'adult', 'child'];
+const WHO_OUT = ['left', 'idle', 'gone', 'changed', 'taken'];
+const HERE_EVERY = 60_000; // who.here at most once a minute (contracts/who.md)
 
-export function createLink({ installed, lang = 'es', mount = document.body, frame: frameUrl = DEFAULT_FRAME } = {}) {
+/** The frame's {t:'who'} message as the product may trust it, or null. Exported for tests. */
+export function whoFrom(m) {
+  if (!WHO_STATES.includes(m.state)) return null;
+  if (m.state !== 'in') return { state: m.state, ...(m.state === 'out' ? { why: WHO_OUT.includes(m.why) ? m.why : 'gone' } : {}) };
+  const p = m.profile;
+  // as who.in (proto/schemas.js): the id is 16 bytes in base64url, the name and the avatar at most 32 characters
+  const id = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{22}$/.test(v);
+  if (!p || typeof p !== 'object' || !id(p.id) || !WHO_KINDS.includes(p.kind)) return null;
+  // the owner's seat only: who is on the Central, for the owner's decision on earlier things (FR-082)
+  const people = p.kind === 'owner' && Array.isArray(m.people)
+    ? m.people.slice(0, 32).filter((x) => x && id(x.id) && WHO_KINDS.includes(x.kind)).map((x) => ({ id: x.id, kind: x.kind, name: String(x.name ?? '').slice(0, 32) }))
+    : null;
+  return { state: 'in', profile: { id: p.id, kind: p.kind, name: String(p.name ?? '').slice(0, 32), avatar: typeof p.avatar === 'string' ? p.avatar.slice(0, 32) : null }, ...(people ? { people } : {}) };
+}
+
+export function createLink({ installed, lang = 'es', mount = document.body, frame: frameUrl = DEFAULT_FRAME, who: knowsWho = false, kidsApp = false } = {}) {
   const src = new URL(frameUrl, location.href);
   if (src.protocol !== 'https:' && src.hostname !== 'localhost' && src.hostname !== '127.0.0.1') throw new Error('the Link frame must be served over https');
   const LINK = src.origin; // the frame's origin: every message is checked against it, both ways
@@ -45,6 +69,8 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
   let ready;
   let isReady = false;
   let wantView = null; // what the user asked for before the frame was up
+  let who = null; // the last 'who' the frame sent (null: none yet)
+  let hereAt = 0;
   const readyP = new Promise((r) => (ready = r));
 
   // the channel id goes both ways: the frame checks it on what this page sends, for the same reason (frame.js)
@@ -73,7 +99,7 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
         if (first) {
           isReady = true;
           ready();
-          send({ t: 'init', installed: !!installed(), lang });
+          send({ t: 'init', installed: !!installed(), lang, ...(knowsWho ? { who: true } : {}), ...(knowsWho && kidsApp ? { kidsApp: true } : {}) });
           if (wantView) send({ t: 'view', view: wantView });
         }
         void was;
@@ -104,11 +130,21 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
       case 'kids':
         // why: 'left' only when the device really left kids mode (frame.js kidsLeave); a plain {on:false} is «no child
         // here», which a frame whose storage the browser dropped also says
-        kids = m.on === true ? { on: true, state: String(m.state), child: m.child, family: Array.isArray(m.family) ? m.family : [], tools: m.tools || {}, offline: m.offline || {}, filterSha256: m.filterSha256 ?? null, activityView: m.activityView, schedule: m.schedule ?? null } : { on: false, ...(m.why === 'left' ? { why: 'left' } : {}) };
+        // why: 'switch' when a child's seat on the Central's computer ends (spec local-profiles FR-062): the product
+        // goes back to «¿Quién eres?», never to the adult chat
+        kids = m.on === true ? { on: true, state: String(m.state), child: m.child, family: Array.isArray(m.family) ? m.family : [], tools: m.tools || {}, offline: m.offline || {}, filterSha256: m.filterSha256 ?? null, activityView: m.activityView, schedule: m.schedule ?? null } : { on: false, ...(m.why === 'left' || m.why === 'switch' ? { why: m.why } : {}) };
         return emit({ type: 'kids', ...kids });
       case 'kids-exit':
         box.classList.remove('shown');
         return emit({ type: 'kids-exit', ok: m.ok === true });
+      // Who is seated on the Central's computer (spec local-profiles): only to a product that said `who`.
+      case 'who': {
+        if (!knowsWho) return;
+        const w = whoFrom(m);
+        if (!w) return;
+        who = w;
+        return emit({ type: 'who', ...w });
+      }
       // The frame needs to be seen (a profile offer from the Central): the product opens its sheet.
       case 'attention':
         box.classList.add('shown');
@@ -159,6 +195,21 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
     },
     connect() {
       send({ t: 'connect' });
+    },
+    /** The last 'who' the frame sent (spec local-profiles), or null. */
+    get who() {
+      return who;
+    },
+    /** Someone is using the chat: keeps the seat (at most once a minute). */
+    whoHere() {
+      const now = Date.now();
+      if (!isReady || who?.state !== 'in' || now - hereAt < HERE_EVERY) return;
+      hereAt = now;
+      send({ t: 'who.here' });
+    },
+    /** «Cambiar de persona»: an adult leaves at once; for a child the frame asks the parents' code. */
+    whoSwitch() {
+      readyP.then(() => send({ t: 'who.switch' }));
     },
     /** Kids (§27): the last state the frame sent ({on:false, unknown:true} before it spoke). */
     get kids() {

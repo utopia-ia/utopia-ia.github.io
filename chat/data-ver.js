@@ -5,4 +5,4 @@
 // written in a newer format. ops/publish-live.sh writes it into LIVE.json, and ops/deploy-live.sh keeps the
 // server's floor with it: once a release is served, code that writes an older format is not served again by mistake.
 // ops/chat-data-ver.sh reads the line below and accepts nothing but exactly this shape, with a number from 1 to 99.
-export const CHAT_DATA_VER = 1;
+export const CHAT_DATA_VER = 2;

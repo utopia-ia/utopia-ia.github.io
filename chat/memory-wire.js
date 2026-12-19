@@ -31,6 +31,7 @@
 // config instead; until then no page of elffuss.com may run third-party or generated script.
 
 import { mirror } from './mirror.js';
+import * as seat from './seat.js';
 
 const APP = 'chat';
 // What the chat reads: what every app shares and what is only the chat's.
@@ -89,13 +90,16 @@ async function open() {
   ]);
   let cfg = base, direct = null, ui = null;
   if (mirror) ({ cfg, direct, ui } = await openHere(base));
+  // The Central's own computer (Link spec local-profiles FR-083): the owner keeps the memory shared with Claw and Code;
+  // anyone else gets one of their own in this page, never the shared one. No one seated: no memory at all.
+  else if (seat.local && !seat.current()?.owner) ({ cfg, direct, ui } = await openHere(base, { namespace: await seat.memoryNamespace(seat.current().pid), person: true }));
   M = { cfg, memory, cards, core, text, direct, ui };
   carryGrant().catch(() => {});
   return M;
 }
 
 // The copy's memory: Elffuss's brand, namespace and colours, this origin as the only app and as the store.
-async function openHere(base) {
+async function openHere(base, { namespace = base.namespace, person = false } = {}) {
   const [{ defineMemoryConfig }, { openStore }, ui] = await Promise.all([
     import('./js/engine/memory-config.js'),
     import('./js/engine/memory-store.js'),
@@ -104,13 +108,24 @@ async function openHere(base) {
   const here = location.origin;
   const cfg = defineMemoryConfig({
     brand: { name: base.brand.name },
-    namespace: base.namespace,
+    namespace,
     storeUrl: here + '/memory/',          // required by the config; nothing is served there, the store runs in the page
     apps: [{ id: APP, origin: here, label: { es: 'Chat', en: 'Chat' } }],
     theme: { light: base.theme.light, dark: base.theme.dark },
     features: { proposals: !!base.features?.proposals, incognito: !!base.features?.incognito },
     // The engine's words say the memory is shared with the other apps; here it is not.
-    strings: {
+    strings: person ? {
+      en: {
+        'card.grant': 'Let {app} keep a memory for you on this computer? It is yours: the other people here do not see it, and your other {brand} apps do not share it.',
+        'panel.header': 'Remembers {n} things · only yours, on this computer',
+        'panel.header.one': 'Remembers 1 thing · only yours, on this computer',
+      },
+      es: {
+        'card.grant': '¿Dejo que {app} te guarde una memoria en este ordenador? Es solo tuya: no la ven las demás personas de aquí ni la comparten tus otras apps {brand}.',
+        'panel.header': 'Recuerda {n} cosas · solo tuyas, en este ordenador',
+        'panel.header.one': 'Recuerda 1 cosa · solo tuya, en este ordenador',
+      },
+    } : {
       en: {
         'card.grant': 'Let {app} keep a memory in this browser? On this copy it is not shared with your other {brand} apps.',
         'panel.header': 'Remembers {n} things · only on this copy, in this browser',

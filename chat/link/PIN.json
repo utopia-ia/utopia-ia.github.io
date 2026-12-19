@@ -2,12 +2,12 @@
   "schema": "elffuss-home/link-pin@1",
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show), and frame/ is what its deploy/product-frame.mjs builds at that commit, served at /link/; node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "debcdec0f31f909297e14119d118e359d47bebc8",
+  "commit": "f82333ff940d644f370d9946545b1306c6604379",
   "files": [
     {
       "from": "client/link-client.js",
       "to": "link-client.js",
-      "sha256": "4b241d96a3ecc6ae26b0dc964b3b18789d49dd20108e34b5f3c313b2bb73d919"
+      "sha256": "3291fec1540d8c198a8d15cc242b910a7172aa5f40b1cdf514542cbee458d1fb"
     },
     {
       "from": "client/provider-remote.js",
@@ -17,7 +17,7 @@
     {
       "from": "client/where.js",
       "to": "where.js",
-      "sha256": "734449749f7b347186eb74565d9b582826181f1157f938690c71114e90a672ac"
+      "sha256": "dae673047a68ecab8e211ecb7bffef50305b3226e1dfc7b506fbf45f9c8a8e2c"
     },
     {
       "from": "client/taint.js",
@@ -37,7 +37,7 @@
     {
       "from": "core/bytes.js",
       "to": "core/bytes.js",
-      "sha256": "2285cfc612c709f6989b73dc5a9733fe3c0487911583f69fdc96c23e64a6d5ad"
+      "sha256": "d13d09586e89419d6c3af4cf246a640fbd41f951880f39ce2eb32345b0008c09"
     },
     {
       "from": "core/kids-schedule.js",
@@ -61,27 +61,31 @@
     "files": [
       {
         "to": "LINK-FRAME.json",
-        "sha256": "ec469f48b9aa74b319f0403d7a555c9bda08615c8044da27f706902ead9f6d8e"
+        "sha256": "50aad7f69b9f6b416025138609b13f0fc98eade8e212f461a9a1fafb7704c36e"
       },
       {
         "to": "frame.css",
-        "sha256": "169e7024d4b3d8c2d69ec94a9746df6abc090111dec5e2df2da29261f741b527"
+        "sha256": "c615f5e8ac2b433dddeeaa140b96570872a93b116fdad12c8e0a316e6dc4a835"
       },
       {
         "to": "frame.html",
-        "sha256": "dfab03f7c345e67e9425352cd584031fb4771e090b79c2954fb2e4907bbd36e5"
+        "sha256": "d80e840de8d9114d6a5eca7bbd74748f1e35caaef10e19e22ef7e8401622734d"
       },
       {
         "to": "frame.js",
-        "sha256": "9f4c1fe3a5468a4f130c60f4dc0fa6b9646785778a4b3c3f2821fcfcbd054f7c"
+        "sha256": "205a7d39b88e5121fb6d4a12c1104eba0df7d6401e684a9332f4959000466026"
       },
       {
         "to": "lib/core/bytes.js",
-        "sha256": "2285cfc612c709f6989b73dc5a9733fe3c0487911583f69fdc96c23e64a6d5ad"
+        "sha256": "d13d09586e89419d6c3af4cf246a640fbd41f951880f39ce2eb32345b0008c09"
       },
       {
         "to": "lib/core/canon.js",
         "sha256": "3ed29feee9ae911df4d8620fe0bc08d8e28ff925fef564229e8d33880d3688a7"
+      },
+      {
+        "to": "lib/core/cpace.js",
+        "sha256": "6f88afb7ac350ece477f7131eac225e3b16cc22451c1211034cd9520076def0a"
       },
       {
         "to": "lib/core/framing.js",
@@ -89,7 +93,7 @@
       },
       {
         "to": "lib/core/index.js",
-        "sha256": "e274a83910c9815e64bbb997a7ca0deed989b61f83f2f891a145d154e825bb79"
+        "sha256": "1cc0a2aa712629df81a0300b23f872b8c00d339632ceb934460dd2a0f34b8142"
       },
       {
         "to": "lib/core/keys.js",
@@ -108,16 +112,28 @@
         "sha256": "6591876a0836ad3156c25e246d11052ece40a4b7df9bd5fa5f29eba6a44c97c5"
       },
       {
+        "to": "lib/core/local-box.js",
+        "sha256": "d9f163b695daebb2d50608f2e1215b5ed8b2d0d6ea8722f5138ec4520b95c268"
+      },
+      {
+        "to": "lib/core/login.js",
+        "sha256": "6eaf68dd64fe5ae36548ba81bd17839fa251d63e3f405e8b142f0f106379f867"
+      },
+      {
         "to": "lib/core/mlkem.js",
         "sha256": "0d21856face0065dd3f1aed25d0ea9cd3e4b70094b0a56d8140adc938675f5a4"
       },
       {
         "to": "lib/core/noise.js",
-        "sha256": "2fcbba5e657b730264945a9a2a2bc6682c6aa27865306a51a398879fc7b2b3d3"
+        "sha256": "69b7af6d733b7059982105d8fac132b8831a37def15e665a576056e0f5458c9e"
       },
       {
         "to": "lib/core/oplog.js",
         "sha256": "0beca59da8c56ca619012549539d970e6f9448c6b92b99741b4a176f8a31d6b8"
+      },
+      {
+        "to": "lib/core/paircode.js",
+        "sha256": "164a64db9a46fcf8b5d5025359c152b51d869e15ecbcd5851caa2b58d8b2a880"
       },
       {
         "to": "lib/core/policy-verify.js",
@@ -137,11 +153,11 @@
       },
       {
         "to": "lib/core/qr.js",
-        "sha256": "7e91b396c1eca6f729836cc2db256363909fa0056c29a6c723a5075c8150553c"
+        "sha256": "be6d15704605fc5821f66d00854269074e01f6c0a730b623d212ceda80c5bde1"
       },
       {
         "to": "lib/core/ratchet.js",
-        "sha256": "76b1e65bb3a799a41be4d687e77170effb5333e295e2fabbc0373f34ab00cc9e"
+        "sha256": "82243f7c7ffaa602d18d72888bd540a23264982acb67d06cda3c156183fff08e"
       },
       {
         "to": "lib/core/replay.js",
@@ -161,11 +177,11 @@
       },
       {
         "to": "lib/proto/channel.js",
-        "sha256": "05038eb32125c3eae8a150a7398ba52198ef71b1c5f5e9f7a57b43d1217f3787"
+        "sha256": "68980c9c3e32366704ef2129db552c992b6f716d76e277951302500852483506"
       },
       {
         "to": "lib/proto/common.js",
-        "sha256": "81a17c1c3671c0a8e554164ebcbcc7608ac8a558fb9e9e9e52e861704ec3b293"
+        "sha256": "180f5b090caa9164cfe926839bd04cb3f718cd2e11fb4c03b132db8ff072a8d7"
       },
       {
         "to": "lib/proto/gateway.js",
@@ -173,7 +189,7 @@
       },
       {
         "to": "lib/proto/hub.js",
-        "sha256": "65f52e039c89d2911a179cf7e895642b38580e7475f16e8ad56dc81d4a3ffde1"
+        "sha256": "68b41d37318a9bd79a0a62715faadbbe7c8ac5e83d4ada056fc5e3276b822e08"
       },
       {
         "to": "lib/proto/kids-data/filter-es-dibujo.starter.txt",
@@ -189,7 +205,7 @@
       },
       {
         "to": "lib/proto/kids-log.js",
-        "sha256": "690927aa59112786468acaa47e23b3a2df369a558549a4e63c7eb7bcbc8c44a2"
+        "sha256": "9cd259ea117cf6fa9012780bea4ce9ddf317061cb824fcc3d57e42b9a00efb85"
       },
       {
         "to": "lib/proto/kids-prompts.js",
@@ -200,8 +216,20 @@
         "sha256": "5929bdcb7280e2be1ace2cf14fb5ef7ee64860510929407804c288e0f182cc11"
       },
       {
+        "to": "lib/proto/local.js",
+        "sha256": "a6c1e5f11913019fd99098df5dc9ffb35a26a89ac6cc9ac73bc2a28df0ee5c11"
+      },
+      {
         "to": "lib/proto/near.js",
         "sha256": "7dbe493cca9eca761ca0cd22646f1c52335d981ef8ce9709328fa59af3dfa73e"
+      },
+      {
+        "to": "lib/proto/node.js",
+        "sha256": "6f43cea4ac842a5d6b63c27cf554706dd2c5887972e21f46c155a45422622ef1"
+      },
+      {
+        "to": "lib/proto/nodes.js",
+        "sha256": "27c578fdb24a95002b29a78c91dd82ce641d6f95d5fa07c86d39371b8ccf05f3"
       },
       {
         "to": "lib/proto/photo.js",
@@ -209,7 +237,7 @@
       },
       {
         "to": "lib/proto/sat.js",
-        "sha256": "dbdb44c01a4158596af383b80dc2a98f5842ebd239b21bd47fc39ef6e8cbb807"
+        "sha256": "8ee49d25ed225adbb299828033615be816751720797a93f36350746d517d12b3"
       },
       {
         "to": "lib/proto/scheduler.js",
@@ -217,7 +245,7 @@
       },
       {
         "to": "lib/proto/schemas.js",
-        "sha256": "2270c94f90e2aedab76575f089366f10dce208992bd4f439a54cffec9a08a64e"
+        "sha256": "292baa6b27749ac9c8a322ebb60f5e1a6c9f96a46ce48b99c698233398089604"
       },
       {
         "to": "lib/proto/sdp.js",
@@ -225,11 +253,11 @@
       },
       {
         "to": "lib/proto/seclog.js",
-        "sha256": "81b7b9b93b71d3f726acbb17511a0108dc909c204626f45deb0aa6a4bba16ab7"
+        "sha256": "348889f6dd0ff2ff8f89823f5a3d273cea026e1279c5891a882cf7427cd1f66a"
       },
       {
         "to": "lib/proto/wordlist-es.js",
-        "sha256": "0664b7ad798ca323a81479e3c3f40b5a96a9936d6ad3eec18cf83145f1538bfb"
+        "sha256": "0d70d3e6b28e4060aa3352ede454c5bd7d1ed170f27cc113aa37e0b272e8f877"
       },
       {
         "to": "lib/rv/wire.js",
@@ -248,12 +276,40 @@
         "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
       },
       {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/curve.js",
+        "sha256": "dbaeee3b41ff47efb76b78e14170fe4dda7c7ecdc387c402f16c5118e0bac356"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/edwards.js",
+        "sha256": "f24a9c221a549a8fff259eb8f245ab0dc17679b13c532c3970d91acc4df9fffd"
+      },
+      {
         "to": "lib/vendor/noble-curves-2.4.0/abstract/fft.js",
         "sha256": "a4b2ff7ca33f4acc85d61f0e83ec3303c3f6b38ecc19b20d0f6462d820e518cf"
       },
       {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/frost.js",
+        "sha256": "6a4b3cbdf46eef10f2d154b776543d1e7c9497e96400d92502d7652fcd34c8bd"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/hash-to-curve.js",
+        "sha256": "e3c97e7d0827b728b14e3311ed11d8e386d8a70d8fc77e0b9fd2a3090f19d955"
+      },
+      {
         "to": "lib/vendor/noble-curves-2.4.0/abstract/modular.js",
         "sha256": "9ced3aa10598277a735e54f7b61d88e929d565da884ba5385f9006ebb3b6aab2"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/montgomery.js",
+        "sha256": "cdafa8816dad5a24475ec51952c5f71fdd5d1b46880ab982694c4f8ff605fc46"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/abstract/oprf.js",
+        "sha256": "2ca36b3e4930092db1f91559410e86975816c036e248067bc65a8055aa1c504c"
+      },
+      {
+        "to": "lib/vendor/noble-curves-2.4.0/ed25519.js",
+        "sha256": "218309482784f6f3a4409722f2771cf11864b89fcc8d3622ec0db7c7ceafcb06"
       },
       {
         "to": "lib/vendor/noble-curves-2.4.0/utils.js",
@@ -264,8 +320,16 @@
         "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
       },
       {
+        "to": "lib/vendor/noble-hashes-2.4.0/_md.js",
+        "sha256": "60cf3010fda89e3e4d3f0e7ff1ce249e9c467f34b4fd41b6fd6101d9f69be763"
+      },
+      {
         "to": "lib/vendor/noble-hashes-2.4.0/_u64.js",
         "sha256": "b09da8c07fe8187c07649494cdb7cd0bcf13df90b506a9473d19e4d5f8c2e102"
+      },
+      {
+        "to": "lib/vendor/noble-hashes-2.4.0/sha2.js",
+        "sha256": "471746bba6ec4c6238ca41358d1d3b40b6ff31cf3363f0b4d550c649c1a8e83b"
       },
       {
         "to": "lib/vendor/noble-hashes-2.4.0/sha3.js",
@@ -298,6 +362,10 @@
       {
         "to": "shared/dom.js",
         "sha256": "69906c35c5c3a28328ceca7d903076b77fafd510177ddb26379abaf8e80e3bfe"
+      },
+      {
+        "to": "shared/elffuss-mark.css",
+        "sha256": "fc5818bffb9466a3b457812f348b11ccfaf313dbe395db7397bd6c558f9677e1"
       },
       {
         "to": "shared/fonts/OFL-Archivo.txt",

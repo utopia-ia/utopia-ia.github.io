@@ -16,7 +16,15 @@
 // It also makes pictures, music, speech and video with the elffuss-ai SDK (media-tools.js, the SDK copied by pin into
 // /vendor/elffuss-ai/): the chat model leaves the graphics card to the task while it runs and comes back after. What
 // the user attaches (documents, photos, videos) is read here (attach.js) and never leaves the device.
+//
+// On the Central's own computer (Link spec local-profiles) the chat asks «¿Quién eres?» through the Link frame before
+// anything of anyone opens, keeps each person's things apart (seat.js) and never runs a model of its own: the Central
+// on that computer answers every turn.
 
+// First: data kept in a newer format than this code knows stops everything here (data-guard.js); then, on the
+// Central's own computer, every store this page opens from here on is someone's (seat.js).
+import './data-guard.js';
+import * as seat from './seat.js';
 import * as store from './store.js';
 import { render } from './md.js';
 import { MODELS, cachea } from './js/engine/registro.js';
@@ -124,6 +132,9 @@ const T = {
     fineCached: (label) => `${label} is already in this browser: 0 bytes to download. It runs on this device, and chats are kept in this browser only.`,
     fineReady: (label) => `${label} is loaded and runs on this device. Chats are kept in this browser only.`,
     fineMissing: (label, size) => `The first answer needs a one-time download of ${label}, ${size}. It runs on this device, and chats are kept in this browser only.`,
+    localOwnerApps: 'On this computer, Claw and Code open your things, for whoever opens them. The other people here only see theirs in this chat.',
+    localFine: 'Your Central answers, on this same computer. Your conversations are kept here, apart from everyone else\'s.',
+    localOtherApps: 'Claw and Code on this computer open the things of whoever runs the Central, not yours. Yours are here, in this chat.',
     fineCpu: 'This browser has no usable WebGPU, so the model runs on the processor: slower than on a graphics card.',
     thinking: 'Thinking…',
     reading: (n) => `Reading · ${n}%`,
@@ -220,6 +231,7 @@ const T = {
     centralQuiet: 'Your Central has not answered yet. You can wait, or press Stop.',
     stalled: 'The model stopped answering. Try again: it is loaded again if it has to be.',
     cutCentral: '(cut: the connection to your Central was lost; this device answers again below)',
+    cutCentralHere: '(cut: the connection to your Central was lost)',
     toolDenied: 'Not allowed',
     linkEntry: 'Your Central',
     cutTool: 'The model ran out of room before it finished. Ask again, perhaps for something smaller.',
@@ -346,6 +358,9 @@ const T = {
     fineCached: (label) => `${label} ya está en este navegador: 0 bytes que descargar. Corre en este dispositivo y las conversaciones se guardan solo en este navegador.`,
     fineReady: (label) => `${label} está cargado y corre en este dispositivo. Las conversaciones se guardan solo en este navegador.`,
     fineMissing: (label, size) => `La primera respuesta necesita descargar una vez ${label}, ${size}. Corre en este dispositivo y las conversaciones se guardan solo en este navegador.`,
+    localOwnerApps: 'En este ordenador, Claw y Code abren tus cosas a quien los abra. Las demás personas solo ven las suyas en este chat.',
+    localFine: 'Responde tu Central, en este mismo ordenador. Tus conversaciones se guardan aquí, aparte de las de los demás.',
+    localOtherApps: 'Claw y Code en este ordenador abren las cosas de quien administra la Central, no las tuyas. Las tuyas están aquí, en este chat.',
     fineCpu: 'Este navegador no tiene WebGPU utilizable, así que el modelo corre en el procesador: más despacio que en una tarjeta gráfica.',
     thinking: 'Pensando…',
     reading: (n) => `Leyendo · ${n} %`,
@@ -441,6 +456,7 @@ const T = {
     centralQuiet: 'Tu Central aún no ha contestado. Puedes esperar o pulsar Parar.',
     stalled: 'El modelo ha dejado de responder. Vuelve a intentarlo: se carga otra vez si hace falta.',
     cutCentral: '(cortado: se perdió la conexión con tu Central; este móvil responde otra vez abajo)',
+    cutCentralHere: '(cortado: se perdió la conexión con tu Central)',
     toolDenied: 'No permitido',
     linkEntry: 'Tu Central',
     cutTool: 'El modelo se quedó sin margen antes de terminar. Pídelo otra vez, quizá algo más pequeño.',
@@ -575,6 +591,15 @@ const linkOn = (() => {
   if (mirror && !preview) return false;
   const q = new URLSearchParams(location.search).get('link');
   let off = false;
+  // The Central's own computer always has Link: it is how it knows who is here (FR-080); ?link=0 is ignored there.
+  if (seat.local) {
+    if (q === '0' || q === '1') {
+      const u = new URL(location.href);
+      u.searchParams.delete('link');
+      try { history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch { /* the address stays */ }
+    }
+    return true;
+  }
   try {
     if (q === '0') localStorage.setItem(LINK_OFF, '1');
     else if (q === '1') localStorage.removeItem(LINK_OFF);
@@ -594,14 +619,18 @@ function ensureLink() {
   if (!linkOn) return Promise.reject(new Error('Link is off'));
   if (linkLoading) return linkLoading;
   linkLoading = Promise.all([import('./link/link-client.js'), import('./link/provider-remote.js'), import('./link/where.js')]).then(([lc, pr, wh]) => {
-    link = lc.createLink({ installed: isInstalled, lang: document.documentElement.lang === 'es' ? 'es' : 'en', mount: document.getElementById('link-sheet-body') || document.body, frame: '/link/frame.html' });
+    // `who`: this chat keeps each person apart, so the frame may link the Central's own computer by itself (seat.js)
+    link = lc.createLink({ installed: isInstalled, lang: document.documentElement.lang === 'es' ? 'es' : 'en', mount: document.getElementById('link-sheet-body') || document.body, frame: '/link/frame.html', who: true, kidsApp: kidsApp && seat.local });
     remote = pr.createRemoteProvider(link);
     router = wh.createRouter(link);
     link.on((e) => {
       if (e.type === 'status') {
         try { if (e.hub) localStorage.setItem(LINK_FLAG, '1'); else localStorage.removeItem(LINK_FLAG); } catch { /* storage blocked */ }
+        // The frame has just linked this browser to the Central open in it: from now on it asks who is here.
+        if (e.hub?.local && !seat.local) becameLocal();
       }
-      if (e.type === 'view-closed') document.getElementById('link-sheet')?.classList.remove('open');
+      if (e.type === 'who' || (seat.local && e.type === 'status')) localEvent(e);
+      if (e.type === 'view-closed') document.getElementById('link-sheet')?.classList.remove('open', 'who');
       // Elffuss Kids (kids/kids.js): the rules the frame verified, the parents' exit, a profile offer to answer.
       if (['kids', 'kids-exit', 'attention', 'status', 'pings'].includes(e.type)) kidsLinkEvent(e);
       paintWhere();
@@ -673,6 +702,189 @@ if (linkOn) {
   try { paired = localStorage.getItem(LINK_FLAG) === '1'; } catch { /* storage blocked: Link starts when opened */ }
   if (paired) ensureLink().catch((e) => console.warn('[chat] Link did not load:', e));
 }
+
+// ---------- The Central's own computer: «¿Quién eres?» (Link spec local-profiles; seat.js) ----------
+// When the Central runs in this same browser, the Link frame links this computer to it by itself (the frame's local
+// page, on the Central's origin, hears it there). From then on this chat shows nothing of anyone until the Central
+// says who is here (who.in), keeps each person's things apart, and covers itself at once whenever that ends: a person
+// leaves, the Central closes, another tab takes the seat (FR-080, FR-087). A change of person reloads the page.
+const SEATED_HERE = 'elffuss.local.seated';   // this tab had someone seated: a closed Central says «se ha cerrado»
+const IDLE_MS = { child: 30 * 60_000 };       // the Central's ends (FR-025): 10 minutes, a child's 30
+let localQuiet = null;
+let hiddenAt = 0;
+
+/** The frame has just linked this browser to the Central open in it: «¿Quién eres?» once nothing would be lost. */
+function becameLocal() {
+  try { seat.markLocal(); } catch { return; }
+  const go = () => {
+    if (turn || recording || ui.input.value.trim() || pending.length || document.querySelector('dialog[open]')) return;
+    clearInterval(localQuiet);
+    location.reload();
+  };
+  localQuiet ||= setInterval(go, 2000);
+  go();
+}
+function localScreen(state) {
+  const el = $('local-screen');
+  if (!el) return;
+  el.hidden = !state;
+  for (const n of el.querySelectorAll('[data-local]')) n.hidden = n.dataset.local !== state;
+}
+/** «¿Quién eres?»: the frame shows the Central's local page full screen, with no way around it. */
+function whoSheet(open) {
+  const sheet = $('link-sheet');
+  if (!sheet) return;
+  if (open) sheet.hidden = false;
+  sheet.classList.toggle('who', open);
+  sheet.classList.toggle('open', open);
+}
+/** At once: nothing of the person on screen and nothing to type into (then, mostly, a reload into the gate). */
+function localCover(state = 'wait') {
+  document.documentElement.classList.add('local-gate');
+  const app = $('app');
+  if (app) app.inert = true;
+  for (const d of document.querySelectorAll('dialog[open]')) { try { d.close(); } catch { /* — */ } }
+  $('who-pop')?.setAttribute('hidden', '');
+  whoSheet(false);
+  localScreen(state);
+}
+function localReload(state) {
+  localCover(state);
+  // A tab in the background waits to be in front: reloaded hidden, its frame would take the Central's session back
+  // from the tab in use, which would reload and take it back again.
+  if (!document.hidden) return location.reload();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) location.reload(); });
+}
+const seatedHere = () => { try { return sessionStorage.getItem(SEATED_HERE) === '1'; } catch { return false; } };
+function localEvent(e) {
+  if (e.type === 'status') {
+    // The frame lost its record (removed at the Central, its storage cleared): never the plain chat (FR-080). With the
+    // Central open here, the frame links again by itself; without it, it says 'closed'.
+    if (!seat.current() && e.status !== 'loading' && !e.hub) localScreen('wait');
+    return;
+  }
+  const mine = seat.current();
+  switch (e.state) {
+    case 'ask':
+      if (mine) return localReload();
+      localScreen(null);
+      whoSheet(true);
+      return;
+    case 'in':
+      // A seat resumed after a reload says who.in again: the same person goes on; anyone else, a fresh page.
+      if (mine) return mine.pid === e.profile.id ? undefined : localReload();
+      return seated(e.profile, e.people);
+    case 'out':
+      return localReload();
+    case 'closed':
+      if (mine) return localReload('gone');
+      whoSheet(false);
+      localScreen(seatedHere() ? 'gone' : 'closed');
+  }
+}
+function seated(profile, people = []) {
+  const s = seat.sit(profile);
+  try { sessionStorage.setItem(SEATED_HERE, '1'); } catch { /* — */ }
+  whoSheet(false);
+  paintWho(s);
+  if (s.kind === 'child') {
+    // A child's seat: the frame brings the rules and kids mode covers the chat (kidsMount lifts the gate then); the
+    // adult chat never shows, not even for a moment.
+    localScreen('wait');
+  } else {
+    localScreen(null);
+    document.documentElement.classList.remove('local-gate');
+  }
+  boot().catch(showBootError);
+  // What this browser kept before it was the Central's computer: the owner says whose (FR-082); a move cut short goes
+  // on at any seat. Something moved: a fresh page shows it where it went.
+  import('./earlier.js')
+    .then((m) => m.settle({ owner: s.owner ? s.pid : null, people, lang }))
+    .then((moved) => { if (moved) location.reload(); })
+    .catch((e) => console.warn('[chat] earlier things', e));
+}
+// Claw, Code, Translator and Copilot keep their things in this browser, unparted: there they are the owner's. In any
+// other seat the chat offers none of them (FR-084), and the first time each person enters, it says whose they are.
+const OWNERS_APPS = ['claw.elffuss.com', 'code.elffuss.com', 'translator.elffuss.com', 'copilot.elffuss.com'];
+const NOTICED = 'elffuss.local.noticed';      // someone's: each person sees the notice once
+// The welcome says where the answers come from: here, the Central, never «a model in this browser»; and a memory that is
+// only this person's is not Claw's.
+const LOCAL_WELCOME = {
+  en: 'Your Central thinks the answer, on this same computer. Your conversations are kept here, apart from everyone else\'s.',
+  es: 'Lo piensa tu Central, en este mismo ordenador. Tus conversaciones se guardan aquí, aparte de las de los demás.',
+};
+const APART_CAN = {
+  en: 'Ask it for a small app and it builds it here, ready to use. Ask it to remember something and it remembers it only for you. Ask it to search the web and it answers with the links.',
+  es: 'Pídele una app pequeña y la construye aquí, lista para usar. Pídele que recuerde algo y lo recordará solo para ti. Pídele que busque en la web y te contesta con los enlaces.',
+};
+function seatApps(s) {
+  for (const p of document.querySelectorAll('#welcome > p[data-l]:not([class])')) p.textContent = LOCAL_WELCOME[p.dataset.l] || p.textContent;
+  if (!s.owner) for (const p of document.querySelectorAll('#welcome > p.welcome-can')) p.textContent = APART_CAN[p.dataset.l] || p.textContent;
+  if (!s.owner) {
+    for (const a of document.querySelectorAll('a[href]')) {
+      let host = '';
+      try { host = new URL(a.href).host; } catch { continue; }
+      if (OWNERS_APPS.includes(host)) (a.closest('li') || a).hidden = true;
+    }
+  }
+  if (s.kind === 'child') return;
+  let seen = false;
+  try { seen = localStorage.getItem(NOTICED) === '1'; localStorage.setItem(NOTICED, '1'); } catch { /* — */ }
+  if (!ui.fine) return;
+  // the line under the box says where the answers come from here; the first time, whose Claw and Code are
+  ui.fine.hidden = false;
+  ui.fine.textContent = t(seen ? 'localFine' : s.owner ? 'localOwnerApps' : 'localOtherApps');
+}
+function paintWho(s) {
+  seatApps(s);
+  const wrap = $('who-wrap');
+  if (!wrap || s.kind === 'child') return;
+  const initial = (s.name.trim()[0] || '·').toUpperCase();
+  for (const id of ['who-av', 'who-pop-av']) { const n = $(id); if (n) { n.textContent = initial; n.dataset.kind = s.kind; } }
+  $('who-name').textContent = s.name;
+  $('who-pop-name').textContent = s.name;
+  wrap.hidden = false;
+  const btn = $('who-btn'), pop = $('who-pop');
+  const close = () => { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  btn.addEventListener('click', () => {
+    const open = pop.hidden;
+    pop.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) $('who-switch')?.focus();
+  });
+  addEventListener('pointerdown', (e) => { if (!pop.hidden && !wrap.contains(e.target)) close(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { close(); btn.focus(); } });
+  $('who-switch')?.addEventListener('click', () => { close(); localCover('wait'); link?.whoSwitch(); });
+}
+/** The local device's boot: the frame first, nothing personal until who.in (FR-080). */
+function localGate() {
+  localScreen('wait');
+  ensureLink().catch(() => localScreen('closed'));
+  // Back and forward keep no page here: a person's screen never comes back from the cache (FR-087).
+  addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+  // A hidden tab covers itself; back in front after the Central's idle end, it starts again at the gate.
+  document.addEventListener('visibilitychange', () => {
+    const s = seat.current();
+    if (!s) return;
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      document.documentElement.classList.add('local-gate');
+      return;
+    }
+    if (Date.now() - hiddenAt > (IDLE_MS[s.kind] ?? 10 * 60_000)) return localReload();
+    if (!(s.kind === 'child' && !kids)) document.documentElement.classList.remove('local-gate');
+  });
+  // Someone is using it: the seat stays (who.here, at most once a minute: link-client.js).
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (seat.current()) link?.whoHere(); }, { capture: true, passive: true });
+}
+/** A computer that is not yet a local device: the frame looks once for a Central open in this same browser (FR-003). */
+function lookForCentralHere() {
+  if (!linkOn || seat.local || mirror || link || location.origin !== 'https://elffuss.com') return;
+  if (matchMedia('(pointer: coarse)').matches || /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent)) return;
+  const go = () => { if (!link) ensureLink().catch(() => {}); };
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 4000);
+}
+
 let loading = null;                  // the load promise, shared by every turn
 let progressSink = null;             // where the load progress is painted right now
 let chat = null;                     // the open chat
@@ -1318,7 +1530,7 @@ function paintCard(li, m) {
       b.type = 'button';
       b.addEventListener('click', () => openApp(name, m, b));
       acts.append(b);
-      if (r.saved && !mirror) acts.append(clawLink(bridge.clawAppUrl(name), t('openInClaw')));
+      if (r.saved && !mirror && !seat.apart()) acts.append(clawLink(bridge.clawAppUrl(name), t('openInClaw')));
       card.append(acts);
     }
     if (r.error) card.classList.add('is-error');
@@ -1773,7 +1985,7 @@ async function runTool(call, ctx) {
     // «Cámbiate», «ponte en verde»: handed to Claw or Code (improve.js), only on a turn whose words asked for it, run by
     // the chat itself before any model step: never from what a model wrote, a web page or any other tool result.
     case 'elffuss.improve':
-      return improve.run({ allowed: !mirror && !!ctx.improve, userText: ctx.userText });
+      return improve.run({ allowed: !mirror && !seat.apart() && !!ctx.improve, userText: ctx.userText });
     default:
       if (isMediaTool(call.tool) && !mirror) return runMedia(call, ctx);
       return fail(es ? `Herramienta desconocida: ${call.tool}` : `Unknown tool: ${call.tool}`);
@@ -1806,6 +2018,8 @@ const media = createMediaTools({
   // (spec 001-suite-central-library FR-001). Never in kids mode: a child's pictures go through its own screens and the
   // Central's kids rules (kids/kids.js). The Central's «no» in the chat's calm words (central-no.js).
   central: () => centralHook(),
+  // The Central's own computer loads no model in this tab (FR-086): only what the Central makes.
+  onlyCentral: () => seat.local,
   quietMs: () => globalThis.__chatGuards?.centralQuietMs,
   consent: async (q) => {
     // Kids mode: a child is never asked; only the parents' «Preparar» downloads (kids/kids.js prepare()).
@@ -2145,7 +2359,7 @@ function modelHistory(c, live = null) {
   const out = [];
   c.messages.forEach((m, i) => {
     if ((!m.content || !m.content.trim()) && !m.context) return;
-    if (m.note === 'cutCentral') return; // the Central's half answer: the turn ran again here from the user's words
+    if (m.note === 'cutCentral' || m.note === 'cutCentralHere') return; // the Central's half answer: not history
     let content = live?.get(m) ?? m.content;
     // What the user attached: the documents' text and the media ids, read with the message, never shown in its bubble.
     if (m.context) content = content && content.trim() ? `${m.context}\n\n${content}` : `${m.context}\n\n${t('attached')}`;
@@ -2194,7 +2408,7 @@ function paintMine() {
       li.append(b);
       listEl.append(li);
     }
-    if (apps && apps.length > shown.length && !mirror) {
+    if (apps && apps.length > shown.length && !mirror && !seat.apart()) {
       const more = clawLink(bridge.CLAW + '/#/apps', t('mineMore', apps.length - shown.length));
       more.classList.add('mine-more');
       const li = el('li'); li.append(more); listEl.append(li);
@@ -2970,7 +3184,7 @@ async function runTurn(li, mine, ctl, reason) {
   // «Cámbiate», «ponte en verde», «quiero un color más claro» (improve-intent.js, from the user's own words of this turn
   // only): handed to Claw or Code at once, with no model and no memory on this turn. Kiko, on elffuss.com: «quiero que
   // tenas un color mas claro» went to the model, which tried memory.save and answered «Noted».
-  const improveTurn = !onlyAttach && !mirror && !editImage && needsImprove(userText, { open: panel.openName() });
+  const improveTurn = !onlyAttach && !mirror && !seat.apart() && !editImage && needsImprove(userText, { open: panel.openName() });
   let attachNudged = false;
   let mt = null;                    // this turn's memory (memory-wire.js beginTurn), or null without memory
   let failed = false;
@@ -3198,11 +3412,13 @@ async function runTurn(li, mine, ctl, reason) {
           if (no) centralNote(li, no);
           else {
             msg.where = 'central';
-            msg.note = 'cutCentral';
+            msg.note = seat.local ? 'cutCentralHere' : 'cutCentral';   // the Central's own computer answers nothing itself
             finished = true;
             paintBot(li, msg);
             if (msg.content || msg.thinking) { mine.messages.push(msg); await store.put(mine); }
           }
+          // The Central's own computer has no model of its own (FR-086): what the Central said stays, and the turn ends.
+          if (seat.local) { msg = null; break; }
           where = 'local';
           paintWhere();
           if (modelState !== 'ready') {
@@ -3233,7 +3449,8 @@ async function runTurn(li, mine, ctl, reason) {
           break;
         }
         finished = true;
-        if (router) msg.where = stepWhere;   // only with Link on: without it the saved messages are as before
+        // only with a Central: without one the saved messages are as before (a computer loads the frame just to look)
+        if (router && link?.status.hub) msg.where = stepWhere;
         // A step answered by the Central taints the conversation for good (§9.2): from now on no tool runs here
         // without the user's yes, whatever model writes the next steps.
         if (stepWhere === 'central') { linkTaint.taint(mine, link.status.hub); await store.put(mine).catch(() => {}); }
@@ -3960,8 +4177,8 @@ function wire() {
         x.append(a, b);
         return x;
       };
-      for (const [which, ic, en, es] of [['gallery', 'i-image', ['Gallery', 'What Elffuss made for you'], ['Galería', 'Lo que Elffuss ha hecho para ti']],
-        ['docs', 'i-doc', ['Documents', 'What you attached, and what Elffuss wrote'], ['Documentos', 'Lo que adjuntas y lo que Elffuss escribe']]]) {
+      for (const [which, ic, en, es] of [['gallery', 'i-image', ['Gallery', 'Your photos, and what Elffuss made for you'], ['Galería', 'Tus fotos y lo que Elffuss ha hecho para ti']],
+        ['docs', 'i-doc', ['Documents', 'Your documents, and what Elffuss wrote'], ['Documentos', 'Tus documentos y lo que Elffuss escribe']]]) {
         const li = document.createElement('li');
         const b = document.createElement('button');
         b.type = 'button';
@@ -4050,6 +4267,15 @@ async function boot() {
   try { last = localStorage.getItem(CURRENT); } catch { /* — */ }
   if (last) await within(() => openChat(last), BOOT_MS.chat, null, 'opening the last chat'); else paintList();
 
+  // The Central's own computer: every turn goes to the Central (link/where.js), nothing is downloaded or loaded here.
+  if (seat.local) {
+    Object.assign(device, { ok: true, remote: true });
+    globalThis.__chatDevice = { ...device };
+    markDetected(); markChecked();
+    kids?.refresh();
+    return;
+  }
+
   try {
     Object.assign(device, await within(pickDevice, BOOT_MS.device, () => (cpuCan() && MODELS['lfm3-1.7b-q4']
       ? { ok: true, id: 'lfm3-1.7b-q4', cpu: true, why: 'timeout' } : { ok: false, why: 'whyNoAdapter' }), 'choosing the device'));
@@ -4092,7 +4318,7 @@ function showBootError(e) {
 const VOICE_ON_PHONE = /[?&]voz=movil(&|$)/.test(location.search);
 const voiceOffHere = () => !VOICE_ON_PHONE && matchMedia('(pointer: coarse)').matches;
 function startVoice() {
-  if (voice || mirror || voiceOffHere()) return;
+  if (voice || mirror || voiceOffHere() || seat.local) return;
   try {
     voice = createVoice({
       kit: media.voiceKit, lang: () => lang, live,
@@ -4112,8 +4338,15 @@ function startVoice() {
 const KIDS_KEY = 'elffuss.kids';
 const kidsAsr = { allow: false };
 let kids = null, kidsMod = null, kidsAdult = null, kidsLocalKit = null;
-function kidsCached() { try { const s = JSON.parse(localStorage.getItem(KIDS_KEY) || 'null'); return s?.on ? s : null; } catch { return null; } }
+// The Central's own computer (Link spec local-profiles FR-060): a child's seat comes from the Central every time, so
+// what the screens show lives in this page only, and nothing of it is left in the browser for the next person.
+let kidsHere = null;
+function kidsCached() {
+  if (seat.local) return kidsHere;
+  try { const s = JSON.parse(localStorage.getItem(KIDS_KEY) || 'null'); return s?.on ? s : null; } catch { return null; }
+}
 function kidsKeep(s) {
+  if (seat.local) { kidsHere = s ? { on: true, state: s.state, child: s.child, family: s.family, tools: s.tools, offline: s.offline, filterSha256: s.filterSha256 } : null; return; }
   try {
     if (s) localStorage.setItem(KIDS_KEY, JSON.stringify({ on: true, state: s.state, child: s.child, family: s.family, tools: s.tools, offline: s.offline, filterSha256: s.filterSha256 }));
     else localStorage.removeItem(KIDS_KEY);
@@ -4170,6 +4403,8 @@ function kidsEnv(state) {
     ensureLink,
     transcribe: (samples, o) => media.transcribe(samples, o),
     asrMissing: async () => {
+      // The Central's own computer loads no model in this tab (FR-086): no listening here, drawing and «Mis cosas» stay
+      if (seat.local) return -1;
       try {
         const mod = await media.voiceKit.asr(); const e = await media.voiceKit.env();
         const est = await mod.SpeechToText.estimate({ store: e.store });
@@ -4202,6 +4437,8 @@ function kidsEnv(state) {
       };
     },
     openExit: () => {
+      // The Central's own computer: «Cambiar de persona» asks the parents in the Central's local page (FR-061).
+      if (seat.local) return link?.whoSwitch();
       // A frame that lost the child's record (or its Central: nothing paired any more) has no parents' code either:
       // connecting again is the way.
       if (kidsOrphan || (link && link.status?.status !== 'loading' && !link.status?.hub)) return connectOverKids();
@@ -4225,6 +4462,8 @@ async function kidsMount(s, solo = null) {
   document.documentElement.classList.add('kids');
   const app = document.getElementById('app');
   if (app) app.inert = true;
+  // A child seated on the Central's computer: kids mode covers the chat now, so the gate can go.
+  if (seat.local) { document.documentElement.classList.remove('local-gate'); localScreen(null); }
   if (kids) return kids.update(s);
   kidsMod ||= await import('./kids/kids.js');
   if (kids) return kids.update(s);
@@ -4294,6 +4533,8 @@ function kidsLinkEvent(e) {
   // «Not a child's device» from the frame says nothing about kids mode without a Central: only a Central that gives
   // the device to a child (on: true) ends it.
   if (e.type === 'kids') {
+    // The Central's own computer: a child's seat ended (FR-062): back to «¿Quién eres?», never to the adult chat.
+    if (seat.local && !e.on) return e.why === 'switch' ? localReload() : null;
     if (e.on) {
       kidsFrameSaidOn = true;
       (globalThis.__kids ||= {}).frameSaidOn = true;   // for inspection (tests): a later «on:false» is read against it
@@ -4319,6 +4560,8 @@ function kidsLinkEvent(e) {
   // The frame already shows what needs a tap (a profile offer): open the sheet around it, without asking the frame for
   // another view (openLinkSheet() would ask for «scan» and cover the offer with the panel).
   if (e.type === 'attention') {
+    // «¿Quién eres?» and the parents' keypad of a child's seat: full screen, with no way around them
+    if (seat.local && e.why === 'who') return whoSheet(true);
     const sheet = document.getElementById('link-sheet');
     if (sheet) { sheet.hidden = false; sheet.classList.add('open'); }
     return;
@@ -4690,8 +4933,10 @@ if (linkOn) {
   setInterval(() => { if (kids || kidsDoor) updateCheck(); }, 5 * 60_000);
 }
 
-const kidsAtBoot = linkOn ? kidsCached() : null;
-if (kidsAtBoot) {
+const kidsAtBoot = linkOn && !seat.local ? kidsCached() : null;
+if (seat.local) {
+  localGate();                                // boot() runs once someone is seated
+} else if (kidsAtBoot) {
   kidsOn(kidsAtBoot).catch((e) => console.warn('[chat] kids mode did not start', e));
   ensureLink().catch(() => {});
 } else if (kidsApp && linkOn && soloSaved()) {
@@ -4702,4 +4947,4 @@ if (kidsAtBoot) {
   document.documentElement.classList.remove('kids-puerta');   // no Link here (?link=0, a copy): the chat as usual
 }
 
-boot().catch(showBootError);
+if (!seat.local) boot().catch(showBootError).finally(lookForCentralHere);

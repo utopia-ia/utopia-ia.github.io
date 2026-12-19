@@ -7,10 +7,10 @@
 // below (exact origins, closed messages, size caps). The scanner, the SAS and
 // «Usar esta Central» are drawn here, in this origin, never by the product.
 
-import { checkSupport, openIdbKeyStore } from './lib/core/keys.js';
+import { MemoryKeyStore, checkSupport, openIdbKeyStore } from './lib/core/keys.js';
 import { PolicyStore } from './lib/core/policy-verify.js';
 import { ExitLock } from './lib/core/kids-exit.js';
-import { b64urlDecode } from './lib/core/bytes.js';
+import { b64urlDecode, userText } from './lib/core/bytes.js';
 import { Satellite } from './lib/proto/sat.js';
 import { SUITE } from './lib/proto/common.js';
 import { MAX_PHOTO, PHOTO_STYLES, PHOTO_TASKS, VIDEO_MOVES } from './lib/proto/schemas.js';
@@ -45,7 +45,7 @@ if (!PARENT) {
 // product gives this frame a channel id in its address (#ch=…), and every message carries it.
 const CH = /^#ch=([A-Za-z0-9-]{16,64})$/.exec(location.hash)?.[1] ?? null;
 const post = (m) => window.parent.postMessage({ ns: 'lnk', v: 1, ...(CH ? { ch: CH } : {}), ...m }, PARENT);
-const state = { installed: false, view: 'hidden', lang: 'es', retry: 0, retryTimer: null, calls: new Map(), offer: null, exited: false };
+const state = { installed: false, view: 'hidden', lang: 'es', retry: 0, retryTimer: null, calls: new Map(), offer: null, exited: false, who: false };
 
 const support = await checkSupport(SUITE);
 if (!support.ok) {
@@ -71,7 +71,10 @@ const CENTRAL_URL = 'https://central.elffuss.com/';
 const ownInstalled = () => navigator.standalone === true || !matchMedia('(display-mode: browser)').matches;
 
 // Kids (§27): opened before the satellite, whose events read it.
-const kidsStore = await openIdbKeyStore('elffuss-link-kids', 'kids');
+const kidsDisk = await openIdbKeyStore('elffuss-link-kids', 'kids');
+// On the Central's own computer (spec local-profiles FR-060) a child's rules live in memory only, for that seat: a kept
+// copy would hold the whole computer in kids mode. Chosen once the record is known (below).
+let kidsStore = kidsDisk;
 const kids = { rec: (await kidsStore.get('rec')) ?? null, policy: null, lock: null };
 if (kids.rec) kids.policy = await PolicyStore.open({ store: kidsStore, profileId: kids.rec.profile_id });
 
@@ -81,6 +84,8 @@ sat = await Satellite.open({
   rv: () => new RvClient(RV_URL),
   rtc: browserRtc(),
   device: { name: DEFAULT_NAME, platform: platform(), app: new URL(PARENT).host, installed: false },
+  // a local device's seat token: this tab only (spec local-profiles FR-026)
+  seatStore: seatStore(),
   onEvent: (ev) => {
     if (!sat) return; // the first status comes from inside open(): posted below once `sat` exists
     if (ev.type === 'status') {
@@ -96,8 +101,11 @@ postKids();
     // by mistake or by someone at the computer, must never unlock a child's device.
     if (ev.type === 'policy-changed') kidsRefresh();
     if (ev.type === 'profile-offer') showOffer(ev);
+    if (ev.type === 'who') onWho(ev);
+    if (ev.type === 'status' && sat?.rec?.local) localStatus();
   },
 });
+if (sat.rec?.local) kidsStore = new MemoryKeyStore();
 navigator.storage?.persist?.().catch(() => {});
 
 function postStatus() {
@@ -153,9 +161,17 @@ window.addEventListener('message', (e) => {
       state.installed = m.installed === true || ownInstalled();
       sat.device.installed = state.installed;
       state.lang = m.lang === 'en' ? 'en' : 'es';
+      // this chat knows «¿Quién eres?» (spec local-profiles FR-003): only then may this frame link locally
+      state.who = m.who === true;
+      state.kidsApp = m.kidsApp === true; // the Elffuss Kids app: the picker shows the children first
       postStatus();
       knock();
+      localLink();
       return;
+    case 'who.here':
+      return sat.here();
+    case 'who.switch':
+      return whoSwitch();
     case 'view':
       if (!['hidden', 'scan'].includes(m.view)) return;
       state.view = m.view;
@@ -278,6 +294,8 @@ async function kidsRefreshNow() {
 
 async function kidsLeave() {
   if (!kids.rec) return;
+  // On the shared computer the seat words, not policy.get, say when a child leaves (FR-062): never «left» from here.
+  if (sat.rec?.local) return;
   kids.rec = null;
   kids.policy = null;
   await kidsStore.delete('rec');
@@ -403,6 +421,7 @@ function render() {
   if (state.view === 'hidden') return root.replaceChildren();
   if (state.view === 'offer' && state.offer) return showOffer(state.offer);
   if (state.view === 'salir') return renderExit();
+  if (sat.rec?.local && state.view === 'who') return; // the local page draws itself
   if (sat.rec) return renderPanel();
   if (COMPUTER && !state.other) return renderChoose();
   if (!state.installed) return renderInstall();
@@ -500,7 +519,7 @@ async function pairWith(text) {
     await sat.pair(text, { onSas: showSas });
   } catch (e) {
     state.busy = false;
-    return renderScanStart(e.message || 'No se ha podido vincular.');
+    return renderScanStart(userText(e, 'No se ha podido vincular.'));
   }
   askUseHub(true);
 }
@@ -560,7 +579,7 @@ function renderPanel() {
     render();
   });
   // A child device keeps its Central: forgetting it or stopping its use needs the parents' exit first (§27.5).
-  const locked = !!kids.rec && !state.exited;
+  const locked = (!!kids.rec && !state.exited) || !!r.local; // a shared computer is left at the Central (FR-080)
   frame(
     el('h2', { text: `Tu Central: "${r.hub_name}"` }),
     el('p', {}, 'Huella: ', el('span', { class: 'fp', text: r.hub_words })),
@@ -575,6 +594,196 @@ function renderPanel() {
       : el('button', { class: 'btn primary', type: 'button', text: 'Usar esta Central', onclick: () => askUseHub(false) }),
     el('div', { class: 'row' }, locked ? null : forgetBtn, el('button', { class: 'btn', type: 'button', text: 'Cerrar', onclick: close })),
   );
+}
+
+// ------------------------------------------------------------------ the Central's own computer (spec local-profiles)
+//
+// Elffuss here, in the browser where the Central runs: the local page (central.elffuss.com/local, contracts/local-page.md)
+// asks the Central for a local code over this browser's own channel, and draws «¿Quién eres?», the passwords and the
+// parents' code. This frame only carries tickets to it and outcomes back; it never sees a password.
+
+const LOCAL_PAGE = 'https://central.elffuss.com/local';
+const CENTRAL_ORIGIN = 'https://central.elffuss.com';
+const local = { page: null, ready: null, tried: 0, closedTimer: null };
+
+function seatStore() {
+  const K = 'elffuss-link-seat';
+  try {
+    sessionStorage.getItem(K);
+  } catch {
+    return undefined; // no sessionStorage: memory only
+  }
+  return { get: () => sessionStorage.getItem(K), set: (t) => sessionStorage.setItem(K, t), delete: () => sessionStorage.removeItem(K) };
+}
+
+function postLocal(m) {
+  local.page?.contentWindow?.postMessage({ ns: 'lnk-local', v: 1, lang: state.lang, ...m }, CENTRAL_ORIGIN);
+}
+
+/** Embed the local page once; resolves when it says hello (or null after 3 s: no Central page here). */
+function localPage({ visible }) {
+  if (!local.page) {
+    local.page = document.createElement('iframe');
+    local.page.src = LOCAL_PAGE;
+    local.page.className = 'local-page';
+    local.page.setAttribute('title', '¿Quién eres?');
+    local.ready = new Promise((resolve) => {
+      local.hello = resolve;
+      setTimeout(() => resolve(false), 3000);
+    });
+    document.body.append(local.page);
+  }
+  local.page.hidden = !visible;
+  return local.ready;
+}
+
+function dropLocalPage() {
+  local.page?.remove();
+  local.page = null;
+  local.ready = null;
+}
+
+window.addEventListener('message', async (e) => {
+  if (!local.page || e.source !== local.page.contentWindow || e.origin !== CENTRAL_ORIGIN) return;
+  const m = e.data;
+  if (!m || m.ns !== 'lnk-local' || m.v !== 1 || typeof m.t !== 'string') return;
+  switch (m.t) {
+    case 'hello':
+      return local.hello?.(true);
+    case 'code':
+      if (typeof m.code !== 'string' || sat.rec) return;
+      return pairLocalNow(m.code);
+    case 'no':
+      if (!sat.rec) dropLocalPage();
+      return;
+    case 'hub-ready':
+      if (!sat.rec) return localLink(true);
+      return knock();
+    case 'need-ticket':
+      return giveTicket();
+    case 'left':
+      // «Seguir» on the parents' keypad: back to kids mode, never to the picker (FR-061)
+      if (m.stay) return backToSeat();
+      return;
+    case 'resumed':
+      if (m.ok !== true) return askWho();
+      return;
+    default:
+  }
+});
+
+/** FR-003: on a computer, with no record and no kids record, a chat that knows the seat, once per load (and on hub.ready). */
+async function localLink(again = false) {
+  if (!COMPUTER || !state.who || sat.rec || kids.rec || (local.tried && !again) || PARENT !== 'https://elffuss.com') return;
+  local.tried += 1;
+  if (!navigator.locks) return;
+  await navigator.locks.request('elffuss-link-pair', async () => {
+    if (sat.rec || (await openIdbKeyStore('elffuss-link', 'keys').then((st) => st.get('hub')).catch(() => null))) return;
+    if (!(await localPage({ visible: false }))) return dropLocalPage();
+    postLocal({ t: 'link' });
+  });
+}
+
+async function pairLocalNow(code) {
+  sat.device.name = /Edg\//.test(navigator.userAgent) ? 'Edge' : /Chrome\//.test(navigator.userAgent) ? 'Chrome' : 'navegador';
+  try {
+    await sat.pairLocal(code);
+  } catch {
+    return dropLocalPage();
+  }
+  kidsStore = new MemoryKeyStore();
+  postStatus();
+}
+
+async function giveTicket() {
+  try {
+    const { ticket } = await sat.ticket();
+    postLocal({ t: 'ticket', ticket });
+  } catch {
+    /* the session went: localStatus() covers the screen */
+  }
+}
+
+/** A local device's session came up or went: ask «¿Quién eres?», resume a seat, or cover the chat. */
+function localStatus() {
+  if (sat.status === 'online') {
+    clearTimeout(local.closedTimer);
+    local.closedTimer = null;
+    if (!sat.seat && !local.asking) {
+      local.asking = true;
+      const token = sat.seatToken();
+      return (token ? resumeSeat(token) : askWho()).finally(() => (local.asking = false));
+    }
+    return;
+  }
+  // A seat that loses its session is told at once (sat.js who.out 'gone': the chat covers and reloads, FR-087). With no
+  // session at all for 15 s (the Central closed), «Abre la Central para entrar» (FR-100).
+  if (!local.closedTimer) local.closedTimer = setTimeout(() => sat.status !== 'online' && post({ t: 'who', state: 'closed' }), 15_000);
+}
+
+async function resumeSeat(token) {
+  if (!(await localPage({ visible: false }))) return post({ t: 'who', state: 'closed' });
+  try {
+    const { ticket } = await sat.ticket();
+    postLocal({ t: 'resume', ticket, token });
+  } catch {
+    askWho();
+  }
+}
+
+async function askWho() {
+  post({ t: 'who', state: 'ask' });
+  state.view = 'who';
+  return showWho(false);
+}
+
+async function showWho(child) {
+  if (!(await localPage({ visible: true }))) return post({ t: 'who', state: 'closed' });
+  try {
+    const { ticket } = await sat.ticket();
+    postLocal({ t: 'show', view: child ? 'leave-child' : 'who', ticket, ...(state.kidsApp ? { kids: true } : {}) });
+  } catch {
+    post({ t: 'who', state: 'closed' });
+  }
+}
+
+/** «Cambiar de persona» from the chat: an adult leaves at once; a child needs the parents' code (FR-061). */
+function whoSwitch() {
+  if (!sat.rec?.local || !sat.seat) return;
+  if (sat.seat.kind === 'child') {
+    state.view = 'who';
+    post({ t: 'attention', why: 'who' });
+    return showWho(true);
+  }
+  return sat.leave();
+}
+
+/** The parents' keypad was put away: the seated child goes on, and the chat closes the panel. */
+function backToSeat() {
+  state.view = 'hidden';
+  if (local.page) local.page.hidden = true;
+  postLocal({ t: 'hide' });
+  post({ t: 'view-closed' });
+}
+
+/** The seat words (sat.js): tell the chat; a child's seat brings their rules, in memory only. */
+async function onWho(ev) {
+  if (ev.state === 'in') {
+    state.view = 'hidden';
+    if (local.page) local.page.hidden = true;
+    postLocal({ t: 'hide' });
+    post({ t: 'who', state: 'in', profile: ev.profile, ...(ev.people ? { people: ev.people } : {}) });
+    if (ev.profile.kind === 'child') kidsRefresh();
+    return;
+  }
+  // out: a child's rules go with the seat; the chat reloads into the gate, never into the adult chat
+  if (kids.rec) {
+    kids.rec = null;
+    kids.policy = null;
+    kidsStore = new MemoryKeyStore();
+    post({ t: 'kids', on: false, why: 'switch' });
+  }
+  post({ t: 'who', state: 'out', why: ev.why });
 }
 
 postStatus();

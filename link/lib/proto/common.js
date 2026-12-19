@@ -6,7 +6,7 @@
 import { P256 } from '../core/primitives.js';
 import { b64url, b64urlDecode, LinkError } from '../core/bytes.js';
 import { fingerprintIndices, hubFingerprint } from '../core/schedule.js';
-import { WORDS } from './wordlist-es.js';
+import { WORDS, WORDS_V2 } from './wordlist-es.js';
 
 /*
  * One suite per protocol version, never negotiated (§5.4, §20). The F0 core
@@ -19,7 +19,7 @@ export const SUITE = P256;
 
 // Raised on every frame release from 1.2.0 on (spec 001 plan §Deployment, step 2): the Central gates each new word on
 // the session's authenticated app_ver, so a frame must say which words it knows.
-export const APP_VER = '1.2.0';
+export const APP_VER = '1.4.0';
 /**
  * Frames from this version accept `quota` (with `resume`) in task.err. The Central answers a picture over its limits
  * with `quota` only to them; older frames get `busy`, which they know (spec 001 FR-019, deployment step 3).
@@ -32,6 +32,30 @@ export const QUOTA_MEDIA_FROM = '1.2.0';
  */
 export const PROTO_MAX = 2;
 export const PROTO_V2_FROM = '1.1.0';
+/**
+ * The format of what a Central keeps in its stores (IndexedDB 'elffuss-link-state' and 'elffuss-link-keys'). Raised
+ * when a release writes something older code would misread; Hub.load() refuses data newer than this, and the
+ * release's MANIFEST.json carries it as `data_ver` for link-deploy's data floor (deploy/link-deploy.sh).
+ *   1  the first release with the check.
+ *   2  computer profiles (spec local-profiles): a profile may carry `login`, the state store keeps 'login-locks', and a
+ *      device may be `local: true` with no profile. Code at 1 knows no seats and no passwords: it would send each
+ *      profile's `login` (the verifier) to the Central's page with the profile list, and a password's waits would be
+ *      forgotten. Data at 1 is data at 2 as it is: nothing to migrate.
+ */
+export const DATA_VER = 2;
+/**
+ * Fingerprint words from list v2 (proto/wordlist-es.js: no word a child should not be shown). The two screens being
+ * compared must use the same list, so a key's words are computed when shown, from v2 only when BOTH ends are at least
+ * this version, each end judging the other by its latest authenticated app_ver (wordsVersion). A Central tells a frame
+ * its version in hello.hub only when that frame is at least this version: older schemas are closed.
+ */
+export const WORDS_V2_FROM = '1.3.0';
+/**
+ * The Central's own computer (spec local-profiles, contracts/who.md): the first frame version that knows local.approved
+ * and the who.* words. Fixed when that frame is cut (planned 1.4.0, with the sealed profiles' words, which are
+ * independent); the Central says these words only to a session at least this version.
+ */
+export const LOCAL_FROM = '1.4.0';
 
 const VER = /^(\d{1,6})(?:\.(\d{1,6}))?(?:\.(\d{1,6}))?/;
 const verParts = (s) => {
@@ -67,10 +91,14 @@ export function dec(bytes) {
 }
 export { b64url, b64urlDecode };
 
-/** Five words from the fixed list, spec §5.7. */
-export async function fingerprintWords(staticPub) {
-  return (await fingerprintIndices(staticPub)).map((i) => WORDS[i]);
+/** Five words from the fixed list, spec §5.7; `v` picks the list (1 or 2, see WORDS_V2_FROM). */
+export async function fingerprintWords(staticPub, v = 1) {
+  const list = v === 2 ? WORDS_V2 : WORDS;
+  return (await fingerprintIndices(staticPub)).map((i) => list[i]);
 }
+
+/** The word list two ends share: 2 when both versions are at least WORDS_V2_FROM, else 1. */
+export const wordsVersion = (own, peer) => (appVerAtLeast(own, WORDS_V2_FROM) && appVerAtLeast(peer, WORDS_V2_FROM) ? 2 : 1);
 
 export async function hfpOf(staticPub) {
   return hubFingerprint(staticPub);

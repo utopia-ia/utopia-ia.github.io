@@ -33,13 +33,19 @@ export class SecureChannel {
    * @param o.role      'S' (satellite) or 'H' (hub): what we are; we accept the other side's messages
    * @param o.onMessage (ch, msg) => void
    * @param o.onClose   (code) => void   called once, on violation, AEAD failure or transport close
-   * @param o.peerRole  on the hub: the satellite's role ('device'); its words are checked against ROLE_WORDS
+   * @param o.peerRole  on the hub: the satellite's role ('device' | 'node'); what it sends is checked against
+   *                    ROLE_WORDS and what the hub sends it against ROLE_HEARS
+   * @param o.ownRole   on a satellite that knows its role: what it hears is checked against ROLE_HEARS, what it
+   *                    sends against ROLE_WORDS
    */
-  static async create({ session, dcs, role, onMessage, onClose, maxDcMessage = 64 * 1024, peerRole = null }) {
+  static async create({ session, dcs, role, onMessage, onClose, maxDcMessage = 64 * 1024, peerRole = null, ownRole = null }) {
     const c = new SecureChannel();
     c.role = role;
     c.peer = role === 'S' ? 'H' : 'S';
     c.peerRole = peerRole;
+    c.ownRole = ownRole;
+    // the satellite's role, whichever side this is; and who sends what we receive
+    c.satRole = role === 'H' ? peerRole : ownRole;
     c.ciphers = await channelCiphers(session);
     c.dcs = dcs;
     c.onMessage = onMessage;
@@ -72,7 +78,7 @@ export class SecureChannel {
         const done = this.reasm[ch].push(pt);
         if (!done) return;
         const m = validate(ch, this.peer, dec(done.payload));
-        if (this.peerRole) checkRole(ch, this.peerRole, m);
+        if (this.satRole) checkRole(ch, this.satRole, m, this.peer);
         this.onMessage(ch, m);
       } catch (e) {
         this.shut(e?.code === 'decrypt' ? 'aead' : 'protocol', e);
@@ -84,6 +90,7 @@ export class SecureChannel {
   send(ch, m) {
     if (this.closed) return Promise.reject(new LinkError('closed', 'session closed'));
     validate(ch, this.role, m); // never send what the peer must refuse
+    if (this.satRole) checkRole(ch, this.satRole, m, this.role); // nor a node's word to a phone, or a phone's to a node
     const stream = this.nextStream[ch]++;
     const frames = fragment({ type: JSON_TYPE, stream, payload: enc(m), maxMessage: this.max });
     const run = async () => {

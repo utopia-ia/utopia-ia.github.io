@@ -11,9 +11,13 @@
 //
 // The one exception is the public copy of the chat (mirror.js): there Claw's page is never loaded (it answers only
 // https://elffuss.com, and the copy exists for networks that block elffuss.com), and the same apps.* operations run
-// on this browser's own storage (local.js). Nothing waits for a frame there.
+// on this browser's own storage (local.js). Nothing waits for a frame there. So does a seat on the Central's own
+// computer that is not the owner's (seat.js apart): Claw's storage there is the owner's.
 import { mirror } from './mirror.js';
+import * as seat from './seat.js';
 import * as local from './local.js';
+
+const own = () => mirror || seat.apart();
 
 export const CLAW = 'https://claw.elffuss.com';
 const KIND = 'elffuss-bridge';
@@ -50,7 +54,7 @@ addEventListener('message', (e) => {
 // Loads the frame once. Resolves true when Claw's page has said it is ready, false when it has not within READY_MS.
 export function connect() {
   if (state === 'ready') return Promise.resolve(true);
-  if (mirror) {
+  if (own()) {
     if (!connecting) connecting = local.available().then((ok) => { connecting = null; setState(ok ? 'ready' : 'down'); return ok; });
     return connecting;
   }
@@ -84,7 +88,7 @@ export function connect() {
 
 export async function call(op, args = {}) {
   if (!(await connect())) throw Object.assign(new Error('bridge-down'), { code: 'bridge-down' });
-  if (mirror) return local.call(op, args);
+  if (own()) return local.call(op, args);
   const id = 'c' + (++seq).toString(36) + Math.random().toString(36).slice(2, 8);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {

@@ -3,10 +3,10 @@
 // «Galería» and «Documentos»: everything Elffuss keeps in this browser (IndexedDB «elffuss-media», media-tools.js),
 // in one sheet with two tabs, opened from the menu, the phone's Apps sheet and the card of what was just made.
 //
-//   Galería           the pictures, videos and audio Elffuss made (source 'made'), newest first, by day; a filter by
-//                     kind when there is more than one
-//   Documentos        the files the user attached (documents, photos, videos), uploaded here, or Elffuss wrote
-//                     (kind 'doc' of any source, and the attached photos and videos); voice notes are messages, not files
+//   Galería           the photos, videos and audio: the person's own (attached, uploaded) and what Elffuss made, newest
+//                     first, by day; a filter by kind when there is more than one (Kiko, 19-dic: «he subido fotos que
+//                     salen en documentos pero no en galería»: a gallery is where one's photos are, as a phone's Photos)
+//   Documentos        the documents: attached, uploaded here, or written by Elffuss; voice notes are messages, not files
 //
 // An item opens big, with what can be done with it: use it in the chat (it goes above the box, as an attachment),
 // download, share (where the browser can share a file), go to its conversation, and delete (asked once, in place).
@@ -22,9 +22,9 @@ const TEXT = {
     gallery: 'Gallery', docs: 'Documents', close: 'Close', back: 'Back', all: 'All',
     kinds: { image: 'Pictures', video: 'Videos', audio: 'Audio' },
     kind1: { image: 'Picture', video: 'Video', audio: 'Audio', doc: 'Document' },
-    galleryEmpty: 'Nothing yet. Ask Elffuss for a picture, a video or some music and it will be kept here.',
+    galleryEmpty: 'Nothing yet. The photos and videos you attach are kept here, and what Elffuss makes for you: ask it for a picture, a video or some music.',
     galleryTry: ['Make a picture of a lighthouse at sunset', 'Make a short video of waves on a beach', 'Make calm music to study to'],
-    docsEmpty: 'The documents, photos and videos you attach with «+» are kept here, and so is what Elffuss writes for you.',
+    docsEmpty: 'The documents you attach with «+» are kept here, and so is what Elffuss writes for you.',
     upload: 'Upload a document', uploading: 'Reading…', uploadFailed: (n) => `«${n}» could not be read.`,
     today: 'Today', yesterday: 'Yesterday', week: 'This week', earlier: 'Earlier',
     use: 'Use in the chat', download: 'Download', share: 'Share', goTo: 'Go to the chat', del: 'Delete',
@@ -33,15 +33,16 @@ const TEXT = {
     central: 'Made by your Central', here: 'Made on this device', attached: 'Attached', uploaded: 'Uploaded here', written: 'Written by Elffuss',
     inChat: (t) => `In «${t}»`, pages: (n) => `${n} pages`, count: (n) => `${n}`,
     note: 'Kept only in this browser. Nothing is uploaded.',
+    useShort: 'Use', downloadShort: 'Save', goToShort: 'Its chat', seeDesc: 'See description', hideDesc: 'Hide description',
     viewText: 'What Elffuss reads from it',
   },
   es: {
     gallery: 'Galería', docs: 'Documentos', close: 'Cerrar', back: 'Volver', all: 'Todo',
     kinds: { image: 'Imágenes', video: 'Vídeos', audio: 'Audio' },
     kind1: { image: 'Imagen', video: 'Vídeo', audio: 'Audio', doc: 'Documento' },
-    galleryEmpty: 'Aún no hay nada. Pide a Elffuss una imagen, un vídeo o música y se guardará aquí.',
+    galleryEmpty: 'Aún no hay nada. Aquí se guardan las fotos y vídeos que adjuntas y lo que Elffuss hace para ti: pídele una imagen, un vídeo o música.',
     galleryTry: ['Hazme una imagen de un faro al atardecer', 'Hazme un vídeo corto de olas en la playa', 'Hazme música tranquila para estudiar'],
-    docsEmpty: 'Aquí se guardan los documentos, fotos y vídeos que adjuntas con el «+», y lo que Elffuss escribe para ti.',
+    docsEmpty: 'Aquí se guardan los documentos que adjuntas con el «+» y lo que Elffuss escribe para ti.',
     upload: 'Subir un documento', uploading: 'Leyendo…', uploadFailed: (n) => `No se ha podido leer «${n}».`,
     today: 'Hoy', yesterday: 'Ayer', week: 'Esta semana', earlier: 'Antes',
     use: 'Usar en el chat', download: 'Descargar', share: 'Compartir', goTo: 'Ir a la conversación', del: 'Borrar',
@@ -50,6 +51,7 @@ const TEXT = {
     central: 'Hecho por tu Central', here: 'Hecho en este dispositivo', attached: 'Adjuntado', uploaded: 'Subido aquí', written: 'Escrito por Elffuss',
     inChat: (t) => `En «${t}»`, pages: (n) => `${n} páginas`, count: (n) => `${n}`,
     note: 'Se guarda solo en este navegador. No se sube nada.',
+    useShort: 'Usar', downloadShort: 'Guardar', goToShort: 'Conversación', seeDesc: 'Ver descripción', hideDesc: 'Ocultar descripción',
     viewText: 'Lo que Elffuss lee de él',
   },
 };
@@ -86,8 +88,7 @@ function button(cls, text, ic) {
 export function shelfOf(rec) {
   if (!rec || rec.source === 'voice') return null;
   if (rec.kind === 'doc') return 'docs';
-  if (rec.source === 'made') return ['image', 'video', 'audio'].includes(rec.kind) ? 'gallery' : null;
-  return ['image', 'video', 'audio'].includes(rec.kind) ? 'docs' : null;
+  return ['image', 'video', 'audio'].includes(rec.kind) ? 'gallery' : null;
 }
 
 /** The day group of a time: 'today', 'yesterday', 'week', or a month («diciembre de 2026»). */
@@ -369,7 +370,8 @@ export function createLibrary(hooks) {
     const back = button('icon-btn lib-back', null, 'i-back');
     back.setAttribute('aria-label', w.back);
     back.addEventListener('click', showList);
-    const title = el('h2', 'lib-view-title', rec.name && rec.name !== rec.id ? rec.name : w.kind1[rec.kind]);
+    // As a phone's Photos: when it is from, small; a document keeps its name.
+    const title = el('h2', 'lib-view-title', rec.kind === 'doc' ? (rec.name || w.kind1.doc) : when(rec.created));
     title.id = 'lib-view-title';
     const x = button('icon-btn lib-close', null, 'i-close');
     x.setAttribute('aria-label', w.close);
@@ -393,36 +395,63 @@ export function createLibrary(hooks) {
     const origin = rec.source === 'made' ? (rec.kind === 'doc' ? w.written : rec.meta?.central ? w.central : w.here) : rec.chat ? w.attached : w.uploaded;
     // A person's words: when, made where, how long, how big a file. Not the pixels nor the id.
     const size = rec.meta?.seconds ? clock(rec.meta.seconds) : '';
-    meta.textContent = [when(rec.created), origin, size, rec.size ? sizeOf(rec.size, hooks.lang()) : ''].filter(Boolean).join(' · ');
+    meta.textContent = [rec.kind === 'doc' ? when(rec.created) : '', origin, size, rec.size ? sizeOf(rec.size, hooks.lang()) : ''].filter(Boolean).join(' · ');
     const chatLine = el('p', 'lib-chat');
     if (rec.chat) hooks.chatTitle(rec.chat).then((t) => { if (t) chatLine.textContent = w.inChat(t); }).catch(() => {});
-    const prompt = rec.source === 'made' && rec.meta?.prompt && rec.meta.prompt !== rec.name ? el('p', 'lib-prompt', rec.meta.prompt) : null;
+    // What it shows, in sight but folded (Kiko: «no veo la descripción, pero no debería salir entera tampoco»): what it
+    // was made from, or what was read in a photo once it was looked at; two lines, and «Ver descripción» for the rest.
+    const said = rec.source === 'made' ? rec.meta?.prompt
+      : rec.described ? [rec.described.caption, rec.described.text && `«${rec.described.text}»`].filter(Boolean).join(' ') : '';
+    let desc = null;
+    if (rec.kind !== 'doc' && said) {
+      desc = el('div', 'lib-desc');
+      const p = el('p', 'lib-desc-text', said);
+      p.id = 'lib-desc-text';
+      const more = button('lib-desc-more', w.seeDesc);
+      more.setAttribute('aria-expanded', 'false');
+      more.setAttribute('aria-controls', 'lib-desc-text');
+      more.addEventListener('click', () => {
+        const open = !p.classList.contains('is-open');
+        p.classList.toggle('is-open', open);
+        more.setAttribute('aria-expanded', String(open));
+        more.querySelector('span').textContent = open ? w.hideDesc : w.seeDesc;
+      });
+      desc.append(p, more);
+    }
 
+    // Small buttons under the picture, an icon and a word each, as a phone's Photos: the picture is what matters.
+    const act = (cls, ic, word, label, tag = 'button') => {
+      const b = el(tag, `lib-act ${cls}`);
+      if (tag === 'button') b.type = 'button';
+      b.append(icon(ic), el('span', 'lib-act-word', word));
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      return b;
+    };
     const acts = el('div', 'lib-acts');
-    const use = button('btn lib-use', w.use, 'i-send');
+    const use = act('lib-use', 'i-send', w.useShort, w.use);
     use.addEventListener('click', async () => { close(); await hooks.use(rec); });
     acts.append(use);
     if (url) {
-      const a = el('a', 'mini-btn lib-download');
-      a.append(icon('i-down'), el('span', null, w.download));
+      if (canShareFile(rec)) {
+        const s = act('lib-share', 'i-share', w.share, w.share);
+        s.addEventListener('click', () => share(rec));
+        acts.append(s);
+      }
+      const a = act('lib-download', 'i-down', w.downloadShort, w.download, 'a');
       a.href = url;
       a.download = downloadName(rec);
       // On an iPhone or iPad a download may open the file with no way back (above all in the installed app): the share
       // sheet instead, which has «Save Image» and «Save to Files».
       a.addEventListener('click', (e) => { if (iOS() && canShareFile(rec)) { e.preventDefault(); share(rec); } });
       acts.append(a);
-      if (canShareFile(rec)) {
-        const s = button('mini-btn lib-share', w.share, 'i-share');
-        s.addEventListener('click', () => share(rec));
-        acts.append(s);
-      }
     }
     if (rec.chat) {
-      const g = button('mini-btn lib-goto', w.goTo, 'i-bubble');
+      const g = act('lib-goto', 'i-bubble', w.goToShort, w.goTo);
       g.addEventListener('click', async () => { close(); await hooks.goTo(rec.chat, rec.id); });
       acts.append(g);
     }
-    const del = button('mini-btn lib-del', w.del, 'i-trash');
+    const del = act('lib-del', 'i-trash', w.del, w.del);
     acts.append(del);
     const confirm = el('div', 'lib-confirm');
     confirm.hidden = true;
@@ -441,11 +470,13 @@ export function createLibrary(hooks) {
     });
     box.append(bar, fig);
     const info = el('div', 'lib-info');
-    info.append(...[prompt, meta, chatLine].filter(Boolean));
+    info.append(...[desc, meta, chatLine].filter(Boolean));
     box.append(info, acts, confirm);
     box.setAttribute('aria-labelledby', 'lib-view-title');
     dlg.replaceChildren(box);
     dlg.classList.add('is-viewing');
+    // «Ver descripción» only when there is more than the two lines in sight.
+    if (desc) requestAnimationFrame(() => { const p = desc.firstChild; desc.lastChild.hidden = p.scrollHeight <= p.clientHeight + 1; });
     back.focus({ preventScroll: true });
   }
 

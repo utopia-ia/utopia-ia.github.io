@@ -23,6 +23,10 @@ export const MAX_PHOTO = 2 * 1024 * 1024;
 /** What comes back: a PNG (pictures, a cut-out photo) or a short video; the largest. */
 export const RESULT_MIMES = Object.freeze(['image/png', 'video/mp4', 'video/webm']);
 export const MAX_RESULT = 32 * 1024 * 1024;
+/** A picture (PNG) as it comes back from the Central or from a node. */
+export const MAX_PICTURE = 8 * 1024 * 1024;
+/** What a node makes in v1 (contracts/node.md): text, and these pictures as PNG; no video. */
+export const NODE_TASKS = Object.freeze(['text-to-image', 'image-to-image', 'cutout']);
 const b64 = (bytes) => str(Math.ceil((bytes * 4) / 3), /^[A-Za-z0-9_-]*$/);
 const opt = (f) => Object.assign((v) => f(v), { optional: true });
 const arr = (max, f) => (v) => Array.isArray(v) && v.length <= max && v.every(f);
@@ -75,7 +79,9 @@ const KIND = oneOf('owner', 'adult', 'child');
 // sat→hub (S), hub→sat (H), both (B)
 export const CTL = {
   hello: ['S', { bind: b64(32), near: NEAR, app_ver: str(32), installed: (v) => typeof v === 'boolean', rtt: opt(int(0, 60_000)) }],
-  'hello.hub': ['H', { bind: b64(32) }],
+  // app_ver: sent only to a frame at least WORDS_V2_FROM (a closed schema before it), so the phone knows which word
+  // list the Central shows after a reconnect too
+  'hello.hub': ['H', { bind: b64(32), app_ver: opt(str(32)) }],
   'pair.ok': ['S', {}],
   'pair.decline': ['S', {}],
   'pair.approved': ['H', { device_id: ID, hub_name: str(40), rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42), caps: CAPS, scopes: arr(16, str(32)), profile: obj({ id: b64(16), kind: oneOf('owner'), name: str(32) }) }],
@@ -99,6 +105,30 @@ export const CTL = {
   // The device's profile or its kids rules changed: ask policy.get again.
   'policy.changed': ['H', {}],
   bye: ['B', { code: str(32) }],
+  // Nodes (spec 001 FR-023–FR-029, contracts/node.md): another computer of the owner lends its engine to the Central.
+  // Only between a Central and a node (NODE_WORDS below); a device never sends or hears these, nor a node a device's.
+  'node.approved': ['H', { device_id: ID, hub_name: str(40), rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42) }],
+  'node.state': ['S', {
+    free: (v) => typeof v === 'boolean', pressure: oneOf('nominal', 'fair', 'serious', 'critical', 'unknown'), gpu: oneOf('webgpu', 'cpu'),
+    engine: b64(32), // sha256 of the engine pin: a node with another engine is not used (FR-028)
+    llm: arr(16, obj({ key: str(64, /^[a-z0-9._-]+$/i), ctx: int(0, 1 << 22), maxOut: int(0, 1 << 16) })),
+    media: arr(16, obj({ task: str(32, /^[a-z][a-z0-9-]*$/) })),
+  }],
+  'node.pause': ['H', { minutes: int(1, 1440) }],
+  'node.resume': ['H', {}],
+  // The Central's own computer (spec local-profiles, contracts/who.md): Elffuss in the Central's browser, linked through
+  // the local channel, with no profile of its own. Only between a Central and a local device (LOCAL_WORDS below), and
+  // only to frames at least LOCAL_FROM. A seat is given only through the local channel; these words carry no password.
+  'local.approved': ['H', { device_id: ID, hub_name: str(40), rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42) }],
+  'who.in': ['H', {
+    profile: obj({ id: b64(16), kind: KIND, name: str(32), avatar: (v) => v === null || (typeof v === 'string' && v.length <= 32) }),
+    token: b64(32), auto: opt((v) => v === true),
+    // the owner's seat only: who is on this Central, for the owner's decision on earlier things (FR-082)
+    people: opt(arr(32, obj({ id: b64(16), kind: KIND, name: str(32) }))),
+  }],
+  'who.out': ['H', { why: oneOf('left', 'idle', 'gone', 'changed', 'taken') }],
+  'who.here': ['S', {}],
+  'who.leave': ['S', {}],
 };
 
 const CID = int(1, 0xffffffff);
@@ -156,6 +186,34 @@ export const RPC = {
     message: str(300), resume: opt(str(5, /^\d\d:\d\d$/)),
   }],
   'task.cancel': ['S', { tid: JOB }],
+  // Work the Central sends a node (contracts/node.md): the request and nothing else, no device id, profile, name or
+  // time. v1 lends text and pictures (PNG); no video, no `move`, no `style` (the Central writes the prompt).
+  'work.llm': ['H', {
+    wid: JOB, model: str(64, /^[a-z0-9._-]+$/i), system: str(256 * 1024), history: arr(512, MSG), maxTokens: int(1, 1 << 16),
+    ifFull: oneOf('trim', 'error'), reason: (v) => v === null || typeof v === 'boolean',
+  }],
+  'work.task': ['H', {
+    wid: JOB, task: oneOf(...NODE_TASKS), prompt: str(1000), seed: opt(int(0, 0xffffffff)), quick: opt((v) => v === true),
+    strength: opt((v) => typeof v === 'number' && v > 0 && v <= 1),
+    input: opt(obj({ mime: oneOf('image/jpeg', 'image/png'), size: int(1, MAX_PHOTO), sha256: b64(32), width: int(1, 1024), height: int(1, 1024) })),
+  }],
+  'work.in': ['H', { wid: JOB, seq: int(0, 15), data: b64(192 * 1024) }],
+  'work.abort': ['H', { wid: JOB }],
+  'work.ack': ['S', { wid: JOB }],
+  'work.prefill': ['S', { wid: JOB, phase: oneOf(0, 25, 50, 75, 100) }],
+  'work.tok': ['S', { wid: JOB, seq: int(0, 0xffffffff), text: str(64 * 1024) }],
+  'work.progress': ['S', { wid: JOB, step: int(0, 1000), steps: int(1, 1000) }],
+  'work.part': ['S', { wid: JOB, seq: int(0, 1024), data: b64(256 * 1024) }],
+  // no answer text: the Central builds it from the work.tok it relayed (FR-040)
+  'work.done': ['S', { wid: JOB, tokens: obj({ in: int(0, 1 << 24), out: int(0, 1 << 24) }) }],
+  'work.made': ['S', { wid: JOB, mime: oneOf('image/png'), size: int(1, MAX_PICTURE), sha256: b64(32), width: int(1, 2048), height: int(1, 2048) }],
+  'work.err': ['S', {
+    wid: JOB, code: oneOf('busy', 'model-missing', 'context-full', 'unavailable', 'aborted', 'internal'),
+    promptTokens: opt(int(0, 1 << 24)), contextTokens: opt(int(0, 1 << 24)), answerTokens: opt(int(0, 1 << 24)),
+  }],
+  // A ticket names this session to the local page, which hands it back over the local channel to sit someone here.
+  'who.ticket': ['S', { cid: CID }],
+  'who.ticketed': ['H', { cid: CID, ticket: b64(16), exp: int(0, 2 ** 42) }],
 };
 
 /**
@@ -175,22 +233,76 @@ export { jsonish };
 
 // ---------------------------------------------------------------------------------------------------------------
 // Roles (infra thread, spec 001 FR-039, research R16; red team H6). The direction says who may send a word, not WHICH
-// satellite: a phone could send a node's words and a node a phone's. Each satellite role lists the words it may send;
-// a word outside its row is a protocol violation, like an unknown word. Today the only role is `device`; nodes (phase C)
-// add their row here, and the hub passes the role of each session to its channel.
+// satellite: a phone could send a node's words and a node a phone's. Each satellite role lists the words it may send
+// (ROLE_WORDS) and the words the hub may send it (ROLE_HEARS); a word outside its row is a protocol violation, like an
+// unknown word. The hub checks both ways on each session, and a satellite that knows its role checks what it hears.
 // ---------------------------------------------------------------------------------------------------------------
 
+const rows = (o) => Object.freeze(Object.fromEntries(Object.entries(o).map(([ch, ws]) => [ch, Object.freeze([...ws])])));
+
+/** The words only a Central and a node use (contracts/node.md). */
+export const NODE_WORDS = rows({
+  ctl: ['node.approved', 'node.state', 'node.pause', 'node.resume'],
+  rpc: ['work.llm', 'work.task', 'work.in', 'work.abort', 'work.ack', 'work.prefill', 'work.tok', 'work.progress', 'work.part', 'work.done', 'work.made', 'work.err'],
+});
+
 export const ROLE_WORDS = Object.freeze({
-  device: Object.freeze({
-    ctl: Object.freeze(['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'profile.answer', 'ping', 'pong', 'bye']),
-    rpc: Object.freeze(['llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel']),
+  device: rows({
+    ctl: ['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'profile.answer', 'ping', 'pong', 'bye'],
+    rpc: ['llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel'],
+  }),
+  // A local device (spec local-profiles FR-027), written out word by word and never derived from the device's row, so a
+  // word added to a device later (a passkey, a vault, an administration word) is never a local device's by accident.
+  // No profile.answer: it has no profile to accept.
+  local: rows({
+    ctl: ['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'ping', 'pong', 'bye', 'who.here', 'who.leave'],
+    rpc: ['llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel', 'who.ticket'],
+  }),
+  // a node pairs and keeps its session like a device, then only states and answers work
+  node: rows({
+    ctl: ['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'ping', 'pong', 'bye', 'node.state'],
+    rpc: ['work.ack', 'work.prefill', 'work.tok', 'work.progress', 'work.part', 'work.done', 'work.made', 'work.err'],
   }),
 });
 
-/** Throws LinkError('protocol') when `role` may not send `m` on `ch`. Call after validate(). */
-export function checkRole(ch, role, m) {
-  const row = Object.hasOwn(ROLE_WORDS, role) ? ROLE_WORDS[role] : null;
+/** The words only a Central and a local device use (spec local-profiles, contracts/who.md). */
+export const LOCAL_WORDS = rows({
+  ctl: ['local.approved', 'who.in', 'who.out', 'who.here', 'who.leave'],
+  rpc: ['who.ticket', 'who.ticketed'],
+});
+
+const hubWords = (table) => Object.entries(table).filter(([, [dir]]) => dir === 'H' || dir === 'B').map(([t]) => t);
+const notOthers = (ch) => (t) => !NODE_WORDS[ch].includes(t) && !LOCAL_WORDS[ch].includes(t);
+
+export const ROLE_HEARS = Object.freeze({
+  // every hub word of before the nodes
+  device: rows({
+    ctl: hubWords(CTL).filter(notOthers('ctl')),
+    rpc: hubWords(RPC).filter(notOthers('rpc')),
+  }),
+  // written out too (no profile.offer: a local device belongs to no profile)
+  local: rows({
+    ctl: ['hello.hub', 'local.approved', 'pair.denied', 'ratchet.commit', 'rv.ids', 'proto', 'caps', 'ping', 'pong', 'superseded', 'dev.revoked', 'dev.suspended', 'policy.changed', 'bye', 'who.in', 'who.out'],
+    rpc: [
+      'llm.ack', 'llm.prefill', 'llm.tok', 'llm.end', 'llm.err', 'policy.cur', 'kids.usage.ok', 'kids.err',
+      'task.ack', 'task.progress', 'task.part', 'task.end', 'task.err', 'who.ticketed',
+    ],
+  }),
+  // no caps, profile, policy, suspension or answers to a device: approval, the mailbox ids, the ratchet, pause, work
+  node: rows({
+    ctl: ['hello.hub', 'node.approved', 'pair.denied', 'ratchet.commit', 'rv.ids', 'proto', 'ping', 'pong', 'superseded', 'dev.revoked', 'bye', 'node.pause', 'node.resume'],
+    rpc: ['work.llm', 'work.task', 'work.in', 'work.abort'],
+  }),
+});
+
+/**
+ * Throws LinkError('protocol') when a satellite of `role` may not send `m` on `ch` (`from` 'S', the default) or may
+ * not be sent it by the hub (`from` 'H'). Call after validate().
+ */
+export function checkRole(ch, role, m, from = 'S') {
+  const table = from === 'S' ? ROLE_WORDS : from === 'H' ? ROLE_HEARS : null;
+  const row = table && Object.hasOwn(table, role) ? table[role] : null;
   const words = row && Object.hasOwn(row, ch) ? row[ch] : null;
-  if (!words || !words.includes(m.t)) throw new LinkError('protocol', `${m.t} is not a ${role}'s word`);
+  if (!words || !words.includes(m.t)) throw new LinkError('protocol', `${m.t} is not a word ${from === 'H' ? 'for' : 'of'} a ${role}`);
   return m;
 }

@@ -890,6 +890,69 @@ button.sheet-central { width: 100%; margin: 0 0 var(--ef-s2); border: 0; backgro
 .link-sheet-body { flex: 1; position: relative; }
 .link-frame-box, .link-frame-box iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .link-sheet:not(.open) .link-frame-box { width: 1px; height: 1px; overflow: hidden; }
+
+/* Data kept in a newer format than this page knows (data-guard.js): only this, and nothing touched. */
+.newer-data { max-width: 46ch; margin: 18vh auto 0; padding: 0 var(--ef-s4); font-size: var(--ef-text-md); line-height: 1.5; color: var(--ef-ink); text-align: center; }
+
+/* The Central's own computer (Link spec local-profiles; chat.js localGate, seat.js). Until the Central says who is here,
+   and from the moment a seat ends, nothing of anyone shows: only «¿Quién eres?» (the Link frame, full screen) and the
+   gate's own screens. lang-boot.js sets the class before the first paint. */
+html.local-gate body > :not(.link-sheet):not(.local-screen) { visibility: hidden !important; }
+.link-sheet.who { z-index: 75; background: var(--ef-wall); }
+.link-sheet.who .link-sheet-card { width: 100vw; height: 100dvh; border: 0; border-radius: 0; box-shadow: none; background: var(--ef-wall); }
+.link-sheet.who .link-sheet-head, .link-sheet.who .link-sheet-note { display: none; }
+.local-screen { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: var(--ef-s5) var(--ef-s4) calc(var(--ef-s5) + env(safe-area-inset-bottom, 0px)); background: var(--ef-wall); color: var(--ef-ink); }
+.local-screen[hidden], .local-state[hidden] { display: none; }
+.local-state { display: grid; justify-items: center; gap: var(--ef-s3); max-width: 40ch; text-align: center; }
+.local-state h1 { margin: 0; font-size: clamp(1.9rem, 1.2rem + 2.4vw, 2.7rem); line-height: 1.1; font-weight: 760; font-stretch: 108%; letter-spacing: -0.012em; }
+.local-state p { margin: 0; color: var(--ef-graphite); }
+.local-state .btn { margin-top: var(--ef-s3); text-decoration: none; }
+.local-state .local-note { font-size: var(--ef-text-sm); }
+.local-ico { width: 56px; height: 56px; fill: none; stroke: var(--ef-tape); stroke-width: 1.2; }
+.local-ring { width: 64px; height: 64px; margin-bottom: var(--ef-s2); border-radius: 50%; border: 3px solid var(--ef-tape-soft); border-top-color: var(--ef-tape); }
+@media (prefers-reduced-motion: no-preference) {
+  .local-ring { animation: local-turn 1.1s linear infinite; }
+  @keyframes local-turn { to { transform: rotate(360deg); } }
+}
+/* The things this browser kept before it was the Central's computer (earlier.js, FR-082): the owner says whose. */
+.earlier { width: min(480px, 100vw); padding: 0; }
+@media (min-width: 600px) { .earlier { margin: auto; border-radius: var(--ef-r4); } }
+.earlier-body { display: grid; gap: var(--ef-s3); padding: var(--ef-s5); }
+.earlier h2 { margin: 0; font-size: var(--ef-text-lg, 1.2rem); font-weight: 760; font-stretch: 106%; }
+.earlier p { margin: 0; color: var(--ef-graphite); line-height: 1.45; }
+.earlier .earlier-kids { margin-top: var(--ef-s2); color: var(--ef-ink); }
+.earlier-pick { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.earlier-pick label { display: flex; align-items: center; gap: var(--ef-s3); min-height: var(--ef-hit); padding: 0 var(--ef-s3); border-radius: var(--ef-r2); cursor: pointer; }
+.earlier-pick label:hover { background: var(--ef-board); }
+.earlier-pick input { width: 18px; height: 18px; margin: 0; accent-color: var(--ef-tape); }
+.earlier-note:empty { display: none; }
+.earlier-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ef-s2); margin-top: var(--ef-s2); }
+.earlier .btn.btn-quiet { border: 1px solid var(--ef-steel); background: var(--ef-wall); color: var(--ef-ink); }
+.earlier .btn.btn-quiet:hover { background: var(--ef-board); }
+.who-wrap { position: relative; }
+.who-wrap[hidden] { display: none; }
+.who-btn { display: inline-flex; align-items: center; gap: var(--ef-s2); min-height: 40px; padding: 0 var(--ef-s3) 0 4px; border: 1px solid var(--ef-steel); border-radius: var(--ef-r-pill); background: none; color: var(--ef-ink); font: inherit; font-weight: var(--ef-weight-strong); cursor: pointer; }
+.who-btn:hover { background: var(--ef-board); }
+.who-btn:focus-visible, .who-item:focus-visible { outline: 2px solid var(--ef-focus); outline-offset: 2px; }
+.who-btn[aria-expanded="true"] { border-color: var(--ef-tape); }
+.who-av { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #9fb0ff; color: var(--ef-on-ink); font-weight: 760; font-stretch: 108%; flex: none; }
+.who-av[data-kind="adult"] { background: #4fd1a5; }
+.who-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 55; width: min(290px, calc(100vw - 24px)); padding: var(--ef-s2); border: 1px solid var(--ef-steel); border-radius: var(--ef-r3); background: var(--ef-surface); box-shadow: var(--ef-shadow-2); }
+.who-pop[hidden] { display: none; }
+.who-pop-head { display: flex; align-items: center; gap: var(--ef-s3); padding: var(--ef-s2) var(--ef-s2) var(--ef-s3); margin-bottom: var(--ef-s1); border-bottom: 1px solid var(--ef-steel); }
+.who-pop-head .who-av { width: 40px; height: 40px; font-size: 1.2rem; }
+.who-pop-head b { display: block; }
+.who-pop-head small { color: var(--ef-graphite); font-size: var(--ef-text-xs); }
+.who-item { display: flex; align-items: center; gap: var(--ef-s3); width: 100%; min-height: var(--ef-hit); padding: 0 var(--ef-s3); border: 0; border-radius: var(--ef-r2); background: none; color: var(--ef-ink); font: inherit; font-weight: var(--ef-weight-strong); text-align: left; cursor: pointer; }
+.who-item:hover { background: var(--ef-board); }
+.who-item .ic { color: var(--ef-tape); }
+.who-pop-note { margin: var(--ef-s1) var(--ef-s3) var(--ef-s2); font-size: var(--ef-text-xs); line-height: 1.4; color: var(--ef-graphite); }
+@media (max-width: 560px) {
+  .who-name { display: none; }
+  .who-btn { padding: 0 4px; }
+  /* the chip sits mid-bar on a narrow window: the menu spans the window instead of running off its left edge */
+  .who-pop { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 60px); left: 12px; right: 12px; width: auto; }
+}
 .remote-ask { border-color: #c8a06a; }
 /* Elffuss Kids: the chat stays out of sight from the first paint on a child's device (kids/kids.css does the rest). */
 html.kids #app { display: none; }
@@ -1036,22 +1099,30 @@ button.app-link { width: 100%; border: 0; background: none; font: inherit; text-
 .lib-text-body { max-height: 40dvh; margin-top: var(--ef-s2); padding: var(--ef-s3); overflow: auto; border: 1px solid var(--ef-steel); border-radius: var(--ef-r2); background: var(--ef-wall); white-space: pre-wrap; font-size: var(--ef-text-sm); line-height: 1.5; }
 .lib-info { display: grid; gap: 4px; padding: var(--ef-s3) var(--ef-s4) 0; }
 .lib-info p { margin: 0; }
-.lib-prompt { font-size: var(--ef-text-sm); line-height: 1.45; }
 .lib-meta, .lib-chat { color: var(--ef-graphite); font-size: var(--ef-text-xs); }
 .lib-chat:empty { display: none; }
-/* On a phone: «Usar en el chat» across, the rest in even pairs under it. On a computer: one row, «Borrar» apart. */
-.lib-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ef-s2); padding: var(--ef-s3) var(--ef-s4) 0; }
-.lib-acts .lib-use { grid-column: 1 / -1; }
 .lib-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ef-s2); padding: var(--ef-s3) var(--ef-s4) 0; }
-.lib-acts .mini-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ef-hit); padding: 0 var(--ef-s3); text-decoration: none; }
-.lib-acts .mini-btn .ic { width: 16px; height: 16px; }
-.lib-acts .lib-del { grid-column: 1 / -1; border-color: transparent; background: none; color: var(--ef-err); }
-@media (min-width: 900px) {
-  .lib-acts { display: flex; flex-wrap: wrap; align-items: center; }
-  .lib-acts .mini-btn { min-height: 38px; }
-  .lib-acts .lib-del { margin-left: auto; border-color: var(--ef-steel); }
+/* Under the picture, small: an icon and a word each, spread across, as a phone's Photos (Kiko: «los botones deberían
+   ser chicos»). Delete in its own colour, last. */
+.lib-acts { display: flex; justify-content: space-around; align-items: stretch; gap: 2px; margin-top: var(--ef-s2); padding: var(--ef-s1) var(--ef-s2) 0; border-top: 1px solid var(--ef-steel); }
+.lib-act {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; flex: 1 1 0; min-width: 0; max-width: 6.5rem; min-height: 48px;
+  padding: 6px 2px; border: 0; border-radius: var(--ef-r2); background: none; color: var(--ef-ink);
+  font: inherit; font-size: 0.6875rem; line-height: 1.2; text-align: center; text-decoration: none; cursor: pointer;
+  transition: background-color var(--ef-fast) var(--ef-ease);
 }
-.lib-acts .lib-del:hover { border-color: var(--ef-err); background: var(--ef-err-soft); }
+.lib-act:hover { background: var(--ef-board); }
+.lib-act:focus-visible { outline: 3px solid var(--ef-focus); outline-offset: -2px; }
+.lib-act .ic { width: 20px; height: 20px; }
+.lib-act-word { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ef-graphite); }
+.lib-act.lib-del, .lib-act.lib-del .lib-act-word { color: var(--ef-err); }
+/* What it shows: two lines in sight, the rest behind «Ver descripción». */
+.lib-desc { display: grid; justify-items: start; gap: 2px; }
+.lib-desc-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0; font-size: var(--ef-text-sm); line-height: 1.45; }
+.lib-desc-text.is-open { display: block; -webkit-line-clamp: unset; }
+.lib-desc-more { padding: 2px 0; border: 0; background: none; color: var(--ef-graphite); font: inherit; font-size: var(--ef-text-xs); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.lib-desc-more:hover { color: var(--ef-ink); }
+@media (min-width: 900px) { .lib-acts { justify-content: center; gap: var(--ef-s2); } .lib-act { flex: 0 0 6rem; } }
 .lib-confirm p { flex: 1 0 100%; margin: 0; }
 .lib-confirm .btn { flex: 1 1 0; padding: 0 var(--ef-s3); }
 /* Its text in the page's «on ink» colour: white on the light theme's red, dark on the dark theme's light red. */

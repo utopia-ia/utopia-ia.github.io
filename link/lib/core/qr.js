@@ -13,6 +13,15 @@ import { randomBytes } from './primitives.js';
 import { hubFingerprint, mailboxId } from './schedule.js';
 
 export const QR_PREFIX = 'https://link.elffuss.com/p#';
+/** A node's pairing code (spec 001 FR-023): phones refuse it by its prefix, and a node accepts only this one. */
+export const NODE_QR_PREFIX = 'https://central.elffuss.com/nodo#';
+/**
+ * A local code (spec local-profiles FR-001): the Central hands it to Elffuss in its own browser over the local channel,
+ * never as a picture and never in a URL. Not a URL itself, so a phone's scanner and a node refuse it by its prefix, and
+ * it lives at most LOCAL_MAX_TTL seconds.
+ */
+export const LOCAL_QR_PREFIX = 'elffuss-local:';
+export const LOCAL_MAX_TTL = 60;
 export const QR_VERSION = '1';
 export const QR_MAX_TTL = 130; // seconds (§5.1)
 const SID_LEN = 16;
@@ -38,6 +47,7 @@ export function encodeQr({ sid, psk, hfp, exp }, prefix = QR_PREFIX) {
  * The caller must import `psk` with importPsk() (which wipes the bytes).
  */
 export function parseQr(text, nowSeconds, prefix = QR_PREFIX) {
+  const maxTtl = prefix === LOCAL_QR_PREFIX ? LOCAL_MAX_TTL : QR_MAX_TTL;
   if (typeof text !== 'string') return invalid('type');
   if (text.length > MAX_INPUT) return invalid('too long');
   if (!Number.isSafeInteger(nowSeconds) || nowSeconds < 0) return invalid('clock');
@@ -61,7 +71,7 @@ export function parseQr(text, nowSeconds, prefix = QR_PREFIX) {
     psk.fill(0);
     return { ok: false, code: 'qr-expired', why: 'expired' };
   }
-  if (exp > nowSeconds + QR_MAX_TTL) {
+  if (exp > nowSeconds + maxTtl) {
     psk.fill(0);
     return invalid('exp too far in the future');
   }
@@ -74,7 +84,7 @@ export function parseQr(text, nowSeconds, prefix = QR_PREFIX) {
  * (it subscribes the mailbox); `psk` must be imported and wiped by the caller.
  */
 export async function newPairingCode({ hubStaticPub, nowSeconds, ttl = QR_MAX_TTL, prefix = QR_PREFIX }) {
-  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > QR_MAX_TTL) throw new LinkError('range', 'ttl');
+  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > (prefix === LOCAL_QR_PREFIX ? LOCAL_MAX_TTL : QR_MAX_TTL)) throw new LinkError('range', 'ttl');
   const tokSid = randomBytes(32);
   const sid = await mailboxId(tokSid);
   const psk = randomBytes(PSK_LEN);

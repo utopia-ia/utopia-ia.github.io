@@ -10,6 +10,8 @@
 // A turn that loses the Central midway keeps its partial answer, marked
 // «(cortado)», and runs again here (setting «Seguir solo en este aparato si se
 // corta», on by default).
+// The Central's own computer (spec local-profiles FR-086) always asks the
+// Central: it has no model of its own and no «Solo en este aparato».
 
 export const RETURN_PINGS = 2; // K (§23.1); a config value, small for F1
 
@@ -18,8 +20,9 @@ export function createRouter(link) {
   return {
     /** 'central' | 'local' for the next turn of `conv`. */
     pick(conv) {
-      if (conv?.pinnedLocal) return 'local';
       const s = link.status;
+      if (s.hub?.local) return 'central';
+      if (conv?.pinnedLocal) return 'local';
       if (s.status !== 'online' || !s.hub?.use_hub || !s.hub?.models?.length) return 'local';
       if (lostAt && link.okPings < RETURN_PINGS) return 'local';
       return 'central';

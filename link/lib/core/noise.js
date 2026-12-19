@@ -561,6 +561,22 @@ export const IKpsk2hfs = Object.freeze({
   ],
 });
 
+/**
+ * elffuss-people invitations: Noise_NKpsk0_P256_AESGCM_SHA256. The responder
+ * static is the invitation's key `ie` (in the inviter card) and the psk comes
+ * from the link's secret, mixed in before the first message: the inviter reads
+ * a first message only from someone who holds the link's secret, whether or
+ * not `ie` stays hidden (with psk2 the first message would not depend on it).
+ */
+export const NKpsk0 = Object.freeze({
+  name: 'NKpsk0',
+  pre: { i: [], r: ['s'] },
+  msgs: [
+    ['psk', 'e', 'es'],
+    ['e', 'ee'],
+  ],
+});
+
 /** Import 32 raw PSK bytes as a non-extractable HKDF key and wipe the input. */
 export async function importPsk(raw) {
   if (!isBytes(raw) || raw.length !== 32) throw new LinkError('range', 'psk must be 32 bytes');

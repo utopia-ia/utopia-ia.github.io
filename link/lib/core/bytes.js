@@ -11,7 +11,17 @@ export class LinkError extends Error {
     super(message ? `${code}: ${message}` : code);
     this.name = 'LinkError';
     this.code = code;
+    this.text = message ? String(message) : ''; // the sentence alone, without the code (userText)
   }
+}
+
+/**
+ * What a screen may show of an error: a LinkError's own sentence, without the code `message` starts with
+ * («qr-expired: El código ha caducado…» showed the code to people). Anything else, or a LinkError with no sentence,
+ * gives `fallback`: a screen never shows a bare code or another library's message.
+ */
+export function userText(e, fallback = '') {
+  return e instanceof LinkError && e.text ? e.text : fallback;
 }
 
 const te = new TextEncoder();

@@ -30,6 +30,7 @@
 // shows the official look for that visit. On the public copy (mirror.js) there are no themes at all.
 import { validateTheme, themeProperties, themeTexts, textAllowed, contrast, FONTS, THEMEABLE, BASE, PAIRS } from './js/elffuss-theme.js';
 import { mirror } from './mirror.js';
+import * as seat from './seat.js';
 
 const root = document.documentElement;
 const lang = () => (root.lang === 'es' ? 'es' : 'en');
@@ -325,7 +326,8 @@ export function startTheme({ bridge, onTexts: cb = () => {}, timeoutMs = 4000 } 
   onTexts = cb;
   new MutationObserver(() => { paintNote(); card?._paint?.(); }).observe(root, { attributes: true, attributeFilter: ['lang'] });
   const link = takeLink();
-  if (mirror || official()) return Promise.resolve(null);
+  // Claw's theme is the owner's: never in another person's seat on the Central's computer (seat.js apart)
+  if (mirror || seat.apart() || official()) return Promise.resolve(null);
   if (link != null && !previewed && window.top === window) preview(decodeLink(link));
   if (!card) show(pick());
   // Claw's answer: the theme it keeps (validated there, and again here), or none.
