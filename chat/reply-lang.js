@@ -16,6 +16,14 @@ const EN = new Set(('the a an and or of to in is are was were be been for with w
   + 'please thanks thank hello hi want need have has make give tell show find search explain about from up out into over just not '
   + 'yes no okay today tomorrow yesterday now always never some any all there here').split(' '));
 
+// A Spanish imperative with its pronoun attached («léela», «dímelo», «tradúcelo», «hazlo»): Spanish for sure, even as
+// the whole message, where one plain word is not enough («gracias» alone keeps the page's language). With an accent
+// any verb counts (an accented word that ends in a pronoun); without one, the imperatives the chat is told most.
+const CLITIC = '(?:me|te|se|nos)?(?:lo|la|los|las|le|les)';
+const ACCENTED_IMPERATIVE = new RegExp(`^[a-zñ]*[áéíóú][a-zñ]*(?:me|te|nos)?(?:lo|la|los|las|le|les)$|^[a-zñ]*[áéíóú][a-zñ]*(?:me|nos)$`);
+const STEMS = 'lee|di|da|haz|pon|mira|traduce|explica|resume|cuenta|ensena|escribe|corrige|abre|borra|cambia|describe|pasa|envia|guarda|busca|revisa|analiza|comprueba|mejora|arregla|quita|saca|copia|manda|ordena|calcula|dibuja|pinta|anima|completa|contesta|responde|repite|termina|continua|sigue|ayuda';
+const PLAIN_IMPERATIVE = new RegExp(`^(?:${STEMS})${CLITIC}$|^(?:di|da|haz|pon)me$`);
+
 /**
  * @param {string} text the user's message
  * @param {'es'|'en'} ui the page's language, the tie-breaker
@@ -27,6 +35,10 @@ export function replyLang(text, ui = 'en') {
   let en = (raw.match(/\b(?:i'm|don't|can't|it's|what's|isn't|won't|you're|i've|let's)\b/gi) || []).length * 2;
   const words = raw.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-zñ']+/g) || [];
   for (const w of words) { if (ES.has(w)) es++; if (EN.has(w)) en++; }
+  for (const w of raw.toLowerCase().match(/[a-zñáéíóú]+/g) || []) {
+    const bare = w.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    if ((ACCENTED_IMPERATIVE.test(w) && w.length >= 4) || PLAIN_IMPERATIVE.test(bare)) es += 2;
+  }
   if (es === en || Math.max(es, en) < 2) return ui === 'es' ? 'es' : 'en';
   return es > en ? 'es' : 'en';
 }

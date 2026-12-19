@@ -43,8 +43,10 @@ export const PICTURE_LEFT_OUT = '[picture description left out]';
 export const TOOL_ANSWER_LEFT_OUT = '[answer taken from a tool result, left out]';
 // A line the chat writes about a picture it looked at (media-tools.js describedLine: «[img-k3p9] What it shows: … ·
 // Visible text: "…"»): never sent, from any answer. The text read in the picture keeps its line breaks inside the
-// quotes, so the description runs to the quote that ends a line («"» or «»»), or to the end when there is none.
-const DESCRIBED = /^\[(?:img|vid|aud|doc)-[a-z2-9]{4}\] (?:[^\n]*?(?:Visible text: "|Texto visible: «)(?:[\s\S]*?["»](?=[ \t]*$)|[\s\S]*)|[^\n]*)/gm;
+// quotes, so the description runs to the quote that ends a line («"» or «»»), or to the end when there is none. The text
+// read at full resolution (media-tools.js textBlock: «[img-k3p9] Text read in the picture…:» and its Markdown) runs to
+// its end line («[end of the text of img-k3p9]»), or to the end when an answer cut it before.
+const DESCRIBED = /^\[(?:img|vid|aud|doc)-[a-z2-9]{4}\] (?:(?:Text read|Texto leído)[^\n]*(?:\n(?!\[(?:end of the text of|fin del texto de) img-[a-z2-9]{4}\])[^\n]*)*(?:\n\[(?:end of the text of|fin del texto de) img-[a-z2-9]{4}\])?|[^\n]*?(?:Visible text|Texto visible)[^\n]*?(?:: "|: «)(?:[\s\S]*?["»](?=[ \t]*$)|[\s\S]*)|[^\n]*)/gm;
 const TYPES = 'PERSON|ORG|PLACE|NAME|EMAIL|PHONE|ID|IBAN|CARD|ADDRESS|POSTCODE|URL|IP|DATE|AMOUNT|NUMBER|SECRET|PATH';
 // What never splits when a text is shortened, and what the preview marks.
 const MARK = new RegExp(`\\[(?:(?:${TYPES})_[1-9][0-9]{0,5}|REDACTED|cut|attached (?:image|audio|video|file)|tool(?:: [a-z]{1,20}\\.[a-z]{1,20})?|[1-9][0-9]{0,2} messages? left out|picture description left out|answer taken from a tool result, left out)\\]`, 'g');

@@ -37,11 +37,11 @@ import * as appview from './appview.js';
 import { mirror, preview, WORDS as MIRROR_WORDS, mountNote } from './mirror.js';
 import { centralNo, centralRefusal } from './central-no.js';
 import { parseToolCall, writingTool, systemPrompt, contextBlock, withContext, CONTEXT_LABEL } from './tools.js';
-import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, putMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine } from './media-tools.js';
+import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, putMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine, isTextPage } from './media-tools.js';
 import { createLibrary } from './library.js';
-import { needsMediaTools, hasMediaIn, editTarget, cutoutAsked } from './media-intent.js';
+import { needsMediaTools, hasMediaIn, editTarget, cutoutAsked, asksForText } from './media-intent.js';
 import { needsAppTools, wrapsOnlyMedia } from './app-intent.js';
-import { attachFile, attachmentOf, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote } from './attach.js';
+import { attachFile, attachmentOf, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote, renderPdfPage, mergeScans, DOC_BUDGET } from './attach.js';
 import { createVoice } from './voice.js';
 import { inputHistory } from './input-history.js';
 import { fitToKeyboard } from './keyboard.js';
@@ -248,10 +248,15 @@ const T = {
     mediaDenied: 'Nothing was downloaded, so nothing was made.',
     mediaNeed: (verb, size) => `To ${verb}, ${size} has to be downloaded once.`,
     mediaNeedBtn: (verb) => `Download and ${verb}`,
-    mediaVerb: { 'image.generate': 'make the picture', 'video.animate': 'animate it', 'video.generate': 'make the video', 'audio.music': 'make the music', 'audio.sfx': 'make the sound', 'audio.speak': 'read it aloud', 'image.describe': 'look at it', 'image.cutout': 'take the background out' },
+    mediaVerb: { 'image.generate': 'make the picture', 'video.animate': 'animate it', 'video.generate': 'make the video', 'audio.music': 'make the music', 'audio.sfx': 'make the sound', 'audio.speak': 'read it aloud', 'image.describe': 'look at it', 'image.markdown': 'read it', 'image.cutout': 'take the background out' },
     mediaLooked: 'Looked at',
     madeFrom: 'Made from',
     looking: 'Looking at the picture…',
+    reading: 'Reading the text in the picture…',
+    mediaRead: 'Text read',
+    mediaReadLines: (n, low) => `${n} ${n === 1 ? 'line' : 'lines'} read at full resolution${low ? ', an uncertain reading' : ''}.`,
+    mediaReadNone: 'There is no written text in it.',
+    mediaReadDoc: (id) => `Kept as a document (${id}).`,
     unseen: (id, r) => `[${id}] (the picture could not be looked at${r ? `: ${r}` : ''}; if asked what it shows, say so and do not guess)`,
     onlyAttach: '(The user only sent this picture, with no text. Say in one or two sentences, in their language, what it shows. Do not call any tool.)',
     seenChips: ['Animate it', 'Take the background out', 'Make it a watercolour', 'What is in it?'],
@@ -472,10 +477,15 @@ const T = {
     mediaDenied: 'No se ha descargado nada, así que no se ha hecho.',
     mediaNeed: (verb, size) => `Para ${verb} hace falta descargar ${size} una vez.`,
     mediaNeedBtn: (verb) => `Descargar y ${verb}`,
-    mediaVerb: { 'image.generate': 'hacer la imagen', 'video.animate': 'animarla', 'video.generate': 'hacer el vídeo', 'audio.music': 'hacer la música', 'audio.sfx': 'hacer el sonido', 'audio.speak': 'leerlo en voz alta', 'image.describe': 'mirarla', 'image.cutout': 'quitarle el fondo' },
+    mediaVerb: { 'image.generate': 'hacer la imagen', 'video.animate': 'animarla', 'video.generate': 'hacer el vídeo', 'audio.music': 'hacer la música', 'audio.sfx': 'hacer el sonido', 'audio.speak': 'leerlo en voz alta', 'image.describe': 'mirarla', 'image.markdown': 'leerla', 'image.cutout': 'quitarle el fondo' },
     mediaLooked: 'Vista',
     madeFrom: 'Hecha desde',
     looking: 'Mirando la imagen…',
+    reading: 'Leyendo el texto de la imagen…',
+    mediaRead: 'Texto leído',
+    mediaReadLines: (n, low) => `${n} ${n === 1 ? 'línea leída' : 'líneas leídas'} a resolución completa${low ? '; lectura dudosa' : ''}.`,
+    mediaReadNone: 'No tiene texto escrito.',
+    mediaReadDoc: (id) => `Guardado como documento (${id}).`,
     unseen: (id, r) => `[${id}] (no se pudo describir la imagen${r ? `: ${r}` : ''}; si te preguntan qué muestra, dilo así y no lo inventes)`,
     onlyAttach: '(El usuario solo ha enviado esta imagen, sin texto. Di en una o dos frases, en su idioma, lo que se ve en ella. No llames a ninguna herramienta.)',
     seenChips: ['Anímala', 'Quítale el fondo', 'Hazla en acuarela', '¿Qué hay en ella?'],
@@ -1804,7 +1814,18 @@ function explainsCode(text) {
 // The model must not be able to write the context's own blocks into its answer (measured: LFM3 closed an answer
 // with a made-up <memoria> fact). They are removed from what is shown and kept, closed or cut off.
 const ECHO = /<(memoria|memory|contexto|context)\b[^>]*>[\s\S]*?(<\/\1\s*>|$)/gi;
-const stripEcho = (s) => String(s || '').replace(ECHO, '').replace(/\n{3,}/g, '\n\n').trim();
+// Nor a tool call written as text («[Using tool: image.describe]»), with what announces it before («Let me look at the
+// picture you attached…»): the model telling what it is about to do, which reads as its reasoning (16-dic-2026,
+// reproducing the 6-dic case with LFM3). The words after it are the answer; with none, the announcement stays.
+const PRETEND_CALL = /^\[(?:using tool|using|calling|calling tool|tool|usando (?:la )?herramienta|usando|llamando a|herramienta):? *[a-z_][\w.]*\]\s*$/im;
+function stripPretend(s) {
+  const m = PRETEND_CALL.exec(s);
+  if (!m) return s;
+  const before = s.slice(0, m.index).trim(), after = s.slice(m.index + m[0].length).trim();
+  if (!after) return before;
+  return before.length <= 400 ? after : `${before}\n\n${after}`;
+}
+const stripEcho = (s) => stripPretend(String(s || '').replace(ECHO, '')).replace(/\n{3,}/g, '\n\n').trim();
 
 // The close of a turn that ended on web results: one sentence in the chat's language and up to five sources.
 function webClose(sources, partial = false) {
@@ -2003,7 +2024,8 @@ function openImprove(url) {
 // The SDK copy is this site's /vendor/elffuss-ai/ (ai-sync.mjs). One media task at a time; while it runs the chat
 // model is unloaded (its graphics memory goes to the task: a phone tab has about 2 GB), and it is loaded again after.
 const AI_BASE = new URL('../vendor/elffuss-ai/', import.meta.url);
-let preApproved = false;             // the next download question is already answered «yes» (a card's retry button)
+let preApproved = false;             // the next download question is already answered «yes» (a card's retry button);
+                                     // 'vision': every picture model's, while the first message's pictures are looked at
 let mediaUi = null;                  // { li, signal } of the step running a media tool: where its question goes
 const media = createMediaTools({
   base: AI_BASE,
@@ -2026,7 +2048,8 @@ const media = createMediaTools({
     if (kidsAsr.allow) return true;
     if (document.documentElement.classList.contains('kids')) return false;
     if (!(await installGate())) { preApproved = false; return false; }
-    if (preApproved) { preApproved = false; return true; }
+    if (preApproved === 'vision' && q.kind === 'vision') return true;
+    if (preApproved === true) { preApproved = false; return true; }
     if (mediaUi) return untilStopped(mediaGate(mediaUi.li, q, mediaUi.signal), mediaUi.signal);
     const li = [...ui.thread.querySelectorAll('.msg-bot')].pop();
     return li ? mediaGate(li, q, null) : Promise.resolve(false);
@@ -2274,6 +2297,14 @@ function paintMediaCard(li, card, body, m, r, c) {
     card.append(fig);
     card.dataset.media = r.media.id;
     mediaUrl(r.media.id).then((u) => { if (u) a.href = u; else a.remove(); }).catch(() => {});
+    return;
+  }
+  if (r.read) {
+    // Its text read (image.markdown): how much, in a short card; the text itself is the model's to quote.
+    body.append(el('span', 'tc-kicker', `${t('mediaRead')} · ${c.image || r.image || ''}`));
+    body.append(el('span', 'tc-line', r.read.lines ? t('mediaReadLines', r.read.lines, r.read.lowConfidence) : t('mediaReadNone')));
+    if (r.read.doc) body.append(el('span', 'tc-line', t('mediaReadDoc', r.read.doc)));
+    card.append(body);
     return;
   }
   if (r.described) {
@@ -3085,6 +3116,10 @@ function addressToRead(text) {
   return { tool: 'web.fetch', args: { url }, forced: true };
 }
 
+// The conversation has the text of a picture read (media-tools.js textBlock) or of a document (attach.js docContext),
+// in a message's context or a tool's result.
+const hasReadText = (c) => (c?.messages || []).some((m) => /^\[(?:img-[a-z2-9]{4}\] (?:Texto leído|Text read)|(?:documento|document) doc-[a-z2-9]{4} )/m.test(String(m.context || '') + '\n' + (m.meta === 'result' ? String(m.content || '') : '')));
+
 // The pictures of a conversation, oldest first: the ones attached and the ones made.
 function pictureIds(c) {
   const ids = [];
@@ -3095,33 +3130,66 @@ function pictureIds(c) {
   return ids;
 }
 
-// The pictures attached to a message, looked at once (media-tools.js describe(): Florence-2 in this browser). What
-// they show goes into the message's context for the model, in the same words on every later turn; a picture that
-// could not be looked at says so, and why, so the model says it rather than «I only have its id».
+// The pictures attached to a message, looked at once, before the model answers: their text read at full resolution
+// (media-tools.js read(): the SDK's OCR, as Markdown), and what they show (describe(): Florence-2) unless the picture is
+// a page of text, where the caption adds nothing and invents at worst. What they say and show goes into the message's
+// context for the model, in the same words on every later turn; a picture that could not be looked at says so, and
+// why, so the model says it rather than «I only have its id».
 async function lookAtAttachments(li, mine, msg, signal) {
   const imgs = (msg?.attach || []).filter((a) => a.kind === 'image' && !a.seen);
-  if (!imgs.length || mirror) return;
+  const scans = (msg?.attach || []).filter((a) => a.kind === 'doc' && a.meta?.scanned?.length && !a.scansRead);
+  if ((!imgs.length && !scans.length) || mirror) return;
   const line = el('p', 'building');
   line.setAttribute('aria-live', 'polite');
   const lines = [];
+  const paint = (p, first) => { line.textContent = p?.text || first; };
   try {
-    for (const a of imgs) {
-      line.textContent = t('looking');
+    // A PDF with scanned pages (no text of their own): those pages are read like pictures, and the document's block
+    // in the message's context is made again with their text.
+    for (const a of scans) {
+      line.textContent = t('reading');
       if (!line.isConnected) li.append(line);
       mediaUi = { li, signal };
-      let d;
-      try { d = await untilStopped(media.describe(a.id, { signal, lang, onProgress: (p) => { line.textContent = p?.text || t('looking'); } }), signal); }
-      finally { mediaUi = null; }
-      const ok = d && d.reason == null && d.error == null;
-      a.seen = ok ? 'ok' : (d?.reason || 'failed');
-      lines.push(ok ? describedLine({ id: a.id, described: d }, lang) : t('unseen', a.id, d?.reason === 'denied' ? '' : (d?.error || '')));
+      let r = null;
+      try {
+        r = await untilStopped(media.readScans(a.id, { signal, lang, render: (blob, n) => renderPdfPage(blob, n, { base: AI_BASE }), merge: mergeScans,
+          onProgress: (p) => paint(p, t('reading')) }), signal);
+      } finally { mediaUi = null; }
+      if (!r || r.error != null || r.reason) { a.scansRead = r?.reason || 'failed'; continue; }
+      a.scansRead = 'ok';
+      const text = String(r.text || '').trim();
+      const truncated = text.length > DOC_BUDGET;
+      const block = docContext({ id: a.id, name: a.name, pages: a.meta?.pages, chars: text.length, truncated, excerpt: truncated ? text.slice(0, DOC_BUDGET) : text }, lang);
+      const re = new RegExp(`\\[(?:documento|document) ${a.id} [^\\n]*\\n[\\s\\S]*?\\n\\[(?:fin del documento|end of document)\\]`);
+      msg.context = re.test(msg.context || '') ? msg.context.replace(re, () => block) : `${msg.context ? msg.context + '\n\n' : ''}${block}`;
+    }
+    for (const a of imgs) {
+      line.textContent = t('reading');
+      if (!line.isConnected) li.append(line);
+      mediaUi = { li, signal };
+      let r = null, d = null;
+      try {
+        r = await untilStopped(media.read(a.id, { signal, lang, chat: mine?.id || null, onProgress: (p) => paint(p, t('reading')) }), signal);
+        const readOk = r && r.reason == null && r.error == null;
+        if (!readOk || !isTextPage(r)) {
+          line.textContent = t('looking');
+          d = await untilStopped(media.describe(a.id, { signal, lang, want: readOk ? 'caption' : 'all', onProgress: (p) => paint(p, t('looking')) }), signal);
+        }
+      } finally { mediaUi = null; }
+      const readOk = r && r.reason == null && r.error == null;
+      const seenOk = d && d.reason == null && d.error == null;
+      a.seen = readOk || seenOk ? 'ok' : (r?.reason || d?.reason || 'failed');
+      const said = describedLine({ id: a.id, read: readOk ? r : null, described: seenOk ? d : null }, lang);
+      const why = (x) => (x?.reason === 'denied' ? '' : (x?.error || ''));
+      lines.push(said || t('unseen', a.id, why(d) || why(r)));
+      if (readOk && r.doc) a.doc = r.doc;
     }
   } finally { line.remove(); }
   const extra = lines.filter(Boolean).join('\n') + (!String(msg.content || '').trim() && msg.attach.every((a) => a.kind === 'image') ? '\n' + t('onlyAttach') : '');
   // The «not looked at yet» note of each picture goes: it has been looked at now (or why not is said below).
   let base = msg.context || '';
   for (const a of imgs) base = base.replace(new RegExp(` \\((?:sin mirar todavía|not looked at yet)[^)]*${a.id}[^)]*\\)`), '');
-  msg.context = (base ? base + '\n' : '') + extra;
+  msg.context = extra ? (base ? base + '\n' : '') + extra : base;
   await store.put(mine).catch(() => {});
 }
 // A turn that closes on what a tool said (the same call again, or out of steps) shows the tool's words as the answer:
@@ -3135,8 +3203,16 @@ function markClosedOn(msg, tool, said) {
 }
 // What a picture sent alone shows, for an answer the model left empty: its description as the chat has it.
 function seenText(msg) {
-  const lines = String(msg?.context || '').split('\n').filter((l) => /^\[img-/.test(l));
-  return lines.join('\n') || t('anythingElse');
+  const out = [];
+  let inText = null;   // the id of a picture whose text block is open
+  for (const l of String(msg?.context || '').split('\n')) {
+    if (inText) { out.push(l); if (l === `[fin del texto de ${inText}]` || l === `[end of the text of ${inText}]`) inText = null; continue; }
+    const m = /^\[(img-[a-z2-9]{4})\] (Texto leído|Text read)?/.exec(l);
+    if (!m) continue;
+    out.push(l);
+    if (m[2]) inText = m[1];
+  }
+  return out.join('\n') || t('anythingElse');
 }
 
 async function runTurn(li, mine, ctl, reason) {
@@ -3223,12 +3299,12 @@ async function runTurn(li, mine, ctl, reason) {
         voice?.attention();
         await gate(li, ctl.signal, { also: vis.bytes });
         gateDone = true;
-        preApproved = true;                      // the photo model's own question is already answered
+        preApproved = 'vision';                  // the picture models' own questions are already answered
         if (!narrow() && !matchMedia('(pointer: coarse)').matches) loadEngine().catch(() => {});   // the chat model downloads meanwhile
         else prefetchChatModel(() => {}).catch(() => {});
       }
     }
-    await lookAtAttachments(li, mine, lastUser, ctl.signal);
+    try { await lookAtAttachments(li, mine, lastUser, ctl.signal); } finally { if (preApproved === 'vision') preApproved = false; }
     if (where === 'local' && modelState !== 'ready') {
       if (modelState === 'missing') {
         stage = 'gate';
@@ -3285,7 +3361,7 @@ async function runTurn(li, mine, ctl, reason) {
         if (appTurn === null || !anchor || !turnCtx.has(anchor)) {
           const now = await untilStopped(liveContext(), ctl.signal);
           if (appTurn === null) appTurn = needsAppTools(userText, { open: now.open, names: (now.apps || []).map((a) => a.name) }).apps;
-          const text = `${CONTEXT_LABEL[lang]}\n${contextBlock(lang, { ...now, memory: mt?.block.text || '', today: memory.today(lang), voice: !!voiceTurn, reply: replyLang(userText, lang) })}`;
+          const text = `${CONTEXT_LABEL[lang]}\n${contextBlock(lang, { ...now, memory: mt?.block.text || '', today: memory.today(lang), voice: !!voiceTurn, reply: replyLang(userText, lang), read: asksForText(userText) && hasReadText(mine) })}`;
           if (anchor && !turnCtx.has(anchor)) turnCtx.set(anchor, text);
           if (!anchor) looseCtx = text;
         }

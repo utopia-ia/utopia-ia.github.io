@@ -340,7 +340,13 @@ export const CONTEXT_LABEL = { en: 'CONTEXT NOW (the real state, use it when you
 // `reply`: the language of the user's message (reply-lang.js), said in that language, so a page in English with a
 // message in Spanish gets its answer in Spanish.
 const REPLY = { es: 'El usuario escribe en español: responde en español.', en: 'The user writes in English: answer in English.' };
-export function contextBlock(lang, { apps, open, memory = '', today = '', voice = false, reply = null }) {
+// `read`: the user asks for the text of a picture whose text was read, or of a document (media-intent.js asksForText):
+// it is written out whole, as read. Asked «leela» about a child's letter, LFM3 summed it up in tables and wrote to the child (6-dic-2026).
+const READ = {
+  es: 'El usuario pide el texto de lo que ha adjuntado: escríbelo entero, tal como se ha leído, línea a línea y en su orden. No lo resumas ni lo reorganices, y no añadas nada; como mucho, una frase antes.',
+  en: 'The user asks for the text of what was attached: write it out whole, as it was read, line by line and in its order. Do not summarise or rearrange it, and add nothing; one sentence before it at most.',
+};
+export function contextBlock(lang, { apps, open, memory = '', today = '', voice = false, reply = null, read = false }) {
   const es = lang === 'es';
   const none = es ? 'ninguna' : 'none';
   const list = apps === null ? (es ? 'no disponible ahora' : 'not available now')
@@ -348,6 +354,7 @@ export function contextBlock(lang, { apps, open, memory = '', today = '', voice 
   return [
     ...(today ? [today] : []),
     ...(reply && Object.hasOwn(REPLY, reply) ? [REPLY[reply]] : []),
+    ...(read ? [READ[reply === 'es' || (!reply && es) ? 'es' : 'en']] : []),
     (es ? 'Apps del usuario: ' : 'The user\'s apps: ') + list,
     (es ? 'App abierta en el panel: ' : 'App open in the panel: ') + (open || none),
     ...(memory ? [memory] : []),
