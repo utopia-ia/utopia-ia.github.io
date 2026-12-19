@@ -546,6 +546,14 @@ export const isTextPage = (read) => !!read && ((read.lines >= 8 && read.coverage
 export const PHONE_OCR = Object.freeze({ device: 'wasm', maxDetPixels: 2.4e6 });
 const onPhone = () => !!globalThis.matchMedia?.('(pointer: coarse)').matches;
 
+/**
+ * How long a phone waits after a picture model's Worker ends before the next model loads, measured on a phone on
+ * 19-dic-2026: the browser gives an ended Worker's memory back a moment after terminate(), and the chat model loading
+ * at once after the text reader took the tab over its memory limit (three tries out of three); a few seconds later it
+ * loaded and answered.
+ */
+export const PHONE_SETTLE_MS = 6000;
+
 /** Fewest lines of text for the Markdown to be kept as a document of the chat too (Mis documentos). */
 export const DOC_MIN_LINES = 3;
 
@@ -663,6 +671,8 @@ export function createMediaTools(hooks) {
     return { store, runtime };
   };
   let busy = null;   // one media task at a time: they all want the whole graphics card
+  // After a picture model on a phone, the next model waits until the ended Worker's memory is back (PHONE_SETTLE_MS).
+  const settle = (task) => (task && onPhone() ? new Promise((r) => setTimeout(r, hooks.settleMs?.() ?? PHONE_SETTLE_MS)) : null);
 
   /**
    * One task on the Central: { out: { blob, mime, width, height } } when it made it, { say } when it said no in a way
@@ -882,6 +892,7 @@ export function createMediaTools(hooks) {
       return described;
     } finally {
       try { await task?.dispose(); } catch { /* releasing */ }
+      await settle(task);
       release(); busy = null;
       if (unloaded) Promise.resolve().then(() => hooks.reloadLlm()).catch(() => {});
     }
@@ -944,6 +955,7 @@ export function createMediaTools(hooks) {
       return got;
     } finally {
       try { await task?.dispose(); } catch { /* releasing */ }
+      await settle(task);
       release(); busy = null;
       if (unloaded) Promise.resolve().then(() => hooks.reloadLlm()).catch(() => {});
     }
@@ -1009,6 +1021,7 @@ export function createMediaTools(hooks) {
       return { text, read: pages, lowConfidence: low };
     } finally {
       try { await task?.dispose(); } catch { /* releasing */ }
+      await settle(task);
       release(); busy = null;
       if (unloaded) Promise.resolve().then(() => hooks.reloadLlm()).catch(() => {});
     }
