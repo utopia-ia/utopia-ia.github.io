@@ -165,6 +165,8 @@
 
   <main class="main is-empty" id="main">
     <header class="topbar">
+      <!-- Back to the picture the user took from the Gallery into the chat (chat.js backTo; Kiko, 19-dic). -->
+      <button class="back-to-media needs-js" id="back-to-media" type="button" hidden aria-label="Back to the picture" data-aria-en="Back to the picture" data-aria-es="Volver a la imagen"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span data-l="en">Back</span><span data-l="es" lang="es">Volver</span></button>
       <button class="icon-btn only-narrow" type="button" data-open-side aria-label="Chats" data-aria-en="Chats" data-aria-es="Conversaciones" aria-controls="side" aria-expanded="false"><svg class="ic"><use href="#i-chats"/></svg></button>
       <a class="elffuss-mark only-narrow" href="./" aria-label="Elffuss home" data-aria-en="Elffuss home" data-aria-es="Elffuss, inicio"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path class="leaf" d="M13.5 35C6.5 31.5 3.5 23 6.8 14.6 10 6.6 18.2 3.4 24.2 6.6c5.2 2.7 5 8.4.8 11.4-3.1 2.2-7 2-9 5-1.9 3-.6 7.6 1 12z"/><circle class="eye" cx="20.5" cy="13.2" r="2.1"/><path class="spark" d="M31 2.5l1.1 2.9 2.9 1.1-2.9 1.1L31 10.5l-1.1-2.9-2.9-1.1 2.9-1.1z"/></svg><span class="word" translate="no">Elffuss</span></a>
       <p class="model needs-js" id="model" hidden><span class="model-name" id="model-name" translate="no"></span><span class="model-state" id="model-state"></span></p>
@@ -323,6 +325,6 @@
   <div id="mem-sheet-body"></div>
 </dialog>
 
-<script type="module" src="chat/chat.js?v=e9790960e532"></script>
+<script type="module" src="chat/chat.js?v=ec548e0473c1"></script>
 </body>
 </html>

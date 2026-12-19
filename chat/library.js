@@ -416,6 +416,7 @@ export function createLibrary(hooks) {
         more.setAttribute('aria-expanded', String(open));
         more.querySelector('span').textContent = open ? w.hideDesc : w.seeDesc;
       });
+      more.hidden = true;   // shown below only when there is more than the two lines in sight
       desc.append(p, more);
     }
 
@@ -476,7 +477,7 @@ export function createLibrary(hooks) {
     dlg.replaceChildren(box);
     dlg.classList.add('is-viewing');
     // «Ver descripción» only when there is more than the two lines in sight.
-    if (desc) requestAnimationFrame(() => { const p = desc.firstChild; desc.lastChild.hidden = p.scrollHeight <= p.clientHeight + 1; });
+    if (desc) requestAnimationFrame(() => { const p = desc.firstChild; desc.lastChild.hidden = p.scrollHeight <= p.clientHeight + 1; desc.dataset.measured = ''; });
     back.focus({ preventScroll: true });
   }
 

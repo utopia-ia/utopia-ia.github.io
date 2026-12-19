@@ -1136,3 +1136,19 @@ button.app-link { width: 100%; border: 0; background: none; font: inherit; text-
   .lib-confirm .btn { flex: 0 0 auto; }
 }
 @media (prefers-reduced-motion: reduce) { .lib[open] { animation: none; } .lib-tile img, .lib-tile video { transition: none; } }
+
+/* «‹ Volver» to the picture taken into the chat: small, first in the top bar (Kiko: «un volver arriba chiquitito antes
+   del menú»). On a phone the word «Elffuss» gives it room. */
+.back-to-media {
+  display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 32px; padding: 0 10px 0 4px; margin-right: 2px;
+  border: 1px solid var(--ef-steel); border-radius: var(--ef-r-pill); background: var(--ef-wall); color: var(--ef-ink);
+  font: inherit; font-size: var(--ef-text-xs); font-weight: var(--ef-weight-strong); cursor: pointer;
+}
+.back-to-media[hidden] { display: none; }
+.back-to-media .ic { width: 16px; height: 16px; }
+.back-to-media:hover { background: var(--ef-board); }
+.back-to-media:focus-visible { outline: 3px solid var(--ef-focus); outline-offset: 2px; }
+@media (max-width: 899px) { .topbar:has(.back-to-media:not([hidden])) .elffuss-mark .word { display: none; } }
+/* A picture in the chat opens big when tapped. */
+.msg img.media-el[data-media-id] { cursor: zoom-in; }
+.msg img.media-el[data-media-id]:focus-visible { outline: 3px solid var(--ef-focus); outline-offset: 2px; }

@@ -1261,7 +1261,9 @@ const clockOf = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60))
 function mediaElement(kind, id, label = '') {
   const node = kind === 'image' ? document.createElement('img') : document.createElement(kind === 'audio' ? 'audio' : 'video');
   node.className = 'media-el';
-  if (kind === 'image') { node.alt = label || id; node.decoding = 'async'; } else { node.controls = true; node.preload = 'metadata'; if (kind === 'video') node.playsInline = true; }
+  // A picture opens big in the Gallery's viewer (Kiko, 19-dic: «desde el chat si haces click en una imagen se debería
+  // abrir la vista esa con todo»): see the thread's click below.
+  if (kind === 'image') { node.alt = label || id; node.decoding = 'async'; node.dataset.mediaId = id; node.tabIndex = 0; node.setAttribute('role', 'button'); } else { node.controls = true; node.preload = 'metadata'; if (kind === 'video') node.playsInline = true; }
   mediaUrl(id).then((u) => { if (u) node.src = u; else node.replaceWith(el('span', 'tc-line', t('mediaGone'))); }).catch(() => {});
   return node;
 }
@@ -2131,8 +2133,34 @@ async function useInChat(head) {
   closeSide();
   paintChips();
   autosize();
+  leaveForChat(rec.id);
   ui.input.focus();
 }
+
+// ---------- Back to the picture ----------
+// Kiko, 19-dic: «si le doy a usar una imagen y me abre el chat, el volver me debería de volver a la imagen», with «un
+// volver arriba chiquitito antes del menú». After «Usar» in the viewer, a small «‹ Volver» at the start of the top bar,
+// and the browser's back (or the gesture) open that picture again, where it was.
+let backTo = null, backMark = 0;
+function paintBackTo() { const b = $('back-to-media'); if (b) b.hidden = !backTo; }
+// One entry in the history for it, whatever was used before: a second «Usar» replaces the first's entry, so «back» is
+// always the picture of now (marked, so an entry left from before is not taken for it).
+function leaveForChat(id) {
+  backTo = id;
+  paintBackTo();
+  const mark = ++backMark;
+  try {
+    const st = { ...(history.state || {}), libBack: mark };
+    if (history.state?.libBack) history.replaceState(st, ''); else history.pushState(st, '');
+  } catch { /* the button still works */ }
+}
+function backToMedia() {
+  const id = backTo;
+  backTo = null;
+  paintBackTo();
+  if (id) lib.open('gallery', id).catch(() => {});
+}
+addEventListener('popstate', () => { if (backTo && history.state?.libBack !== backMark) backToMedia(); });
 
 /** The conversation a file belongs to, scrolled to where it is shown. */
 async function goToMedia(chatId, mediaId) {
@@ -4271,6 +4299,16 @@ function wire() {
     ui.sheet.showModal();
   });
   for (const b of document.querySelectorAll('.side [data-open-lib]')) b.addEventListener('click', () => openLib(b.dataset.openLib, b));
+  $('back-to-media')?.addEventListener('click', () => { if (history.state?.libBack === backMark) history.back(); else backToMedia(); });
+  // A picture of the chat opens big in the Gallery's viewer, by a tap or by the keyboard.
+  const openPicture = (e) => {
+    const img = e.target.closest?.('img.media-el[data-media-id]');
+    if (!img || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    lib.open('gallery', img.dataset.mediaId).catch(() => {});
+  };
+  ui.thread.addEventListener('click', openPicture);
+  ui.thread.addEventListener('keydown', openPicture);
   paintLibCounts();
   document.querySelector('[data-close-apps]')?.addEventListener('click', () => ui.sheet.close());
   $('mem-link')?.addEventListener('click', (e) => openMemory(e.currentTarget));
