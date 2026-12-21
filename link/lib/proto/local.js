@@ -11,7 +11,9 @@
 //     session; the local page hands one back over the channel to say «seat THIS session» (FR-022);
 //   - seats: who is at the computer now, per local device, in memory only, bound to a session; it comes back after a
 //     reload only through the channel, with the single-use seat token (FR-026); it ends by itself (FR-025);
-//   - passwords: checked here, never on the wire, with the limits of core/login.js (FR-040–FR-047).
+//   - passwords: checked here, never on the wire, with the limits of core/login.js (FR-040–FR-047);
+//   - one's phone (FR-130–FR-137): the computer shows two digits, that person's own devices ask for them; the right
+//     ones seat the person, a wrong one or «No soy yo» is a failed try under the same limits.
 //
 // Nothing of a seat is stored and no line says who sat (001 rule 1). What is recorded: a lock reached, a device trying
 // several profiles, a foreign seat token, administration (seclog kinds of spec local-profiles).
@@ -23,13 +25,16 @@ import { KdfQueue, LoginLocks, checkLogin, loginNeeds, makeLogin, noPasswordLogi
 import { checkExitCode } from '../core/kids-exit.js';
 import { newChannelKey, openBox } from '../core/local-box.js';
 import { importPsk } from '../core/noise.js';
-import { LOCAL_FROM, appVerAtLeast, nowS } from './common.js';
+import { LOCAL_FROM, PHONE_FROM, appVerAtLeast, nowS } from './common.js';
 
 export const MAX_LOCAL_DEVICES = 3;
 export const TICKET_MS = 60_000;
 export const RESUME_MS = 60_000;
 export const IDLE_MS = { owner: 10 * 60_000, adult: 10 * 60_000, child: 30 * 60_000 };
 export const INVITE_EVERY_MS = 10_000;
+export const ASK_MS = 60_000; // an ask by phone lives a minute (FR-131)
+export const ASKS_PER_WINDOW = 3; // asks per profile in ASK_WINDOW_MS (FR-134)
+export const ASK_WINDOW_MS = 10 * 60_000;
 /** The product origins a local page may serve (the production page lists only the chat; a preview build its own). */
 export const LOCAL_APPS = Object.freeze(['https://elffuss.com']);
 
@@ -50,6 +55,9 @@ export class LocalSeats {
     l.kdf = new KdfQueue(2);
     l.key = await newChannelKey();
     l.lastInvite = -Infinity;
+    l.asks = new Map(); // ask b64 -> { ask, code, profileId, devId, sess, at, exp, sent: Set, done }
+    l.askTimes = new Map(); // profileId -> monotonic times of asks
+    l.denials = new Map(); // profileId -> { day, n } of «No soy yo»
     return l;
   }
 
@@ -180,7 +188,11 @@ export class LocalSeats {
   needsOf(p) {
     if (p.sealed === true) return null; // a sealed person's things do not open on a shared computer (welcome)
     if (p.kind === 'owner') return p.login ? loginNeeds(p.login) : this.single() ? 'none' : 'missing';
-    if (p.kind === 'adult') return p.login && (p.state ?? 'active') === 'active' ? loginNeeds(p.login) : null;
+    if (p.kind === 'adult') {
+      if ((p.state ?? 'active') !== 'active') return null;
+      // with no computer password, an adult with a phone of their own enters by phone only (FR-135)
+      return p.login ? loginNeeds(p.login) : this.phoneable(p) ? 'phone' : null;
+    }
     if (p.kind === 'child') return loginNeeds(p.login ?? null);
     return null;
   }
@@ -203,6 +215,8 @@ export class LocalSeats {
         id: p.profile_id, kind: p.kind, name: p.name, avatar: p.avatar ?? null, needs,
         ...(devId && needs === 'password' ? this.locks.stateOf(p.profile_id, devId) ?? {} : {}),
         ...(parents?.includes(p.profile_id) ? { parent: true } : {}),
+        // «Con mi móvil», whether that phone is online or not: the picker never tells who is connected (FR-130)
+        ...(this.phoneable(p) ? { phone: true } : {}),
       }));
     return { hub: { name: h.name, words: h.words.join(' · ') }, key: this.pub, profiles };
   }
@@ -222,6 +236,7 @@ export class LocalSeats {
     const needs = p ? this.needsOf(p) : null;
     if (!needs) return { ok: false, code: 'not-found' };
     if (needs === 'missing') return { ok: false, code: 'missing' };
+    if (needs === 'phone') return { ok: false, code: 'phone' }; // no computer password: only by phone (FR-135)
     // A child seated on this browser leaves only with the parents (leaveChild, FR-061): never by picking someone else,
     // neither while the seat is live nor while it waits RESUME_MS for its tab to come back (a reload, a frame that
     // forgot its token: the Link thread's review of b97b9f2). Once it is gone (idle, the wait over), the picker is open.
@@ -356,6 +371,113 @@ export class LocalSeats {
     return { ok: true };
   }
 
+  // ---------------------------------------------------------------- one's phone (FR-130–FR-137)
+
+  /** The owner or an active adult with a device of their own (not local, not a child's, not suspended) at PHONE_FROM. */
+  phoneable(p) {
+    if (!p || p.sealed === true || (p.kind !== 'owner' && p.kind !== 'adult') || (p.state ?? 'active') !== 'active') return false;
+    // only a device whose frame said PHONE_FROM or later at its latest session can answer: the button is never offered
+    // while no device of that person would hear the ask (it says nothing about who is connected now)
+    return [...this.hub.devices.values()].some((d) => d.profile_id === p.profile_id && !d.local && !d.suspended && appVerAtLeast(d.app_ver ?? '', PHONE_FROM));
+  }
+
+  /**
+   * `phone{ticket, box}` from the local page, the box holding {profile}: two digits for the computer to show, and an
+   * ask to that person's own devices. → {ok: true, ask, code, exp} or {ok: false, code}. The ticket is spent.
+   */
+  async phone({ ticket, box }) {
+    const t = this.take(ticket);
+    if (!t) return { ok: false, code: 'ticket' };
+    const pl = await this.openPayload(ticket, box);
+    if (!pl || typeof pl.profile !== 'string') return { ok: false, code: 'ticket' };
+    const p = this.hub.profiles.get(pl.profile);
+    if (!this.phoneable(p)) return { ok: false, code: 'none' };
+    const cur = this.seats.get(t.devId);
+    const holds = cur && (cur.session || this.mono() - cur.orphaned_at <= RESUME_MS);
+    if (holds && cur.kind === 'child') return { ok: false, code: 'child' }; // FR-061, as enter
+    if ([...this.asks.values()].some((a) => a.devId === t.devId && !a.done)) return { ok: false, code: 'busy' };
+    const m = this.mono();
+    const times = (this.askTimes.get(p.profile_id) ?? []).filter((x) => m - x < ASK_WINDOW_MS);
+    if (times.length >= ASKS_PER_WINDOW) return { ok: false, code: 'busy' };
+    const locked = this.locks.stateOf(p.profile_id, t.devId);
+    if (locked) return { ok: false, code: 'locked', ...locked };
+    times.push(m);
+    this.askTimes.set(p.profile_id, times);
+    const ask = b64url(randomBytes(16));
+    const rb = randomBytes(2);
+    const r = ((rb[0] << 8) | rb[1]) % 90; // 10–99, never told to the phone (SC-015)
+    const a = { ask, code: String(10 + r), profileId: p.profile_id, devId: t.devId, sess: t.sess, at: m, exp: this.hub.now() + ASK_MS, sent: new Set(), done: false };
+    this.asks.set(ask, a);
+    for (const s of this.hub.sessions.values()) await this.sendAsk(a, s);
+    return { ok: true, ask, code: a.code, exp: a.exp };
+  }
+
+  /** Send an open ask to one session, if it is that person's own device at PHONE_FROM or later (FR-132, FR-137). */
+  async sendAsk(a, sess) {
+    if (a.done || a.sent.has(sess.device_id) || sess.state !== 'committed' || !appVerAtLeast(sess.appVer ?? '', PHONE_FROM)) return;
+    const d = this.hub.devices.get(sess.device_id);
+    if (!d || d.local || d.suspended || d.profile_id !== a.profileId) return;
+    const computer = String(this.hub.devices.get(a.devId)?.name ?? 'el ordenador de la Central').slice(0, 32);
+    a.sent.add(sess.device_id);
+    await sess.channel.send('ctl', { t: 'seat.ask', ask: a.ask, computer, exp: a.exp }).catch(() => {});
+  }
+
+  /** A device's session came up: the open asks for its person reach it too (a phone opened within the minute). */
+  async deviceUp(sess) {
+    for (const a of this.asks.values()) await this.sendAsk(a, sess);
+  }
+
+  /** `seat.answer{ask, code}` from a device's session. Only that person's devices, once, within the minute. */
+  async answer(sess, m) {
+    const a = this.asks.get(m.ask);
+    const d = this.hub.devices.get(sess.device_id);
+    if (!a || a.done || !d || d.local || d.profile_id !== a.profileId || !a.sent.has(sess.device_id)) return;
+    if (this.hub.now() > a.exp) return this.closeAsk(a, 'expired');
+    const p = this.hub.profiles.get(a.profileId);
+    // the computer's tab went: nothing to seat, and no try counted against that person
+    if (!p || a.sess.state !== 'committed' || this.hub.sessions.get(a.devId) !== a.sess) return this.closeAsk(a, 'gone');
+    const right = typeof m.code === 'string' && m.code === a.code;
+    // under FR-044's limits for (profile, this computer): a wrong code or «No soy yo» is a failed try
+    const r = await this.limited(a.profileId, a.devId, async () => right, { lockLine: a.profileId });
+    if (r.ok) {
+      await this.closeAsk(a, 'in');
+      await this.seat(a.sess, p, {});
+      return;
+    }
+    if (m.code === null) await this.denied(a.profileId, a.devId);
+    await this.closeAsk(a, m.code === null ? 'denied' : r.code === 'locked' ? 'locked' : 'wrong');
+  }
+
+  /** «No soy yo»: twice in a day for a profile, a line in the security log (ids only, FR-134). */
+  async denied(profileId, devId) {
+    const day = new Date(this.hub.now()).toISOString().slice(0, 10);
+    const x = this.denials.get(profileId);
+    const n = x?.day === day ? x.n + 1 : 1;
+    this.denials.set(profileId, { day, n });
+    if (n === 2) await this.hub.seclog.record({ kind: 'login.phone.denied', actor: { t: 'device', device: devId, profile: null }, about: profileId, outcome: 'denied' }).catch(() => {});
+  }
+
+  /** The local page gave up waiting («Volver»): the ask ends, no try counted. */
+  async cancelAsk(ask) {
+    const a = this.asks.get(ask);
+    if (a && !a.done) await this.closeAsk(a, 'cancelled');
+  }
+
+  /** End an ask: every device it reached puts the question away, and the local page is told how it ended. */
+  async closeAsk(a, why) {
+    if (a.done) return;
+    a.done = true;
+    this.asks.delete(a.ask);
+    for (const devId of a.sent) await this.hub.sessions.get(devId)?.channel.send('ctl', { t: 'seat.done', ask: a.ask }).catch(() => {});
+    this.hub.emit({ type: 'local-phone', ask: a.ask, ok: why === 'in', why });
+    // the Central page's end of the local channel tells the local page that asked (pages/central/local-channel.js)
+    try {
+      this.onPhone?.({ ask: a.ask, ok: why === 'in', why });
+    } catch {
+      /* the page's problem */
+    }
+  }
+
   /** The parents' 6-digit code, under the same limits as a password, keyed apart from the child's own login. */
   tryCode(profileId, devId, code, verifier) {
     return this.limited(`exit-${profileId}`, devId, () => checkExitCode(code, verifier));
@@ -429,6 +551,7 @@ export class LocalSeats {
       else if (s.session && m - s.last_active > (IDLE_MS[s.kind] ?? IDLE_MS.adult)) await this.end(devId, 'idle');
     }
     for (const [k, t] of [...this.tickets]) if (m - t.at > TICKET_MS) this.tickets.delete(k);
+    for (const a of [...this.asks.values()]) if (this.hub.now() > a.exp) await this.closeAsk(a, 'expired');
   }
 
   /** A device was revoked or suspended: no seat, no ticket, no counts. */
@@ -462,6 +585,11 @@ export class LocalSeats {
     if (!p) throw new LinkError('not-found', 'no such profile');
     p.login = null;
     await this.changed(p, 'login.removed');
+  }
+
+  /** How a profile's computer password stands on this computer, for «Bloqueada tras N intentos · Desbloquear» (FR-111). */
+  lockState(profileId) {
+    return this.locks.profileState(profileId);
   }
 
   /** «Desbloquear» a profile on every device of this computer. */

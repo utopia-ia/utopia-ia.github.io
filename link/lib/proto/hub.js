@@ -40,12 +40,13 @@ import { checkCompact } from './sdp.js';
 import { pairingWhere, verdict } from './near.js';
 import { Scheduler, BusyError } from './scheduler.js';
 import {
-  APP_VER, COOLDOWN_S, DATA_VER, LOCAL_FROM, PAIR_ROTATE_S, PAIR_WINDOW_S, PING_MISSES, PING_MS, PROTO_MAX, PROTO_V2_FROM, QUOTA_MEDIA_FROM, RECORD_DAYS, SUITE,
+  APP_VER, COOLDOWN_S, DATA_VER, LOCAL_FROM, PAIR_ROTATE_S, PAIR_WINDOW_S, PING_MISSES, PING_MS, PROTO_MAX, PROTO_V2_FROM, QUOTA_MEDIA_FROM, R2_FROM, RECORD_DAYS, SUITE,
   WORDS_V2_FROM, appVerAtLeast, cleanName, dec, enc, fingerprintWords, hex, nowS, randomId, utcDayOf, wordsVersion,
 } from './common.js';
 import { MAX_RESULT, PHOTO_TASKS } from './schemas.js';
 import { LocalSeats } from './local.js';
 import { loginNeeds } from '../core/login.js';
+import { Introductions } from './intro.js';
 
 const PAIR_TTL_S = 130;
 // A typed code (spec 001 FR-054) lives 2 minutes, inside the mailbox's 130 s for pairing ids; after a wrong guess the
@@ -55,6 +56,10 @@ const CODE_TRIES = 3;
 const CODE_DRAWS = 8; // nameplates tried when the mailbox says another window holds one
 // From `code.b` to msg1: a run that goes quiet ends its code, so nobody holds a window by starting and stopping.
 const CODE_STEP_MS = 15_000;
+// FR-054d: once a device that typed a code says «Vincular», the owner has 2 minutes to compare its words and allow it;
+// the device waits a little longer (sat.js, 150 s), so it hears the Central's refusal rather than its own timeout.
+const ALLOW_MS = 120_000;
+const NEAR_TEXT = { near: 'en tu wifi', unverified: 'red sin comprobar', far: 'fuera de tu wifi' };
 const OFFER_TTL_MS = 3 * 60_000; // the device holder has three minutes to answer a profile offer
 const PART_BYTES = 192 * 1024; // a picture travels in parts of this size (base64 in one rpc message ≤ 256 KiB)
 const MAX_PICTURE = 8 * 1024 * 1024;
@@ -72,6 +77,12 @@ const SUPERSEDE_GRACE_MS = 2000;
 const STUN = [{ urls: 'stun:stun.elffuss.com:3478' }];
 
 const deviceIdOf = async (pub) => base32(await sha256(pub));
+/** A word handled while its session shuts (the answer finds the channel closed) ends with that session, which onClose
+ *  handles: not an error left unhandled (proto/channel.js does the same for the words that arrive later). */
+const endsWithSession = (p) =>
+  p?.catch?.((e) => {
+    if (e?.code !== 'closed') throw e;
+  });
 /** The apps a child's device may use: the main app, and its preview for tests on real phones (pages/link/frame.js). */
 const KIDS_APPS = new Set(['elffuss.com', 'pre.elffuss.com']);
 /** Sessions in which an enrolled device could not be offered v2 before the owner is told (SECURITY.md §15.4 point 3). */
@@ -104,6 +115,7 @@ export class Hub {
    *                   without it no picture goes to a node
    * @param o.mono     monotonic clock in ms (performance.now): the seats and the computer passwords' waits (spec local-profiles)
    * @param o.localApps the product origins this Central's local page answers (proto/local.js LOCAL_APPS)
+   * @param o.r2     false: draw QRs without the R2 tag (a Central from before R2; SECURITY.md §15.9). Default true.
    */
   static async open(o) {
     const h = new Hub();
@@ -113,6 +125,8 @@ export class Hub {
       name: cleanName(o.name ?? 'Mi Central'), kidsFilterList: o.kids?.filterList ?? null, kidsPictureList: o.kids?.pictureList ?? null,
       // What this Central says as app_ver (tests stand in a newer or older Central with it, as with Satellite).
       appVer: o.appVer ?? APP_VER,
+      // R2 (SECURITY.md §15.9): QRs say the Central pairs in v2. false stands in a Central from before R2 (tests).
+      r2: o.r2 ?? true,
       // The stored-data format this code knows (checkDataVer); tests stand in a newer Central with it, as with appVer.
       dataVer: o.dataVer ?? DATA_VER,
       // Which tasks besides 'text-to-image' caps.media names. A frame from before 2026-12-05 knows only text-to-image
@@ -135,6 +149,8 @@ export class Hub {
     await h.load();
     // The Central's own computer (spec local-profiles): its local window, tickets, seats and computer passwords.
     h.local = await LocalSeats.open(h, { ...(o.mono ? { mono: o.mono } : {}), ...(o.localApps ? { apps: o.localApps } : {}) });
+    // A computer added from the owner's phone (spec 001 FR-055): its words, «Es mío» and the caps scope (proto/intro.js).
+    h.intro = new Introductions(h);
     return h;
   }
 
@@ -177,6 +193,10 @@ export class Hub {
     // computes the same words with the list both of them know (wordsVersion), so a phone still on an older frame
     // shows v1 words until its chat moves to the new frame.
     this.words = await fingerprintWords(me.static.publicKey, appVerAtLeast(this.appVer, WORDS_V2_FROM) ? 2 : 1);
+    // Those older phones show this Central's words in v1 (caps.hub.fp). On a key where the lists differ (about 3 in
+    // 10), the Central's own screen shows that line too, so a person comparing the two screens finds theirs.
+    const v1 = await fingerprintWords(me.static.publicKey, 1);
+    this.wordsOld = v1.join(' · ') === this.words.join(' · ') ? null : v1;
     for (const d of (await this.state.get('devices')) ?? []) this.devices.set(d.device_id, d);
     // Devices paired before 2026-12-07 held `compute.media` only in a child profile: every one may ask for pictures now.
     let widened = false;
@@ -620,10 +640,11 @@ export class Hub {
    * always with it, and with codes of their own prefix, which phones refuse.
    */
   async openWindow({ uv = false, node = false, by = 'qr' } = {}) {
-    if (node && !this.owner) throw new LinkError('passkey-first', 'Crea antes tu passkey en «Seguridad».');
-    if (node && !uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
-    // A typed code (FR-054) only for a computer: a phone has a camera and keeps today's QR.
-    if (by !== 'qr' && !(by === 'code' && node)) throw new LinkError('range', 'pairing: by');
+    if (by !== 'qr' && by !== 'code') throw new LinkError('range', 'pairing: by');
+    // A typed code (FR-054 for a computer that lends its engine, FR-054d for a device with no camera) and a computer's
+    // window both need the owner's passkey: a device's QR window keeps today's rules.
+    if ((node || by === 'code') && !this.owner) throw new LinkError('passkey-first', 'Crea antes tu passkey en «Seguridad».');
+    if ((node || by === 'code') && !uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
     if (this.win.state !== 'idle') this.closeWindow('restart');
     if (this.needsPasskeyToOpen() && !uv) throw new LinkError('cooldown', 'Demasiados intentos. Espera 10 minutos o confirma con tu passkey.');
     if (uv && this.needsPasskeyToOpen()) {
@@ -648,13 +669,19 @@ export class Hub {
 
   /**
    * «¿Tiene cámara?»: the open window of a computer switches between the typed code and the QR, without a new passkey
-   * (the owner confirmed when opening it). Only while nobody is pairing.
+   * (the owner confirmed when opening it). A device's window too (FR-054d), but its QR window was opened without one:
+   * going from its QR to a code takes the owner's passkey (`uv`), going back to the QR does not. Only while nobody is
+   * pairing.
    */
-  async switchWindow(by) {
+  async switchWindow(by, { uv = false } = {}) {
     const w = this.win;
-    if (w.state !== 'open' || w.kind !== 'node') throw new LinkError('state', 'no window to switch');
+    if (w.state !== 'open' || (w.kind !== 'node' && w.kind !== 'device')) throw new LinkError('state', 'no window to switch');
     if (by !== 'qr' && by !== 'code') throw new LinkError('range', 'pairing: by');
     if (w.by === by) return;
+    if (w.kind === 'device' && by === 'code') {
+      if (!this.owner) throw new LinkError('passkey-first', 'Crea antes tu passkey en «Seguridad».');
+      if (!uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
+    }
     for (const c of w.codes.values()) if (!c.killed) this.killCode(c);
     w.by = by;
     await this.drawFor(w);
@@ -700,7 +727,8 @@ export class Hub {
     if (now >= w.endsAt) return this.closeWindow('timeout');
     for (const c of w.codes.values()) if (!c.killed) this.killCode(c);
     const ttl = Math.min(PAIR_TTL_S, Math.ceil((w.endsAt - now) / 1000));
-    const code = await newPairingCode({ hubStaticPub: this.me.static.publicKey, nowSeconds: nowS(now), ttl, ...(w.kind === 'node' ? { prefix: NODE_QR_PREFIX } : {}) });
+    // R2 (SECURITY.md §15.9): every QR this window draws, a device's or a node's, says the Central pairs in v2.
+    const code = await newPairingCode({ hubStaticPub: this.me.static.publicKey, nowSeconds: nowS(now), ttl, r2: this.r2, ...(w.kind === 'node' ? { prefix: NODE_QR_PREFIX } : {}) });
     const c = { ...code, pskKey: await importPsk(code.psk), killed: false };
     w.codes.set(hex(code.sid), c);
     this.idmap.set(hex(code.sid), { pairing: hex(code.sid), id: code.sid });
@@ -719,6 +747,7 @@ export class Hub {
     if (w.state === 'idle') return;
     clearInterval(w.rotateTimer);
     clearTimeout(w.endTimer);
+    clearTimeout(w.allowTimer);
     for (const c of w.codes?.values() ?? []) if (!c.killed) this.killCode(c);
     if (w.conv) {
       clearTimeout(w.conv.stall);
@@ -752,12 +781,9 @@ export class Hub {
     const code = w.codes.get(route.pairing);
     if (!code) return;
     if (code.byCode) return this.codeMsgA(code, rcorr, frame);
-    const hs = await pairingResponder({ sid: code.sid, hfp: code.hfp, exp: code.exp, psk: code.pskKey, hubStatic: this.me.static, suite: this.suite });
-    try {
-      await hs.readMessage(frame, { padTo: RV_FRAME });
-    } catch {
-      return; // not psk-valid: does not count (§5.2)
-    }
+    const read = await this.readPairMsg1(code, frame);
+    if (!read) return; // not psk-valid in any version this code takes: does not count (§5.2)
+    const { hs, version } = read;
     const h = hex(await sha256(frame));
     if (w.state !== 'open') {
       if (h === w.lockedHash) return; // byte-identical repeat
@@ -770,13 +796,32 @@ export class Hub {
     clearInterval(w.rotateTimer);
     for (const c of w.codes.values()) if (c !== code && !c.killed) this.killCode(c);
     this.emit({ type: 'window', state: 'locked' });
-    return this.pairMsg2(rcorr, hs, code);
+    return this.pairMsg2(rcorr, hs, code, version);
+  }
+
+  /**
+   * Read a pairing msg1 on `code`. An R2 code (SECURITY.md §15.9) is read in v2 first, then in v1: a frame from before
+   * R2 parses the QR without seeing the tag and sends v1. A version that does not read the frame is not an attempt;
+   * only a msg1 that no version of the code reads is "not psk-valid" (§5.2), so the window's 'crowd' rule counts the
+   * same frames as before R2. Returns { hs, version } or null.
+   */
+  async readPairMsg1(code, frame) {
+    for (const version of code.r2 ? [2, 1] : [1]) {
+      const hs = await pairingResponder({ sid: code.sid, hfp: code.hfp, exp: code.exp, psk: code.pskKey, hubStatic: this.me.static, suite: this.suite, version });
+      try {
+        await hs.readMessage(frame, { padTo: RV_FRAME });
+        return { hs, version };
+      } catch {
+        // not this version
+      }
+    }
+    return null;
   }
 
   /** After a valid msg1: the rest of the conversation goes to pairNext, and msg2 goes out. */
-  async pairMsg2(rcorr, hs, code) {
+  async pairMsg2(rcorr, hs, code, version = 1) {
     const w = this.win;
-    const conv = { rcorr, step: 'msg3', hs, code };
+    const conv = { rcorr, step: 'msg3', hs, code, version };
     w.conv = conv;
     // No direct path at all is the network, not an attempt: it does not count towards the cooldown.
     conv.next = (f) => this.pairNext(conv, f).catch((e) => (e?.code === 'ice' ? this.failWindow('no-path', { count: false }) : this.failWindow('handshake')));
@@ -900,6 +945,10 @@ export class Hub {
         installed: p.installed === true,
         app_ver: typeof p.app_ver === 'string' ? p.app_ver.slice(0, 32) : '',
       };
+      // R2 (§15.9): a frame that reads the tag pairs only in v2, so a v1 pairing on a tagged code from such a frame is
+      // a bug or tampering, never a fallback. Refused here, inside the authenticated msg3 (failWindow 'handshake').
+      if (conv.code?.r2 && conv.version !== 2 && appVerAtLeast(conv.info.app_ver, R2_FROM)) throw new LinkError('protocol', 'v1 pairing from a frame that reads R2');
+      conv.info.paired_v = conv.version ?? 1;
       // the device's words in the list both screens know (its app_ver came inside msg3, authenticated)
       conv.info.words_v = wordsVersion(this.appVer, conv.info.app_ver);
       conv.info.words = await fingerprintWords(rs, conv.info.words_v);
@@ -938,7 +987,17 @@ export class Hub {
       onMessage: (ch, m) => {
         if (m.t === 'hello') gotHello(m);
         else if (m.t === 'pair.ok') satOk.resolve(true);
-        else if (m.t === 'pair.decline') satOk.resolve(false);
+        else if (m.t === 'pair.decline') {
+          satOk.resolve(false);
+          // «Cancelar» on the other screen ends the window at once and as such, at whatever step the Central is: its
+          // channel closes right after, and that close must not be what ends it («Se ha cortado la conexión»). While
+          // the owner is asked to allow a device by code (FR-054d) it is device-cancelled, counted as refuse() is:
+          // whoever typed the code got as far as asking.
+          if (this.win === w && !w.done) {
+            clearTimeout(w.allowTimer);
+            this.failWindow(w.state === 'allow' ? 'device-cancelled' : 'profile-declined').catch(() => {});
+          }
+        }
         else if (m.t === 'ping') channel.send('ctl', { t: 'pong', n: m.n }).catch(() => {});
       },
       onClose: (code) => {
@@ -976,9 +1035,55 @@ export class Hub {
     w.info = conv.info;
     w.conv = conv;
     w.where = where;
-    // A typed code (FR-054) was shown only on this screen, after the owner's passkey: no 6 digits to type back.
-    if (w.by === 'code') return this.finishApprove(w);
-    this.emit({ type: 'await-sas', kind: w.kind, where, device: { name: conv.info.name, platform: conv.info.platform, words: conv.info.words, installed: conv.info.installed }, near: { near: 'en tu wifi', unverified: 'red sin comprobar', far: 'fuera de tu wifi' }[where] });
+    // A device by typed code waits for the owner to compare its words (FR-054d). A computer by typed code sends its
+    // 6 digits back too, as by camera (owner, 2026-12-19: «la vinculación debe de pedir un código en contra cuando se
+    // añade un nodo»): the code bound the ends one way, the 6 digits and the passkey bind them the other.
+    if (w.by === 'code' && w.kind !== 'node') return this.awaitAllow(w);
+    this.emit({ type: 'await-sas', kind: w.kind, where, device: this.deviceView(conv.info), near: NEAR_TEXT[where] });
+  }
+
+  deviceView(info) {
+    return { name: info.name, platform: info.platform, words: info.words, installed: info.installed };
+  }
+
+  /**
+   * FR-054d, a device by typed code: the device says «Vincular» first (`pair.ok`), and only then does the Central show
+   * «"<aparato>" quiere vincularse» with the device's 5 words for the owner to compare with its screen. Someone who saw
+   * the code and typed it first would land in the owner's profile; this approval is what stops them. «Permitir» held
+   * down (allow()) adds it; a refusal (refuse()) or `ALLOW_MS` without one ends the window, and the device hears
+   * `pair.denied`. No second passkey: the window opened with one, and the threat here is the device, not the screen.
+   */
+  async awaitAllow(w) {
+    w.state = 'await-device';
+    this.emit({ type: 'window', state: 'await-device' });
+    const yes = await withTimeout(w.satOk, 120_000, 'timeout').catch(() => false);
+    if (this.win !== w || w.failed || w.state !== 'await-device') return;
+    if (!yes) return this.failWindow('profile-declined');
+    w.state = 'allow';
+    w.allowTimer = setTimeout(() => this.win === w && w.state === 'allow' && this.refuse('allow-timeout').catch(() => {}), this.allowMs ?? ALLOW_MS);
+    this.emit({ type: 'await-allow', kind: w.kind, where: w.where, device: this.deviceView(w.info), near: NEAR_TEXT[w.where] });
+  }
+
+  /** «Permitir», held down at the Central, for a device that typed a code (FR-054d). */
+  async allow() {
+    const w = this.win;
+    if (w.state !== 'allow') throw new LinkError('state', 'nothing to allow');
+    clearTimeout(w.allowTimer);
+    return this.finishApprove(w);
+  }
+
+  /**
+   * The owner said no to a device that typed a code, or let it wait too long (`allow-timeout`): the device hears why,
+   * and it counts towards today's cooldown, as a wrong 6 digits does: whoever typed the code got as far as asking.
+   */
+  async refuse(why = 'refused') {
+    const w = this.win;
+    if (w.state !== 'allow') throw new LinkError('state', 'nothing to refuse');
+    clearTimeout(w.allowTimer);
+    await w.channel.send('ctl', { t: 'pair.denied', code: why }).catch(() => {});
+    // failWindow shuts the channel; shutting it here first would end the window as a cut connection instead
+    await this.failWindow(why);
+    return { ok: false, code: why };
   }
 
   /**
@@ -987,12 +1092,12 @@ export class Hub {
    */
   async approve(typed, { uv = false } = {}) {
     const w = this.win;
+    if (w.by === 'code' && w.kind !== 'node') throw new LinkError('state', 'a device by code is allowed with its words');
     if (w.state !== 'sas') throw new LinkError('state', 'nothing to approve');
     if (this.owner && !uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
-    if (w.by === 'code') throw new LinkError('state', 'a typed code needs no approval');
     if (!sasMatches(typed, w.sas)) {
       await w.channel.send('ctl', { t: 'pair.denied', code: 'sas-mismatch' }).catch(() => {});
-      w.channel.shut('sas-mismatch');
+      // failWindow shuts the channel; shutting it first ended the window as a cut connection («Se ha cortado»)
       await this.failWindow('sas-mismatch');
       return { ok: false, code: 'sas-mismatch' };
     }
@@ -1001,8 +1106,10 @@ export class Hub {
 
   /** The device (or computer) says yes, then it is stored: after the typed 6 digits, or at once for a typed code. */
   async finishApprove(w) {
+    // after «Permitir» for a device by code the device has already said yes: no «waiting for the device» on screen
+    const allowed = w.state === 'allow';
     w.state = 'await-device';
-    this.emit({ type: 'window', state: 'await-device' });
+    if (!allowed) this.emit({ type: 'window', state: 'await-device' });
     const yes = await withTimeout(w.satOk, 120_000, 'timeout').catch(() => false);
     if (!yes) {
       await this.failWindow('profile-declined');
@@ -1034,6 +1141,8 @@ export class Hub {
       last_seen: now,
       profile_id: b64url(this.hubId.slice(0, 16)),
       caps_reported: { installed: info.installed },
+      // the frame's version at its latest session: which ways in this device can answer (spec local-profiles FR-130)
+      app_ver: typeof info.app_ver === 'string' ? info.app_ver.slice(0, 32) : '',
       tools_auto: false,
       local: false,
       // A re-pairing never takes a device back (review of dd10b0b): the same device_id is the same static key, so it
@@ -1312,6 +1421,7 @@ export class Hub {
     if (d.local && !appVerAtLeast(appVer, LOCAL_FROM)) return channel.shut('protocol');
     sess = this.adoptSession(devId, channel, peer, gen, false);
     sess.appVer = appVer; // which words this frame knows (spec 001 FR-019)
+    d.app_ver = typeof appVer === 'string' ? appVer.slice(0, 32) : ''; // saved below; the latest, so a pin moved back counts
     await this.refreshWords(d, appVer);
     this.seen(d); // by day: the time of a connection is that person's use
     // A device in use never runs out (owner's decision, 2026-11-29; SECURITY.md §13): each session moves its end to
@@ -1326,7 +1436,7 @@ export class Hub {
       await this.log('proto-lock', { device: devId, min_version: version });
       await this.resubscribe();
     }
-    for (const [ch, x] of early) this.onSessionMessage(sess, ch, x);
+    for (const [ch, x] of early) endsWithSession(this.onSessionMessage(sess, ch, x));
     const started = await ratchet.beginRatchet(rec, out.x);
     out.x.fill(0);
     await this.keys.put(key, started.rec);
@@ -1334,7 +1444,9 @@ export class Hub {
     if ((d.min_version ?? 1) < 2) await channel.send('ctl', { t: 'rv.ids', ...(await this.rvIdsFor(d)) });
     await this.offerV2(d, channel, appVer);
     // a local device hears the Central's caps only once someone sits (spec local-profiles FR-020)
-    if (!d.local) await channel.send('ctl', { t: 'caps', caps: await this.caps(appVer) });
+    if (!d.local) await channel.send('ctl', { t: 'caps', caps: this.intro.withScope(sess, await this.caps(appVer)) });
+    // an ask by phone opened in the last minute reaches this person's device as soon as it connects (FR-132)
+    if (!d.local) await this.local.deviceUp(sess);
     await this.log('session', { device: devId, gen });
   }
 
@@ -1384,7 +1496,7 @@ export class Hub {
     if (locked) n.min_version = version;
     await this.nodes.save();
     if (locked) await this.resubscribe();
-    for (const [ch, x] of early) this.onNodeMessage(sess, ch, x);
+    for (const [ch, x] of early) endsWithSession(this.onNodeMessage(sess, ch, x));
     const started = await ratchet.beginRatchet(rec, out.x);
     out.x.fill(0);
     await this.keys.put(key, started.rec);
@@ -1546,6 +1658,9 @@ export class Hub {
           return this.local.here(sess);
         case 'who.leave':
           return this.local.leave(sess);
+        // spec local-profiles FR-133: a person's own device answers an ask by phone (ROLE_WORDS.device only)
+        case 'seat.answer':
+          return this.local.answer(sess, m);
         case 'bye':
           return sess.channel.shut('bye');
         default:
@@ -1561,6 +1676,8 @@ export class Hub {
       if (m.t === 'task.in') return this.taskIn(sess, m);
       if (m.t === 'task.cancel') return sess.jobs.get(m.tid)?.cancel(Object.assign(new Error('aborted'), { code: 'aborted' }));
       if (m.t === 'who.ticket') return sess.channel.send('rpc', { t: 'who.ticketed', cid: m.cid, ...this.local.issue(sess) }).catch(() => {});
+      // spec 001 FR-055: device words only (a local seat's channel refuses them), and never a cut
+      if (m.t === 'auth.ask' || m.t === 'node.introduce') return this.intro.onRpc(sess, m);
     }
   }
 
@@ -1784,7 +1901,8 @@ export class Hub {
     const caps = this.compute ? await this.compute.caps().catch(() => []) : [];
     const model = caps.find((x) => x.key === m.model && x.loaded && x.shared !== false);
     // a node that lends this model, serves this profile and is free (never for a child: spec 001 FR-022)
-    const toNode = this.nodes.route({ kind: 'text', model: m.model, profile: prof.profile_id, profileKind: prof.kind, priority: 1, centralLoaded: !!model, centralQueue: this.centralQueue() });
+    const want = { kind: 'text', model: m.model, profile: prof.profile_id, profileKind: prof.kind, priority: 1, centralLoaded: !!model };
+    const toNode = this.nodes.route({ ...want, centralQueue: this.centralQueue() });
     const lent = toNode ? this.nodes.model(toNode, m.model) : null;
     if (!model && !lent) return err('model-missing', 'Este modelo no está cargado en tu Central.');
     const system = kids ? kids.system : m.system;
@@ -1834,9 +1952,13 @@ export class Hub {
           onPrefill,
         })),
     });
+    // Where it runs is decided again here, in the same step that places the job: the awaits above (the ack) let other
+    // requests in, and two turns that arrive together must not both find the Central idle and queue there while a node
+    // waits (SC-004). Without the model here, the node chosen above is the only place it can run.
+    const placed = model ? this.nodes.route({ ...want, centralQueue: this.centralQueue() }) : toNode;
     // on a node: its tokens are relayed as they come, its time is not this device's engine time (charged in tokens)
-    handle = toNode
-      ? this.viaNode('text', (signal) => this.nodes.runText(toNode, { model: m.model, system, history, maxTokens, ifFull: m.ifFull ?? 'trim', reason: m.sampling.reason }, { signal, onTok: deliver, onPrefill }), model ? central : null)
+    handle = placed
+      ? this.viaNode('text', (signal) => this.nodes.runText(placed, { model: m.model, system, history, maxTokens, ifFull: m.ifFull ?? 'trim', reason: m.sampling.reason }, { signal, onTok: deliver, onPrefill }), model ? central : null)
       : central();
     sess.jobs.set(job, handle);
     this.emit({ type: 'remote-turn', device: d.name, state: 'start' });
@@ -1872,7 +1994,8 @@ export class Hub {
 
   /** Remote work queued or running on the Central's own engine: what a node is compared with (spec 001 FR-022). */
   centralQueue() {
-    return this.scheduler.queued() + (this.scheduler.running && this.scheduler.running.priority > 0 ? 1 : 0);
+    // a skill's job (P3) is not in the way: it gives way at once (proto/scheduler.js)
+    return this.scheduler.queued() + (this.scheduler.running && this.scheduler.running.priority > 0 && this.scheduler.running.priority < 3 ? 1 : 0);
   }
 
   /**
@@ -1922,7 +2045,7 @@ export class Hub {
     const fp = { 1: caps.hub.fp, 2: (await fingerprintWords(this.me.static.publicKey, 2)).join(' · ') };
     for (const s of this.sessions.values()) {
       if (s.state !== 'committed' || (this.devices.get(s.device_id)?.local && !this.profileOf(s))) continue; // unseated: nothing yet
-      s.channel.send('ctl', { t: 'caps', caps: { ...caps, hub: { ...caps.hub, fp: fp[wordsVersion(this.appVer, s.appVer)] } } }).catch(() => {});
+      s.channel.send('ctl', { t: 'caps', caps: this.intro.withScope(s, { ...caps, hub: { ...caps.hub, fp: fp[wordsVersion(this.appVer, s.appVer)] } }) }).catch(() => {});
     }
   }
 
@@ -2027,6 +2150,7 @@ export class Hub {
     const from = d.profile_id;
     if (from === profileId) return;
     d.profile_id = profileId;
+    delete d.mine; // «Es mío» is the owner's word about a device of theirs (spec 001 FR-055): a move ends it
     // Every profile may ask for pictures (a child's policy still decides); a move gives the scopes of a fresh pairing.
     d.scopes = { 'compute.llm': true, 'compute.media': true };
     if (target.kind === 'child') d.tools_auto = false;

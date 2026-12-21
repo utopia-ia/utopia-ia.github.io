@@ -2,14 +2,14 @@
   "schema": "elffuss-link/product-frame@1",
   "base": "/link",
   "page": "/link/frame.html",
-  "inline": "'sha256-WehQjYLAz9Ysmg1azAjcIzKJYfMBGPRhJ6KXPLyScRA='",
+  "inline": "'sha256-5cFdRy+l1rjom+Xl/sUc/eS+UPgU+GlO9/sdJLPP5aA='",
   "csp": [
     "default-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
     "object-src 'none'",
     "require-trusted-types-for 'script'",
-    "script-src 'self' 'sha256-WehQjYLAz9Ysmg1azAjcIzKJYfMBGPRhJ6KXPLyScRA='",
+    "script-src 'self' 'sha256-5cFdRy+l1rjom+Xl/sUc/eS+UPgU+GlO9/sdJLPP5aA='",
     "style-src 'self'",
     "font-src 'self'",
     "img-src 'self' blob: data:",
@@ -22,6 +22,7 @@
   ],
   "headers": {
     "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
     "Permissions-Policy": "accelerometer=(), autoplay=(), bluetooth=(), camera=(self), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(self), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()",
     "Integrity-Policy-Report-Only": "blocked-destinations=(script)"
   }

@@ -11,6 +11,7 @@ import { MemoryKeyStore, checkSupport, openIdbKeyStore } from './lib/core/keys.j
 import { PolicyStore } from './lib/core/policy-verify.js';
 import { ExitLock } from './lib/core/kids-exit.js';
 import { b64urlDecode, userText } from './lib/core/bytes.js';
+import { foldDigits } from './lib/core/paircode.js';
 import { Satellite } from './lib/proto/sat.js';
 import { SUITE } from './lib/proto/common.js';
 import { MAX_PHOTO, PHOTO_STYLES, PHOTO_TASKS, VIDEO_MOVES } from './lib/proto/schemas.js';
@@ -101,6 +102,12 @@ postKids();
     // by mistake or by someone at the computer, must never unlock a child's device.
     if (ev.type === 'policy-changed') kidsRefresh();
     if (ev.type === 'profile-offer') showOffer(ev);
+    // spec local-profiles FR-132, FR-133: someone at the Central's computer asks to enter as this device's person
+    if (ev.type === 'seat-ask') showSeatAsk(ev);
+    if (ev.type === 'seat-done' && state.seatAsk?.ask === ev.ask) {
+      state.seatAsk = null;
+      if (state.view === 'seat') close();
+    }
     if (ev.type === 'who') onWho(ev);
     if (ev.type === 'status' && sat?.rec?.local) localStatus();
   },
@@ -406,6 +413,46 @@ function showOffer(ev) {
   );
 }
 
+/**
+ * Entering the Central's computer with this phone (FR-132, FR-133): the two digits the computer shows, typed here, or
+ * «No soy yo». The code is never sent here: typing it proves the person looks at that screen (a blind tap gets in
+ * one time in ninety, and counts as a failed try). The question goes when the ask ends anywhere (seat-done).
+ */
+function showSeatAsk(ev) {
+  state.seatAsk = ev;
+  state.view = 'seat';
+  post({ t: 'attention', why: 'seat' });
+  const input = el('input', { id: 'seat-code', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '2', autocomplete: 'off', 'aria-label': 'Las dos cifras del ordenador' });
+  const yes = el('button', { class: 'btn primary', type: 'button', id: 'seat-yes', text: 'Entrar', disabled: true });
+  const note = el('p', { class: 'muted small', id: 'seat-note', role: 'status' });
+  const answer = async (code, e) => {
+    if (!e.isTrusted || state.seatAsk !== ev) return;
+    state.seatAsk = null;
+    try {
+      await sat.answerSeat(ev.ask, code);
+    } catch {
+      /* the ask is gone: nothing changes */
+    }
+    close();
+  };
+  input.addEventListener('input', () => {
+    input.value = input.value.replace(/\D/g, '').slice(0, 2);
+    yes.disabled = input.value.length !== 2;
+  });
+  yes.addEventListener('click', (e) => answer(input.value, e));
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && input.value.length === 2 && answer(input.value, e));
+  frame(
+    el('h2', { text: '¿Entrar en el ordenador de la Central?' }),
+    el('p', { text: 'Escribe las dos cifras que se ven en esa pantalla.' }),
+    el('div', { class: 'field seat-field' }, input),
+    el('p', { class: 'muted small', text: `Lo pide: ${ev.computer}` }),
+    note,
+    el('p', { class: 'muted small', text: 'Si no estás tú delante de ese ordenador, pulsa «No soy yo».' }),
+    el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', id: 'seat-no', text: 'No soy yo', onclick: (e) => answer(null, e) }), yes),
+  );
+  input.focus({ preventScroll: true });
+}
+
 // ------------------------------------------------------------------ the visible view: scanner, pairing, «Usar esta Central»
 
 function close() {
@@ -420,6 +467,7 @@ function frame(...kids) {
 function render() {
   if (state.view === 'hidden') return root.replaceChildren();
   if (state.view === 'offer' && state.offer) return showOffer(state.offer);
+  if (state.view === 'seat' && state.seatAsk) return showSeatAsk(state.seatAsk);
   if (state.view === 'salir') return renderExit();
   if (sat.rec?.local && state.view === 'who') return; // the local page draws itself
   if (sat.rec) return renderPanel();
@@ -468,20 +516,82 @@ function back() {
   render();
 }
 
+/**
+ * The two ways in (spec 001 FR-054d): the QR, or the 8 digits typed from the Central's screen. A computer seldom has a
+ * camera, so there the code comes first and the QR is the second way; on a phone or a tablet, the other way round.
+ */
 function renderScanStart(error) {
   const name = el('input', { id: 'dev-name', type: 'text', maxlength: '40', value: sat.device.name, 'aria-label': 'Nombre de este aparato' });
+  const named = (go) => (e) => {
+    if (!e.isTrusted) return; // a real tap inside this frame (§5.3)
+    sat.device.name = name.value.trim() || DEFAULT_NAME;
+    go();
+  };
+  const scanText = 'Escanear código de la Central';
+  const codeText = 'Escribir el código de la Central';
+  const first = COMPUTER
+    ? el('button', { class: 'btn primary', type: 'button', id: 'code-btn', text: codeText, onclick: named(() => renderCodeEntry()) })
+    : el('button', { class: 'btn primary', type: 'button', id: 'scan-btn', text: scanText, onclick: named(startScan) });
+  const second = COMPUTER
+    ? el('p', { class: 'muted small' }, '¿Este ordenador tiene cámara? ', el('button', { class: 'link-btn', type: 'button', id: 'scan-btn', text: 'Escanea el código QR de la Central', onclick: named(startScan) }))
+    : el('p', { class: 'muted small' }, '¿Sin cámara? ', el('button', { class: 'link-btn', type: 'button', id: 'code-btn', text: codeText, onclick: named(() => renderCodeEntry()) }));
   frame(
     el('h2', { text: 'Vincular con tu Central' }),
     el('label', { for: 'dev-name', text: 'Nombre de este aparato' }), name,
     error ? el('p', { class: 'error', id: 'scan-error', role: 'alert', text: error }) : null,
-    el('div', { class: 'row' },
-      el('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: back }),
-      el('button', { class: 'btn primary', type: 'button', id: 'scan-btn', text: 'Escanear código de la Central', onclick: (e) => {
-        if (!e.isTrusted) return; // a real tap inside this frame (§5.3)
-        sat.device.name = name.value.trim() || DEFAULT_NAME;
-        startScan();
-      } })),
+    el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: back }), first),
+    second,
   );
+}
+
+/**
+ * FR-054d: the 8 digits the Central shows after «¿Sin cámara? Usa un código». A wrong one is one try: the Central then
+ * shows another, which is the one to type. Shown as on the Central's screen, «4821 9037», whatever is typed between.
+ */
+function renderCodeEntry(error) {
+  const code = el('input', {
+    type: 'text', id: 'pair-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '9', placeholder: '0000 0000',
+    spellcheck: 'false', class: 'code-input', 'aria-describedby': error ? 'code-error' : null,
+  });
+  const go = el('button', { class: 'btn primary', type: 'submit', id: 'code-go', disabled: true, text: 'Conectar' });
+  code.addEventListener('input', () => {
+    const d = foldDigits(code.value).replace(/[^0-9]/g, '').slice(0, 8);
+    const v = d.length > 4 ? `${d.slice(0, 4)} ${d.slice(4)}` : d;
+    if (v !== code.value) code.value = v;
+    go.disabled = d.length !== 8;
+  });
+  const form = el('form', { class: 'code-form', id: 'code-form' },
+    el('label', { for: 'pair-code', text: 'Código de tu Central' }),
+    el('div', { class: 'row start' }, code, go));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!e.isTrusted || go.disabled) return; // a real press inside this frame (§5.3)
+    pairWithCode(code.value);
+  });
+  frame(
+    el('h2', { text: 'Escribe el código de tu Central' }),
+    el('ol', { class: 'steps' },
+      el('li', {}, 'En tu Central, pulsa ', el('b', { text: '«Vincular un móvil»' }), ' y luego ', el('b', { text: '«¿Sin cámara? Usa un código»' }), '.'),
+      el('li', { text: 'Escribe aquí los 8 números que te enseña.' })),
+    form,
+    error ? el('p', { class: 'error', id: 'code-error', role: 'alert', text: error }) : null,
+    el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Volver', onclick: () => renderScanStart() })),
+  );
+  code.focus();
+}
+
+async function pairWithCode(typed) {
+  state.busy = true;
+  frame(el('p', { class: 'wait', id: 'pair-wait', role: 'status', text: 'Conectando con tu Central…' }));
+  try {
+    await sat.pairByCode(typed, { onSas: showSas });
+  } catch (e) {
+    state.busy = false;
+    // a wrong code, or one no longer open: type the one the Central shows now; any other end goes back to the start
+    if (e?.code === 'code-wrong' || e?.code === 'code-unknown' || e?.code === 'code-format') return renderCodeEntry(userText(e, 'No se ha podido vincular.'));
+    return renderScanStart(userText(e, 'No se ha podido vincular.'));
+  }
+  askUseHub(true);
 }
 
 async function startScan() {
@@ -524,7 +634,8 @@ async function pairWith(text) {
   askUseHub(true);
 }
 
-function showSas({ sas, hubName, hubWords }) {
+function showSas({ sas, hubName, hubWords, byCode, ownWords }) {
+  if (byCode) return showCodeConsent({ hubName, hubWords, ownWords });
   const code = `${sas.slice(0, 3)} ${sas.slice(3)}`;
   const go = el('button', { class: 'btn primary', type: 'button', id: 'sas-ok', text: 'Vincular', disabled: true });
   setTimeout(() => (go.disabled = false), 1000); // DoubleClickjacking (§5.6)
@@ -538,6 +649,33 @@ function showSas({ sas, hubName, hubWords }) {
     el('p', { class: 'muted', text: 'Escribe este código en la Central:' }),
     el('p', { class: 'sas', id: 'sas', text: code }),
     el('p', {}, 'Solo vincula tu propia Central. Quien lo controle verá lo que escribas cuando lo uses. Vas a vincular ', el('b', { text: `"${hubName}"` }), ' (huella: ', el('span', { class: 'fp', text: hubWords.join(' · ') }), '). Después decidirás si lo usas.'),
+    el('p', { class: 'muted small', text: `Este aparato quedará en el perfil principal de la Central "${hubName}".` }),
+    el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: () => sat.declineSas() }), go),
+  );
+}
+
+/**
+ * FR-054d, after the typed code: the same consent as with the QR, without 6 digits to type back (the code already
+ * bound both ends). Then the Central asks its owner, showing this device's words; this screen shows the same ones.
+ */
+function showCodeConsent({ hubName, hubWords, ownWords }) {
+  const go = el('button', { class: 'btn primary', type: 'button', id: 'sas-ok', text: 'Vincular', disabled: true });
+  setTimeout(() => (go.disabled = false), 1000); // DoubleClickjacking (§5.6)
+  go.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    go.disabled = true;
+    sat.confirmSas();
+    frame(
+      el('h2', { text: 'Tu Central tiene que permitirlo' }),
+      el('p', { text: 'Comprueba que en ella salen estas palabras:' }),
+      el('p', { class: 'fp big-fp', id: 'own-words', text: (ownWords ?? []).join(' · ') }),
+      el('p', { class: 'wait', id: 'await-hub', role: 'status', text: 'Esperando a que mantengan pulsado «Permitir» en la Central…' }),
+      el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', id: 'await-cancel', text: 'Cancelar', onclick: () => sat.cancelPairing?.() })),
+    );
+  });
+  frame(
+    el('h2', { text: 'Vincular con tu Central' }),
+    el('p', {}, 'Solo vincula tu propia Central. Quien lo controle verá lo que escribas cuando lo uses. Vas a vincular ', el('b', { text: `"${hubName}"` }), ' (huella: ', el('span', { class: 'fp', id: 'hub-words', text: hubWords.join(' · ') }), '). Después decidirás si lo usas.'),
     el('p', { class: 'muted small', text: `Este aparato quedará en el perfil principal de la Central "${hubName}".` }),
     el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: () => sat.declineSas() }), go),
   );

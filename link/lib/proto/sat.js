@@ -75,6 +75,7 @@ export class Satellite {
     s.pending = new Map(); // cid -> call
     s.jobs = new Map(); // job or tid -> call
     s.offers = new Map(); // profile offers received in this session: offer id -> {name, kind}
+    s.seatAsks = new Map(); // asks to enter the Central's computer (spec local-profiles FR-132): ask id -> {computer, exp}
     s.fails = 0;
     s.okPings = 0;
     s.rec = (await s.store.get('hub')) ?? null;
@@ -164,17 +165,21 @@ export class Satellite {
   }
 
   /**
-   * A computer without a camera (spec 001 FR-054, contracts/node.md §By code): the 8 digits typed from the Central's
-   * screen. CPace on the nameplate's mailbox id gives the psk; the Central's answer gives its fingerprint and the
-   * window's end, which the handshake's prologue then binds. Only a node; a phone keeps its camera.
+   * Without a camera (spec 001 FR-054, FR-054d; contracts/node.md §By code, §By code, for a device): the 8 digits typed
+   * from the Central's screen. CPace on the nameplate's mailbox id gives the psk; the Central's answer gives its
+   * fingerprint and the window's end, which the handshake's prologue then binds. A node, or a device (the installed
+   * app; the frame shows the entry only there), each with its own labels: a node's code never opens a device window.
+   * A device then consents with the Central's name and words, and waits for the owner's «Permitir» at the Central,
+   * showing its own words (`ui.onSas` gets `ownWords`); a node goes straight on, as before.
    */
   async pairByCode(typed, ui = {}) {
-    if (this.role !== 'node') throw new LinkError('range', 'pairing by code is for a computer');
+    if (this.role !== 'node' && this.role !== 'device') throw new LinkError('range', 'pairing by code is for a node or a device');
+    const kind = this.role === 'node' ? 'node' : 'device';
     const c = parseCode(typed);
     if (!c.ok) throw new LinkError('code-format', 'Escribe los 8 números que salen en tu Central.');
-    const { id } = await codeMailbox('node', c.nameplate);
+    const { id } = await codeMailbox(kind, c.nameplate);
     const sid = randomBytes(16);
-    const st = cpaceStart({ prs: codePrs(c.password), ci: codeCi('node', c.nameplate), sid });
+    const st = cpaceStart({ prs: codePrs(c.password), ci: codeCi(kind, c.nameplate), sid });
     await this.rvOpen();
     const conv = this.rv.conversation(id);
     this.setStatus('pairing');
@@ -192,7 +197,7 @@ export class Satellite {
       }
       if (!b || b.t !== 'code.b' || typeof b.Y !== 'string' || typeof b.hfp !== 'string' || !Number.isSafeInteger(b.exp)) throw new LinkError('protocol', 'La Central no responde.');
       const isk = cpaceFinish(st, b64urlDecode(b.Y, 32), { initiator: true });
-      psk = await codePsk('node', isk);
+      psk = await codePsk(kind, isk);
       q = { sid: id, hfp: b64urlDecode(b.hfp, 16), exp: b.exp };
     } catch (e) {
       conv.close();
@@ -206,7 +211,12 @@ export class Satellite {
   async pairOn(conv, q, psk, ui) {
     const local = !!ui.local; // the Central's own computer (spec local-profiles): pairLocal() only
     const dev = await this.ensureStatic();
-    const hs = await pairingInitiator({ qr: q, psk, deviceStatic: dev, suite: this.suite });
+    // R2 (SECURITY.md §15.9): a QR whose psk carries the tag comes from a Central that pairs in v2, and then this frame
+    // pairs ONLY in XXpsk0+hfs: no v1 on silence, which would hand a recording adversary the classical session back.
+    // Typed codes and the local seat stay v1 (their codes never carry the tag on purpose).
+    const version = q.r2 && !local && !ui.byCode ? 2 : 1;
+    this.pairVersion = version;
+    const hs = await pairingInitiator({ qr: q, psk, deviceStatic: dev, suite: this.suite, version });
     let peer = null;
     try {
       conv.send(await hs.writeMessage(enc({}), { padTo: RV_FRAME }));
@@ -268,9 +278,27 @@ export class Satellite {
       const near = verdict(sel);
       await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near, app_ver: this.appVer, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
       this.setStatus('sas');
-      if (!local) ui.onSas?.({ sas: out.sas, hubName, hubWords: words, byCode: !!ui.byCode });
-      // No 6 digits typed back at the Central: the local channel's code (spec local-profiles), or a typed code (FR-054).
-      if (local || ui.byCode) confirm(true);
+      // A device by code (FR-054d): the owner compares this device's words at the Central before «Permitir», so the
+      // device shows them while it waits; the Central computes them from our static key with the same list (hub.js).
+      const deviceByCode = !!ui.byCode && this.role !== 'node' && !local;
+      const ownWords = deviceByCode ? await fingerprintWords(dev.publicKey, wordsVersion(this.appVer, hubVer)) : null;
+      if (!local) ui.onSas?.({ sas: out.sas, hubName, hubWords: words, byCode: !!ui.byCode, ...(deviceByCode ? { ownWords } : {}) });
+      // Confirmed here by itself: the local channel's code (spec local-profiles), and a node by typed code (FR-054),
+      // whose person already typed the Central's code; the Central still asks its owner for this node's 6 digits and the
+      // passkey (owner, 2026-12-19). A device by code says «Vincular» itself (FR-054d), and the Central allows it by its words.
+      if (local || (ui.byCode && !deviceByCode)) confirm(true);
+      // «Cancelar» while waiting for the Central's «Permitir» (a device by code): tells the Central with the word it
+      // already knows from the consent's «Cancelar», so it says the device cancelled rather than that the connection
+      // broke. The Central then ends the window and shuts the channel; this side waits for that (3 s at most) instead of
+      // shutting first: its words are opened one by one, and a close that overtook this one read as a cut connection.
+      let cancelled = false;
+      this.cancelPairing = () => {
+        if (cancelled) return;
+        cancelled = true;
+        channel.send('ctl', { t: 'pair.decline' }).catch(() => {});
+        const t = setTimeout(() => waits.approved.resolve({ t: 'pair.denied', code: 'cancelled' }), 3000);
+        t?.unref?.();
+      };
       const raced = await Promise.race([confirmed, waits.approved.promise.then((m) => ({ early: m }))]);
       if (raced?.early) throw new LinkError(raced.early.code ?? 'denied', deniedText(raced.early.code));
       if (!raced) {
@@ -280,8 +308,17 @@ export class Satellite {
       }
       await channel.send('ctl', { t: 'pair.ok' });
       this.setStatus('await-hub');
-      const ap = await withTimeout(waits.approved.promise, 150_000);
-      if (ap.t !== approvedWord) throw new LinkError(ap.code, deniedText(ap.code));
+      const ap = await withTimeout(waits.approved.promise, 150_000).catch((e) => {
+        if (deviceByCode) return { t: 'pair.denied', code: 'timeout' };
+        throw e;
+      });
+      if (ap.t !== approvedWord) {
+        // «Cancelar» here: however the Central ended it (its close, or nothing within 3 s), it was this side's no
+        if (cancelled) throw new LinkError('cancelled', deniedText('cancelled'));
+        // a device by code: whatever the reason (refused, the window closed, two minutes gone), the owner did not allow it
+        const notAllowed = deviceByCode && ap.code !== 'cancelled';
+        throw new LinkError(notAllowed ? 'not-allowed' : ap.code, notAllowed ? 'La Central no lo ha permitido.' : deniedText(ap.code));
+      }
       const now = this.now();
       const hubId = b64url(await sha256(hubPub));
       // Pairing again with the same Central never takes this device back to v1 (review of dd10b0b): keep the lock
@@ -445,7 +482,15 @@ export class Satellite {
     const sess = { channel, peer, x, lastPing: this.now(), state: 'committed' };
     this.session = sess;
     this.okPings = 0;
-    this.sessionHandler = (ch, m) => this.onMessage(sess, ch, m);
+    // A session closed while a word was being handled (its answer, as ratchet.ack, finds the channel shut) is the end of
+    // that session, already handled by onClose: not an error left unhandled. Anything else stays an error.
+    this.sessionHandler = (ch, m) => {
+      const r = this.onMessage(sess, ch, m);
+      r?.catch?.((e) => {
+        if (e?.code !== 'closed') throw e;
+      });
+      return r;
+    };
     this.sessionClose = (code) => this.onClose(sess, code);
     peer.onclose = () => channel.shut('transport');
     sess.watch = setInterval(() => {
@@ -465,6 +510,7 @@ export class Satellite {
     this.pending.clear();
     this.jobs.clear();
     this.offers.clear();
+    this.seatAsks.clear(); // an ask belongs to the session it came in
     if (this.seat) {
       this.seat = null;
       this.onEvent({ type: 'who', state: 'out', why: 'gone' });
@@ -523,6 +569,13 @@ export class Satellite {
           // §21.2: the frame shows whose this device would be; only the holder's tap answers (answerOffer).
           this.offers.set(m.offer, m.profile);
           return this.onEvent({ type: 'profile-offer', offer: m.offer, profile: { name: m.profile.name, kind: m.profile.kind } });
+        // spec local-profiles FR-132, FR-133: someone at the Central's computer asks to enter as this device's person
+        case 'seat.ask':
+          this.seatAsks.set(m.ask, { computer: m.computer, exp: m.exp });
+          return this.onEvent({ type: 'seat-ask', ask: m.ask, computer: m.computer, exp: m.exp });
+        case 'seat.done':
+          this.seatAsks.delete(m.ask);
+          return this.onEvent({ type: 'seat-done', ask: m.ask });
         case 'policy.changed':
           return this.onEvent({ type: 'policy-changed' });
         // spec local-profiles: someone sat at the shared computer, or their seat ended
@@ -689,6 +742,19 @@ export class Satellite {
   }
 
   /**
+   * The answer to an ask to enter the Central's computer (spec local-profiles FR-133): the two digits the computer
+   * shows, or null for «No soy yo». Only asks this session received, each answered once.
+   */
+  async answerSeat(ask, code) {
+    const sess = this.session;
+    if (!this.seatAsks.has(ask)) throw new LinkError('not-found', 'Esa petición ya no está.');
+    if (code !== null && !/^\d{2}$/.test(String(code))) throw new LinkError('range', 'Escribe las dos cifras.');
+    this.seatAsks.delete(ask);
+    if (!sess) throw new LinkError('hub-gone', 'Tu Central no está conectada.');
+    await sess.channel.send('ctl', { t: 'seat.answer', ask, code: code === null ? null : String(code) });
+  }
+
+  /**
    * A picture made by the Central (§10.4 subset): `{task: 'text-to-image', prompt, tool?, seed?, quick?}` or, from a
    * photo, `{task: 'image-to-image', style, image: {mime, bytes}, tool?}` (a JPEG or PNG of at most 1024 px a side and
    * 2 MiB, read here from its header, sent in parts right after the request) →
@@ -849,6 +915,7 @@ function deniedText(code) {
       'not-near': 'Tu Central lleva una versión antigua que solo vincula en la misma wifi. Recarga la Central en el ordenador y vuelve a probar.',
       crowd: 'Alguien más ha escaneado el código. Por seguridad se ha cancelado.',
       'window-closed': 'La Central cerró la vinculación.',
+      cancelled: 'Vinculación cancelada.',
     }[code] ?? 'La Central no ha aprobado la vinculación.'
   );
 }

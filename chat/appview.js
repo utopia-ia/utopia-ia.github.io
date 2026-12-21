@@ -33,6 +33,10 @@
 // Central's rules, as the chat's own pictures do; a tool never reaches Link. What a tool makes is kept in the Gallery
 // ({ type: 'elffuss:keep' }). Only the tools that make pictures and videos (CENTRAL_HOSTS), only from their own frame
 // and origin, and everything checked here before it goes on.
+//
+// The page says which apps it offers now (start's `offered(host)`): on the Central's own computer some are not, in any
+// seat or in another person's (spec local-profiles FR-084, FR-086). An app not offered never opens here, whatever asks:
+// a link, #app=<name>, ?tool=<name> or another app's frame.
 import { mirror } from './mirror.js';
 
 const APPS = {
@@ -49,7 +53,7 @@ const CENTRAL_HOSTS = { 'image.elffuss.com': ['text-to-image'], 'video.elffuss.c
 const MOVES = ['dolly-in', 'orbit', 'swing', 'zoom-pan', 'vertigo'];
 const KEEP_MIME = { image: ['image/png', 'image/jpeg', 'image/webp'], video: ['video/mp4', 'video/webm'], audio: ['audio/wav', 'audio/mpeg', 'audio/ogg', 'audio/webm'] };
 const KEEP_MAX = 64 * 1024 * 1024;
-let host = { central: () => null, keep: null };
+let host = { central: () => null, keep: null, offered: () => true };
 const BY_KEY = Object.fromEntries(Object.entries(APPS).map(([host, a]) => [a.key, { ...a, host }]));
 // What the apps ask the browser for: the microphone and the screen's sound (Translator, Copilot), the camera, the
 // clipboard, full screen (a video), sound that starts on its own, keeping the screen on, and the share sheet (how a
@@ -73,7 +77,7 @@ let onShow = () => {};
 // Not on the public copy (mirror.js): there the apps may be blocked, and they open in their own tab on elffuss.com.
 // Not on an isolated page either (see above).
 const isolated = () => self.crossOriginIsolated === true;
-export const embeddable = (url) => !mirror && !isolated() && Object.hasOwn(APPS, url.host) && url.protocol === 'https:';
+export const embeddable = (url) => !mirror && !isolated() && Object.hasOwn(APPS, url.host) && url.protocol === 'https:' && host.offered(url.host);
 
 // The app's address at its start: the English page of a tool when the chat is in English.
 function home(app) {
@@ -282,7 +286,7 @@ export function open(href) {
 export function linked(loc = location) {
   const q = new URLSearchParams(loc.search);
   const k = q.get('tool') || q.get('app') || (loc.hash.match(/^#(?:app=)?(\w+)$/) || [])[1];
-  return k && Object.hasOwn(BY_KEY, k) ? k : null;
+  return k && Object.hasOwn(BY_KEY, k) && host.offered(BY_KEY[k].host) ? k : null;
 }
 
 // The chat's address that opens the app a link points to, or null when it does not open inside the chat (another
@@ -298,7 +302,7 @@ export function chatLink(href) {
 function fromHash() {
   if (mirror) { hide(); return; }
   const m = location.hash.match(/^#app=(\w+)$/);
-  if (m && BY_KEY[m[1]]) show(m[1], loaded.get(m[1])?.url || home(BY_KEY[m[1]]));
+  if (m && BY_KEY[m[1]] && host.offered(BY_KEY[m[1]].host)) show(m[1], loaded.get(m[1])?.url || home(BY_KEY[m[1]]));
   else hide();
 }
 
@@ -326,8 +330,9 @@ function onMessage(e) {
   if (!open(url.href)) window.open(url.href, '_blank', 'noopener');
 }
 
-export function start({ onChange, central, keep: keepIt } = {}) {
+export function start({ onChange, central, keep: keepIt, offered } = {}) {
   if (onChange) onShow = onChange;
+  if (offered) host.offered = offered;
   if (central) host.central = central;
   if (keepIt) host.keep = keepIt;
   addEventListener('popstate', fromHash);

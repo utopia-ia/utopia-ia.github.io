@@ -2,7 +2,7 @@
   "schema": "elffuss-home/link-pin@1",
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show), and frame/ is what its deploy/product-frame.mjs builds at that commit, served at /link/; node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "f82333ff940d644f370d9946545b1306c6604379",
+  "commit": "ee93f62fab7c6237438ad77d4e74de11fc6c1b7d",
   "files": [
     {
       "from": "client/link-client.js",
@@ -61,19 +61,23 @@
     "files": [
       {
         "to": "LINK-FRAME.json",
-        "sha256": "50aad7f69b9f6b416025138609b13f0fc98eade8e212f461a9a1fafb7704c36e"
+        "sha256": "87ba1ae8ba7a2aee1052e6039d8b317e3e339489edee339c40bfe3aa738d3524"
       },
       {
         "to": "frame.css",
-        "sha256": "c615f5e8ac2b433dddeeaa140b96570872a93b116fdad12c8e0a316e6dc4a835"
+        "sha256": "61425aab2a4c2b1873e48e99cb4bf5a9ce58b4b43a714fc4a94fbb6698110493"
       },
       {
         "to": "frame.html",
-        "sha256": "d80e840de8d9114d6a5eca7bbd74748f1e35caaef10e19e22ef7e8401622734d"
+        "sha256": "2f050003f8b5ec83db4503231bfc1c8e7e84899f102863a1ba857772d4ee3d93"
       },
       {
         "to": "frame.js",
-        "sha256": "205a7d39b88e5121fb6d4a12c1104eba0df7d6401e684a9332f4959000466026"
+        "sha256": "ae084b250bb60e89ada821332129eb411a5244c893b7405074f6781b914908b7"
+      },
+      {
+        "to": "lib/core/assertion.js",
+        "sha256": "53c6aad5e4496c8140e39047c22bc95606858077e3f68ad06f0084d6a3cffe24"
       },
       {
         "to": "lib/core/bytes.js",
@@ -92,8 +96,12 @@
         "sha256": "eef22a11e164644cce9c36e439e8c8b70401533a8b0066acf5562b44f5145ab2"
       },
       {
+        "to": "lib/core/hseal.js",
+        "sha256": "7b29862ecdf3606c15035147ed49feea7c6a66a8a6dd837c15319902efaa164c"
+      },
+      {
         "to": "lib/core/index.js",
-        "sha256": "1cc0a2aa712629df81a0300b23f872b8c00d339632ceb934460dd2a0f34b8142"
+        "sha256": "35b928792efee7568745021f6d3f9a7b5ad92ed6af8e7c7c68714616c6aa0b3e"
       },
       {
         "to": "lib/core/keys.js",
@@ -117,15 +125,15 @@
       },
       {
         "to": "lib/core/login.js",
-        "sha256": "6eaf68dd64fe5ae36548ba81bd17839fa251d63e3f405e8b142f0f106379f867"
+        "sha256": "be7aa1ac6f4151d8fe28019a22a8b3b049b7fdadf1da795e4be524334559dabb"
       },
       {
         "to": "lib/core/mlkem.js",
-        "sha256": "0d21856face0065dd3f1aed25d0ea9cd3e4b70094b0a56d8140adc938675f5a4"
+        "sha256": "d0a949645556c0893751986a225b416980ad0454e4e56fee81ff21cd3256bc88"
       },
       {
         "to": "lib/core/noise.js",
-        "sha256": "69b7af6d733b7059982105d8fac132b8831a37def15e665a576056e0f5458c9e"
+        "sha256": "a9126d3e1dddd87e69b246e5b7dba2eac7f9d2060f5db691d277910b8128e014"
       },
       {
         "to": "lib/core/oplog.js",
@@ -133,7 +141,31 @@
       },
       {
         "to": "lib/core/paircode.js",
-        "sha256": "164a64db9a46fcf8b5d5025359c152b51d869e15ecbcd5851caa2b58d8b2a880"
+        "sha256": "18f67b7ae886d303c467e32312437a04491ef238de4b4f047887963db027411f"
+      },
+      {
+        "to": "lib/core/person-common.js",
+        "sha256": "607e8f19fe04c12dfe2bb7f0ad437f10f21f2c60ebdb65e43cd07fe364cd777d"
+      },
+      {
+        "to": "lib/core/person-envelope.js",
+        "sha256": "2fc508a538b3839d2abb606693684f9e34f991fe06b77267b067589758f73409"
+      },
+      {
+        "to": "lib/core/person-sheet.js",
+        "sha256": "57c20254e7879ed3d4fcba6f90ac149d861f7be348e81548ab584ef920fdd4ef"
+      },
+      {
+        "to": "lib/core/person-store.js",
+        "sha256": "f4342518a0143b3a51ae94a477cae7f75c6d1cd01fcb893bccd8c89d0521fe9d"
+      },
+      {
+        "to": "lib/core/person-unlock.js",
+        "sha256": "05a5e81109cb117536450c7edded36885ba35255d7b16d0e98cc83cd628fdedb"
+      },
+      {
+        "to": "lib/core/person-vault.js",
+        "sha256": "cf985b1f3685affc59dbe69c34102c16156803aebf87017db8ca67f8da84a93c"
       },
       {
         "to": "lib/core/policy-verify.js",
@@ -149,11 +181,11 @@
       },
       {
         "to": "lib/core/profile-keys.js",
-        "sha256": "d9f670a2396da718da54f49528de51df448aa6acbb4896c3a704b53524794fad"
+        "sha256": "4db9a7634450c29112eb7503d4286483e5e0e579a38deba5dcd25b0c86a30032"
       },
       {
         "to": "lib/core/qr.js",
-        "sha256": "be6d15704605fc5821f66d00854269074e01f6c0a730b623d212ceda80c5bde1"
+        "sha256": "cfeb814710b3fb9538dc04f8e6e2464f83f88aee98733f8e0e4dfa16241dd2ad"
       },
       {
         "to": "lib/core/ratchet.js",
@@ -164,12 +196,16 @@
         "sha256": "bb27b64faa280160fa94e8ab9681332aaa39101a943359fc988bd879f1b7aa26"
       },
       {
+        "to": "lib/core/rvhome.js",
+        "sha256": "092abe62ff1afb97ec7ecdf2f38b069400a19144912bb163740b921ed8467f1d"
+      },
+      {
         "to": "lib/core/schedule.js",
         "sha256": "152f3f2122d25cf4d765a253734db645f1d32bebb034a28551f82ba5233e49bc"
       },
       {
         "to": "lib/core/seal.js",
-        "sha256": "02a7109e8163a9bace47a94ade8fd5e52cc41621f7c51d5c923ec1e8aa90cf1c"
+        "sha256": "ef6003bbc4eb6db5ed76aff26012c80e7ad86ee4b573cb0c26a56da6d531e432"
       },
       {
         "to": "lib/core/session.js",
@@ -177,11 +213,11 @@
       },
       {
         "to": "lib/proto/channel.js",
-        "sha256": "68980c9c3e32366704ef2129db552c992b6f716d76e277951302500852483506"
+        "sha256": "a83d7046bbe33648b0ecde944d0082280cca80d3aef7c10458d4b1b3da1f9c8f"
       },
       {
         "to": "lib/proto/common.js",
-        "sha256": "180f5b090caa9164cfe926839bd04cb3f718cd2e11fb4c03b132db8ff072a8d7"
+        "sha256": "3afa1f46e4f291a4bd21d80783733dda98403a9135563fc348a32ecbc902c587"
       },
       {
         "to": "lib/proto/gateway.js",
@@ -189,7 +225,11 @@
       },
       {
         "to": "lib/proto/hub.js",
-        "sha256": "68b41d37318a9bd79a0a62715faadbbe7c8ac5e83d4ada056fc5e3276b822e08"
+        "sha256": "30419b7d3c5d9fbe53bbb531e2fccf8219b9e344b56204c852c9fd0a33693943"
+      },
+      {
+        "to": "lib/proto/intro.js",
+        "sha256": "b3021829b4f0b8d0f77bb4ee0316aacd4094c724c01fec3f8ca4aabbbf6ccaad"
       },
       {
         "to": "lib/proto/kids-data/filter-es-dibujo.starter.txt",
@@ -217,7 +257,7 @@
       },
       {
         "to": "lib/proto/local.js",
-        "sha256": "a6c1e5f11913019fd99098df5dc9ffb35a26a89ac6cc9ac73bc2a28df0ee5c11"
+        "sha256": "479413ac54b7f7543136569e0edf7e708f36be794a3af5d12b4974324b2912f4"
       },
       {
         "to": "lib/proto/near.js",
@@ -225,7 +265,7 @@
       },
       {
         "to": "lib/proto/node.js",
-        "sha256": "6f43cea4ac842a5d6b63c27cf554706dd2c5887972e21f46c155a45422622ef1"
+        "sha256": "6cd5dafd60c4abd8988b4c5572b21ce1a2f943f17c4eab2fe8478bdaa75fa7f5"
       },
       {
         "to": "lib/proto/nodes.js",
@@ -237,15 +277,15 @@
       },
       {
         "to": "lib/proto/sat.js",
-        "sha256": "8ee49d25ed225adbb299828033615be816751720797a93f36350746d517d12b3"
+        "sha256": "1e1d8228b3e978835e872a19a8dbd01d4584678e211634c4765b5672d1187c83"
       },
       {
         "to": "lib/proto/scheduler.js",
-        "sha256": "4bbbfbde600bb6db0f1240a03a02581ea1ee530af35181b7f520268cda003901"
+        "sha256": "7e2f038a3edbdab9b8676bd5360118d26356d53a9e813a43eaa7eac96e6f550c"
       },
       {
         "to": "lib/proto/schemas.js",
-        "sha256": "292baa6b27749ac9c8a322ebb60f5e1a6c9f96a46ce48b99c698233398089604"
+        "sha256": "9d11a0d2ceafb1320de49bf7ac562af87d82d0d9ea9a2b208fa7210fc8b9f178"
       },
       {
         "to": "lib/proto/sdp.js",
@@ -253,7 +293,19 @@
       },
       {
         "to": "lib/proto/seclog.js",
-        "sha256": "348889f6dd0ff2ff8f89823f5a3d273cea026e1279c5891a882cf7427cd1f66a"
+        "sha256": "6bb094a2a412d45bc6af29b104c75b7bc41596749b88136f42b9b813a4dee978"
+      },
+      {
+        "to": "lib/proto/skill-md.js",
+        "sha256": "8ad8c1d79a50fd392a2aec5aa858ec39e309dfc52b623326f4531da7b4d97967"
+      },
+      {
+        "to": "lib/proto/skill-runner.js",
+        "sha256": "2022baaa570c33ed280b21a7173c716d863fdb3c30e619e9421b41117dda4778"
+      },
+      {
+        "to": "lib/proto/skill.js",
+        "sha256": "6b692c01d8638516d25f8b022d4339bda53949da2951bbd1dddcda280265a9c5"
       },
       {
         "to": "lib/proto/wordlist-es.js",

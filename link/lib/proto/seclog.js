@@ -38,6 +38,7 @@ export const KINDS = Object.freeze({
   'login.locked': 'attack',
   'login.spray': 'attack',
   'seat.foreign': 'attack',
+  'login.phone.denied': 'attack',
   'local.far': 'attack',
   // access: someone else's things (from the sharing phase on)
   'access.allowed': 'access',
@@ -231,6 +232,11 @@ export const NOTICE_RULES = Object.freeze({
   'login.locked': { count: 1, per: 'actor', daily: true },
   'login.spray': { count: 1, per: 'actor' },
   'seat.foreign': { count: 1, per: 'actor' },
+  // spec 001 FR-055: a computer added from the owner's phone opens a notice every time, one per computer
+  // («Has añadido "<ordenador>" desde "<aparato>"», with «Quitar»). Added at the Central by the owner: no notice.
+  'node.added': { count: 1, per: 'target', actors: ['device'] },
+  // FR-134: «No soy yo» on that person's phone, twice in a day: someone at the computer keeps asking as them
+  'login.phone.denied': { count: 1, per: 'actor', daily: true },
 });
 
 /** Reconnect failures that are evidence (rule 8); any other is an ordinary reconnect, shown live and never stored. */
@@ -399,8 +405,9 @@ export class SecLog {
     }
     // rule 1: the owner appears only in administration lines
     if (f.actor.t === 'owner' && f.cat !== 'admin') return (this.refused++, null);
-    // rule 2: a device marked «Es mío» is the owner's own: only evidence about it, and the machine-rate fact
-    if (f.actor.t === 'device' && this.isMine(f.actor.device) && f.cat !== 'attack' && f.kind !== 'limit.rate') return null;
+    // rule 2: a device marked «Es mío» is the owner's own: only evidence about it, and the machine-rate fact; and a
+    // computer it added (FR-055), which only such a device can do and which always leaves its line and notice
+    if (f.actor.t === 'device' && this.isMine(f.actor.device) && f.cat !== 'attack' && f.kind !== 'limit.rate' && f.kind !== 'node.added') return null;
     // rule 3: what someone does with their own things is their use
     if (f.cat === 'access' && f.actor.t === 'device' && f.actor.profile && f.actor.profile === f.about) return null;
     const day = FOLD_DAY.includes(f.kind);
@@ -459,8 +466,9 @@ export class SecLog {
   notice(f, at) {
     const rule = NOTICE_RULES[f.kind];
     if (!rule) return;
-    // people notices count per reporting device (rule 9), not per contact
-    const scope = rule.per !== 'actor' ? 'central' : f.actor.t === 'person' ? `d:${f.actor.via}` : actorKey(f.actor);
+    if (rule.actors && !rule.actors.includes(f.actor.t)) return;
+    // people notices count per reporting device (rule 9), not per contact; per target: one per thing acted on
+    const scope = rule.per === 'target' ? `t:${targetKey(f.target)}` : rule.per !== 'actor' ? 'central' : f.actor.t === 'person' ? `d:${f.actor.via}` : actorKey(f.actor);
     if (rule.quietable && this.quiet.some((q) => q.rule === f.kind && q.actor === scope && q.until > at)) return;
     const k = `${f.kind}|${scope}`;
     const times = (this.recent.get(k) ?? []).filter((t) => !rule.window || t > at - rule.window);
@@ -478,7 +486,7 @@ export class SecLog {
     if (same && rule.daily) return; // one a day for this actor, even once dismissed
     if (same?.state === 'dismissed' && at - same.closed < DAY && times.length < 2 * (same.n || 1)) return;
     const id = `${at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    this.notices.unshift({ id, rule: f.kind, scope, actor: { ...f.actor }, about: f.about, opened: at, last: at, n: times.length, state: 'open' });
+    this.notices.unshift({ id, rule: f.kind, scope, actor: { ...f.actor }, about: f.about, ...(f.target ? { target: { ...f.target } } : {}), opened: at, last: at, n: times.length, state: 'open' });
     this.notices.length = Math.min(this.notices.length, MAX_NOTICES);
   }
 

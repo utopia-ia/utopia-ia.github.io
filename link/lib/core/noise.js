@@ -8,7 +8,9 @@
 // and v2 (SECURITY.md §15) the same two with the "hfs" modifier of the Noise
 // KEM-based hybrid forward secrecy extension (rev. 1): tokens `e1` / `ekem1`
 // carry an ephemeral ML-KEM-768 key and ciphertext, and the KEM output is
-// mixed in with MixKey right after the ciphertext.
+// mixed in with MixKey right after the ciphertext. XKhfs and NKhfs
+// (SECURITY.md §16) are for Messages: Central to Central, and a device without
+// a Central to a Central; KKhfs is there too, unused in Messages v1.
 //
 // Choices beyond the Noise spec, all documented in SECURITY.md:
 //  - PSKs are non-extractable HKDF CryptoKeys; MixKeyAndHash runs inside
@@ -64,21 +66,35 @@ export class CipherState {
     if (this.n >= this.max) throw new LinkError('rekey', 'message limit reached: reconnect');
   }
 
+  /**
+   * Take the next nonce and advance the counter in the same synchronous step,
+   * before any await: two overlapping calls on one cipher state get two
+   * different nonces (in call order), never the same one.
+   */
+  takeNonce() {
+    this.check();
+    const nonce = this.nonce();
+    this.n += 1;
+    return nonce;
+  }
+
   async encryptWithAd(ad, plaintext) {
     if (!this.hasKey()) return plaintext.slice();
-    this.check();
-    const ct = await aeadEncrypt(this.k, this.nonce(), ad, plaintext);
-    this.n += 1;
-    return ct;
+    const nonce = this.takeNonce();
+    try {
+      return await aeadEncrypt(this.k, nonce, ad, plaintext);
+    } catch (e) {
+      // The nonce is spent either way; never let a later call retry under it.
+      this.failed = true;
+      throw e;
+    }
   }
 
   async decryptWithAd(ad, ciphertext) {
     if (!this.hasKey()) return ciphertext.slice();
-    this.check();
+    const nonce = this.takeNonce();
     try {
-      const pt = await aeadDecrypt(this.k, this.nonce(), ad, ciphertext);
-      this.n += 1;
-      return pt;
+      return await aeadDecrypt(this.k, nonce, ad, ciphertext);
     } catch (e) {
       // A reliable, ordered channel never legitimately loses, repeats or
       // reorders a message, so the first failure ends this cipher state.
@@ -221,7 +237,11 @@ export class Handshake {
    * @param {boolean} o.initiator
    * @param {Uint8Array} o.prologue
    * @param {{privateKey, publicKey}} [o.s]   local static key pair
-   * @param {Uint8Array} [o.rs]   remote static public key (pre-message)
+   * @param {Uint8Array} [o.rs]   remote static public key, ONLY for a pattern whose
+   *        remote static is a pre-message (IK, NK, KK, XK initiator). Refused for a
+   *        pattern that receives it on the wire (XX, the XK responder): the engine
+   *        would replace it with whatever arrives. Pin a received static with
+   *        verifyRemoteStatic instead.
    * @param {CryptoKey[]} [o.psks] HKDF keys consumed in order by psk tokens
    * @param {{privateKey, publicKey}} [o.e]   fixed ephemeral (TEST VECTORS ONLY)
    * @param {Uint8Array} [o.testE1Seed]  fixed 64-byte ML-KEM seed for `e1` (TEST VECTORS ONLY)
@@ -239,9 +259,14 @@ export class Handshake {
     if (usesKem !== !!hs.suite.kem) throw new LinkError('pattern', usesKem ? 'pattern needs a hybrid suite' : 'hybrid suite needs an hfs pattern');
     hs.e1 = null; // local KEM key pair, { privateKey, publicKey }
     hs.re1 = null; // remote KEM public key
+    hs.kemMixed = false; // an ML-KEM output is in the chaining key (see postQuantum)
     hs.testE1Seed = o.testE1Seed ?? null;
     hs.testKemRandomness = o.testKemRandomness ?? null;
     hs.initiator = !!o.initiator;
+    const remotePre = (hs.initiator ? hs.pattern.pre?.r : hs.pattern.pre?.i) ?? [];
+    if (o.rs && !remotePre.includes('s')) {
+      throw new LinkError('pattern', `${hs.pattern.name}: rs is not a pre-message here; pin a received static with verifyRemoteStatic`);
+    }
     hs.s = o.s ?? null;
     hs.e = o.e ?? null;
     hs.rs = o.rs ? o.rs.slice() : null;
@@ -252,6 +277,7 @@ export class Handshake {
     hs.isPsk = /psk/.test(hs.pattern.name);
     hs.index = 0;
     hs.failed = false;
+    hs.busy = false; // a writeMessage or readMessage is between its first and last await
     hs.result = null;
     hs.ss = await SymmetricState.init(`Noise_${hs.pattern.name}_${hs.suite.id}_AESGCM_SHA256`);
     await hs.ss.mixHash(o.prologue ?? EMPTY);
@@ -277,6 +303,18 @@ export class Handshake {
 
   get finished() {
     return this.result !== null;
+  }
+
+  /**
+   * True once an ML-KEM output has been mixed into the chaining key: the
+   * payload of the message just written or read, every later handshake
+   * payload and the transport keys then depend on ML-KEM as well as on the
+   * DHs. False for every payload before `ekem1` (msg1 of every hfs pattern),
+   * which a future quantum adversary who recorded it can read. Confidentiality
+   * only: authentication stays classical (SECURITY.md §15.7, §16).
+   */
+  get postQuantum() {
+    return this.kemMixed && !this.failed;
   }
 
   /** Our ephemeral public key, generating it now if needed (for `pc`, §6.2). */
@@ -317,6 +355,10 @@ export class Handshake {
   guard() {
     if (this.failed) throw new LinkError('handshake', 'handshake already failed');
     if (this.finished) throw new LinkError('handshake', 'handshake already finished');
+    // Two overlapping calls would both run on the same symmetric state: the same
+    // nonce twice, and a finish that skips the tokens of the message in between.
+    // The overlapping call is refused; the one already running is not touched.
+    if (this.busy) throw new LinkError('handshake', 'a handshake message is already being processed');
   }
 
   async dh(token) {
@@ -358,6 +400,7 @@ export class Handshake {
   async writeMessage(payload = EMPTY, { padTo } = {}) {
     this.guard();
     if (!this.isMyTurn()) throw new LinkError('handshake', 'not our turn to write');
+    this.busy = true;
     try {
       const parts = [];
       for (const t of this.pattern.msgs[this.index]) {
@@ -381,6 +424,7 @@ export class Handshake {
           parts.push(await this.ss.encryptAndHash(ciphertext));
           await this.ss.mixKey(sharedSecret);
           wipe(sharedSecret);
+          this.kemMixed = true;
         } else {
           await this.mixDh(t);
         }
@@ -399,6 +443,8 @@ export class Handshake {
     } catch (e) {
       this.fail();
       throw e;
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -410,6 +456,7 @@ export class Handshake {
   async readMessage(msg, { padTo } = {}) {
     this.guard();
     if (this.isMyTurn()) throw new LinkError('handshake', 'not our turn to read');
+    this.busy = true;
     try {
       if (!isBytes(msg) || msg.length > NOISE_MAX_MESSAGE) throw new LinkError('length', 'bad message');
       if (padTo !== undefined && msg.length !== padTo) throw new LinkError('padding', 'frame is not exactly the fixed size');
@@ -446,6 +493,7 @@ export class Handshake {
           await this.ss.mixKey(k);
           wipe(k);
           this.e1.privateKey.wipe();
+          this.kemMixed = true;
         } else {
           await this.mixDh(t);
         }
@@ -460,6 +508,8 @@ export class Handshake {
     } catch (e) {
       this.fail();
       throw e instanceof LinkError ? e : new LinkError('handshake', e?.message ?? String(e));
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -472,6 +522,7 @@ export class Handshake {
 
   fail() {
     this.failed = true;
+    this.kemMixed = false;
     this.e = null;
     this.dropKem();
     this.psks = [];
@@ -503,6 +554,7 @@ export class Handshake {
       recvKey: this.initiator ? h2 : h1,
       rs: this.rs ? this.rs.slice() : null,
       initiator: this.initiator,
+      postQuantum: this.kemMixed,
     };
     wipe(this.ss.ck);
     this.ss = null;
@@ -576,6 +628,60 @@ export const NKpsk0 = Object.freeze({
     ['e', 'ee'],
   ],
 });
+
+// ---------------------------------------------------------------- Messages (SECURITY.md §16)
+//
+// Tokens from the Noise hfs modifier rev. 1, §5: `ekem1` right after the first
+// `ee`; `e1` right after the first `e`, or right after the message's first DH
+// when it has one, so the KEM public key is encrypted. KKhfs follows that rule
+// rather than the §5 table, whose KK row puts `e1` before `es` (in clear);
+// IKhfs in the same table, and IKpsk2+hfs above, have it after the first DH.
+// One modifier, so the name has no "+" (Noise rev. 34 §8.1). No PSK. Suite in
+// use: P-256 + ML-KEM-768. The payload of msg1 is classical in all three.
+
+/** Both statics known beforehand (person cards). Unused in Messages v1. Noise_KKhfs_P256+MLKEM768_AESGCM_SHA256. */
+export const KKhfs = Object.freeze({
+  name: 'KKhfs',
+  pre: { i: ['s'], r: ['s'] },
+  msgs: [
+    ['e', 'es', 'e1', 'ss'],
+    ['e', 'ee', 'ekem1', 'se'],
+  ],
+});
+
+/** A device without a Central to a Central: only the Central's static is known. Noise_NKhfs_P256+MLKEM768_AESGCM_SHA256. */
+export const NKhfs = Object.freeze({
+  name: 'NKhfs',
+  pre: { i: [], r: ['s'] },
+  msgs: [
+    ['e', 'es', 'e1'],
+    ['e', 'ee', 'ekem1'],
+  ],
+});
+
+/**
+ * Central to Central over rv: the caller knows the callee's static (card) and
+ * sends its own in msg3, with its first data, under keys that already mix the
+ * KEM. Noise_XKhfs_P256+MLKEM768_AESGCM_SHA256.
+ */
+export const XKhfs = Object.freeze({
+  name: 'XKhfs',
+  pre: { i: [], r: ['s'] },
+  msgs: [
+    ['e', 'es', 'e1'],
+    ['e', 'ee', 'ekem1'],
+    ['s', 'se'],
+  ],
+});
+
+/**
+ * Index (0-based) of the first handshake message whose payload is encrypted
+ * under keys that mix an ML-KEM output, or -1 for a pattern without `ekem1`.
+ * 1 for every hfs pattern here: msg1 payloads are never post-quantum.
+ */
+export function postQuantumFrom(pattern) {
+  return checkPattern(pattern).msgs.findIndex((m) => m.includes('ekem1'));
+}
 
 /** Import 32 raw PSK bytes as a non-extractable HKDF key and wipe the input. */
 export async function importPsk(raw) {

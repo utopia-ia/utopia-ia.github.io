@@ -19,6 +19,12 @@
 //                in «Solo avisar»): `profileDepth`, `queued`, `biggestProfile` and
 //                `evictNewest` are here for it
 //   cancellation each job has its own AbortController; never the engine's global abort
+//   skills      P3 runs only after everything else; any P0–P2 job aborts a running P3 job at once and calls
+//                `onWork`, so the skill runner stops the skill; when the last P0–P2 job ends, `onIdle`, so it
+//                goes on then (spec 001 contracts/skills.md §Scheduling)
+
+/** A device's job (P1, P2): what the gateway counts. The owner's (P0) and a skill's (P3) are not. */
+const remote = (j) => j.priority > 0 && j.priority < 3;
 
 export class BusyError extends Error {
   constructor(message = 'busy') {
@@ -57,22 +63,22 @@ export class Scheduler {
 
   /** Queued or running for one person. */
   profileDepth(profile) {
-    let n = this.running && this.running.priority > 0 && this.running.profile === profile ? 1 : 0;
-    for (const j of this.jobs()) if (j.priority > 0 && j.profile === profile) n++;
+    let n = this.running && remote(this.running) && this.running.profile === profile ? 1 : 0;
+    for (const j of this.jobs()) if (remote(j) && j.profile === profile) n++;
     return n;
   }
 
   /** Remote jobs waiting (the running one is not queued). */
   queued() {
     let n = 0;
-    for (const j of this.jobs()) if (j.priority > 0) n++;
+    for (const j of this.jobs()) if (remote(j)) n++;
     return n;
   }
 
   /** The person with the most remote work queued (the first of them on a tie). */
   biggestProfile() {
     const n = new Map();
-    for (const j of this.jobs()) if (j.priority > 0) n.set(j.profile, (n.get(j.profile) ?? 0) + 1);
+    for (const j of this.jobs()) if (remote(j)) n.set(j.profile, (n.get(j.profile) ?? 0) + 1);
     let best = null;
     for (const [p, c] of n) if (!best || c > best[1]) best = [p, c];
     return best?.[0] ?? null;
@@ -81,7 +87,7 @@ export class Scheduler {
   /** The newest queued remote job of a person gives way (the queue is full): it rejects with busy. */
   evictNewest(profile, reason = new BusyError()) {
     let newest = null;
-    for (const j of this.jobs()) if (j.priority > 0 && j.profile === profile && (!newest || j.seq > newest.seq)) newest = j;
+    for (const j of this.jobs()) if (remote(j) && j.profile === profile && (!newest || j.seq > newest.seq)) newest = j;
     if (!newest) return null;
     this.remove(newest);
     newest.state = 'done';
@@ -115,6 +121,9 @@ export class Scheduler {
     }
     s.devices.get(device).push(job);
     if (priority === 0 && this.running && this.running.priority > 0) this.running.ctl.abort(new BusyError());
+    // a skill's job (P3) gives way at once to any other work (spec 001 contracts/skills.md §Scheduling, SC-005)
+    else if (priority < 3 && this.running?.priority === 3) this.running.ctl.abort(new BusyError());
+    if (priority < 3) this.onWork?.(priority);
     queueMicrotask(() => this.pump());
     return {
       promise,
@@ -136,7 +145,7 @@ export class Scheduler {
   }
 
   hasRemote() {
-    for (const [c, k] of this.classes) if (c > 0) for (const s of k.profiles.values()) for (const l of s.devices.values()) if (l.length) return true;
+    for (const [c, k] of this.classes) if (c > 0 && c < 3) for (const s of k.profiles.values()) for (const l of s.devices.values()) if (l.length) return true;
     return false;
   }
 
@@ -195,7 +204,11 @@ export class Scheduler {
     } finally {
       job.state = 'done';
       this.running = null;
-      queueMicrotask(() => this.pump());
+      queueMicrotask(() => {
+        this.pump();
+        // the owner's or a device's work is over and nothing of theirs waits: a skill may go on now (onIdle)
+        if (job.priority < 3 && this.othersIdle()) this.onIdle?.();
+      });
     }
   }
 
@@ -211,6 +224,13 @@ export class Scheduler {
       }
     }
     if (this.running?.device === device) this.running.ctl.abort(reason);
+  }
+
+  /** No work of the owner or of a device, running or queued (a skill may start only then: proto/skill-runner.js). */
+  othersIdle() {
+    if (this.running && this.running.priority < 3) return false;
+    for (const j of this.jobs()) if (j.priority < 3) return false;
+    return true;
   }
 
   /** Nothing running and nothing queued, for anyone (the Central reloads itself only then: pages/central/update.js). */

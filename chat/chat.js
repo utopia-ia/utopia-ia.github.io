@@ -816,6 +816,12 @@ function seated(profile, people = []) {
 // Claw, Code, Translator and Copilot keep their things in this browser, unparted: there they are the owner's. In any
 // other seat the chat offers none of them (FR-084), and the first time each person enters, it says whose they are.
 const OWNERS_APPS = ['claw.elffuss.com', 'code.elffuss.com', 'translator.elffuss.com', 'copilot.elffuss.com'];
+// Image, Video and Audio, and the catalog of tools, run their own models in this tab and keep what they make at their
+// own address, unparted (Image keeps the last pictures and their prompts). On the Central's own computer the Central
+// makes the pictures and videos, through the chat (FR-086): none of them is offered there, in any seat.
+const MODEL_TOOLS = ['image.elffuss.com', 'video.elffuss.com', 'audio.elffuss.com', 'tools.elffuss.com'];
+/** Whether the chat offers this app here, in its list and inside the page (appview.js). */
+const offeredHere = (host) => !seat.local || (!MODEL_TOOLS.includes(host) && (seat.current()?.owner === true || !OWNERS_APPS.includes(host)));
 const NOTICED = 'elffuss.local.noticed';      // someone's: each person sees the notice once
 // The welcome says where the answers come from: here, the Central, never «a model in this browser»; and a memory that is
 // only this person's is not Claw's.
@@ -830,12 +836,17 @@ const APART_CAN = {
 function seatApps(s) {
   for (const p of document.querySelectorAll('#welcome > p[data-l]:not([class])')) p.textContent = LOCAL_WELCOME[p.dataset.l] || p.textContent;
   if (!s.owner) for (const p of document.querySelectorAll('#welcome > p.welcome-can')) p.textContent = APART_CAN[p.dataset.l] || p.textContent;
-  if (!s.owner) {
-    for (const a of document.querySelectorAll('a[href]')) {
-      let host = '';
-      try { host = new URL(a.href).host; } catch { continue; }
-      if (OWNERS_APPS.includes(host)) (a.closest('li') || a).hidden = true;
-    }
+  for (const a of document.querySelectorAll('a[href]')) {
+    let host = '';
+    try { host = new URL(a.href).host; } catch { continue; }
+    if (!offeredHere(host)) (a.closest('li') || a).hidden = true;
+  }
+  // each group counts what it shows, and an empty one goes
+  for (const g of document.querySelectorAll('#apps-nav .side-group')) {
+    const n = [...g.querySelectorAll('li')].filter((li) => !li.hidden).length;
+    const count = g.querySelector('.side-count');
+    if (count) count.textContent = String(n);
+    g.hidden = n === 0;
   }
   if (s.kind === 'child') return;
   let seen = false;
@@ -4350,6 +4361,8 @@ async function boot() {
   // The app open inside the page is marked in the sidebar, like the open chat.
   appview.start({
     central: centralHook,
+    // on the Central's own computer, not the tools with their own models, and the owner's apps only to the owner
+    offered: offeredHere,
     // What a tool made inside the page (Imagen, Vídeo), kept in the Gallery with no chat.
     keep: (item) => putMedia({ ...item, source: 'made', chat: null }).then(paintLibCounts, (e) => console.warn('[chat] keep', e)),
     onChange: (key) => {

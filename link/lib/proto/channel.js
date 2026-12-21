@@ -79,7 +79,12 @@ export class SecureChannel {
         if (!done) return;
         const m = validate(ch, this.peer, dec(done.payload));
         if (this.satRole) checkRole(ch, this.satRole, m, this.peer);
-        this.onMessage(ch, m);
+        const r = this.onMessage(ch, m);
+        // An async handler whose answer finds the session shut ends with the session, which onClose already handled:
+        // that rejection is not left unhandled. Any other failure of the handler stays an error.
+        r?.catch?.((e) => {
+          if (e?.code !== 'closed') throw e;
+        });
       } catch (e) {
         this.shut(e?.code === 'decrypt' ? 'aead' : 'protocol', e);
       }
@@ -99,7 +104,13 @@ export class SecureChannel {
         const ct = await this.ciphers[ch].send.encrypt(f);
         const dc = this.dcs[ch];
         if (dc.bufferedAmount > HIGH_WATER) await this.drain(dc);
-        dc.send(ct);
+        // The DataChannel refuses a send only once it is closing (frames fit, the buffer is drained), before its
+        // onclose has shut this session: the same end of the session as the check above.
+        try {
+          dc.send(ct);
+        } catch {
+          throw new LinkError('closed', 'session closed');
+        }
       }
     };
     const p = this.sendChain[ch].then(run);

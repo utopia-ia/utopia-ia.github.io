@@ -187,6 +187,25 @@ export class LoginLocks {
   }
 
   /**
+   * A profile across every device (the Central's Personas line, spec local-profiles FR-111): the worst of them.
+   * {locked, central, fails, wait_s}: `fails` the most failed tries in a row on one device, `wait_s` the longest wait
+   * still to run (null when only the Central can unlock it).
+   */
+  profileState(profileId) {
+    this.tick();
+    let fails = 0;
+    let central = false;
+    let ms = 0;
+    for (const [k, p] of Object.entries(this.pairs)) {
+      if (!k.startsWith(`${profileId}/`)) continue;
+      fails = Math.max(fails, p.fails);
+      central ||= p.central;
+      ms = Math.max(ms, p.remaining);
+    }
+    return { locked: central || ms > 0, central, fails, wait_s: central ? null : Math.ceil(ms / 1000) };
+  }
+
+  /**
    * Before checking a password for (profile, device): refused while locked; otherwise the try is counted, the next
    * step set as if it failed, and stored. Resolves {ok: true, undo} or {ok: false, code: 'locked', wait_s?, central?}.
    * Call settle(undo, success) after the check.

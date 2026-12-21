@@ -11,6 +11,13 @@ h1, h2, h3 { font-family: var(--font); font-weight: 700; font-stretch: 108%; let
 .pane h2 { font-size: 1.15em; margin: .2em 0 .7em; }
 .pane input[type=text] { width: 100%; padding: .55em .7em; margin: .3em 0 .2em; }
 .sas { font-size: 2.6em; font-weight: 700; letter-spacing: .12em; text-align: center; margin: .2em 0 .4em; font-variant-numeric: tabular-nums; }
+/* The Central's 8 digits (FR-054d), as /nodo shows its field: large, spaced, «4821 9037». */
+.code-form { margin: .8em 0 .2em; }
+.code-form .row { justify-content: flex-start; align-items: stretch; margin-top: .3em; }
+.pane input.code-input { width: calc(9ch + 9 * .18em + 1.2em); max-width: 100%; flex: 0 1 auto; margin: 0; font-size: 1.6em; letter-spacing: .18em; font-variant-numeric: tabular-nums; padding: .3em .5em; }
+.code-input::placeholder { color: var(--muted); letter-spacing: .18em; }
+/* This device's words while the Central asks its owner: the ones to find on the Central's screen. */
+.big-fp { font-size: 1.25em; text-align: center; margin: .4em 0 .8em; }
 /* The reader: the camera over the whole frame, a square to aim at with brass corners, the rest dimmed; the title on top
    and the line and «Cancelar» at the foot, each over a shade of the panel so they read on any picture. */
 .scanner { position: fixed; inset: 0; overflow: hidden; background: #0b0d14; color: #f1eff7; }
@@ -92,3 +99,6 @@ html[data-plat="desktop"] [data-only]:not([data-only="desktop"]) { display: none
    whole frame; hidden, it only asks the Central for a local code. */
 .local-page { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #303752; z-index: 5; }
 .local-page[hidden] { display: none; }
+
+/* Entering the Central's computer with this phone (spec local-profiles FR-133): two digits, typed big */
+.pane .seat-field input { width: 6ch; max-width: 100%; margin: 6px 0; padding: 10px 0; text-align: center; font-size: 2.2rem; font-weight: 700; letter-spacing: .35em; text-indent: .35em; font-variant-numeric: tabular-nums; }

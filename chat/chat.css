@@ -142,6 +142,7 @@ body { overflow: hidden; background: var(--ef-wall); }
   display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin-top: 2px; padding: 0 var(--ef-s2);
   color: var(--ef-ink); font-size: var(--ef-text-sm); font-weight: var(--ef-weight-strong); text-decoration: none;
 }
+.all-apps[hidden] { display: none; }
 .install-entry { margin: 0 0 var(--ef-s2); border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
 .install-entry[hidden] { display: none; }
 .all-apps .ic { width: 16px; height: 16px; transition: transform var(--ef-fast) var(--ef-ease); }

@@ -129,11 +129,49 @@ export const CTL = {
   'who.out': ['H', { why: oneOf('left', 'idle', 'gone', 'changed', 'taken') }],
   'who.here': ['S', {}],
   'who.leave': ['S', {}],
+  // spec local-profiles FR-130–FR-137: entering the Central's computer with one's phone (frames at PHONE_FROM)
+  'seat.ask': ['H', { ask: b64(16), computer: str(32), exp: int(0, 2 ** 42) }],
+  'seat.answer': ['S', { ask: b64(16), code: (v) => v === null || (typeof v === 'string' && /^\d{2}$/.test(v)) }],
+  'seat.done': ['H', { ask: b64(16) }],
 };
 
 const CID = int(1, 0xffffffff);
 const DAY = str(10, /^\d{4}-\d{2}-\d{2}$/);
 const MS = int(0, 2 ** 40);
+
+// ---------------------------------------------------------------------------------------------------------------
+// A node added through the owner's phone (spec 001 FR-055, contracts/node.md §Through a linked device). Device words
+// only (ROLE_WORDS.device, so ROLE_HEARS.device): never a node's, never a local seat's, whose rows are written out. The
+// Central announces node.introduce in caps.scopes only to an owner device marked «Es mío» at least NODE_INTRO_FROM, and
+// answers only what it was asked, so a frame that never asks never hears a word it does not know.
+// auth.ask / auth.ch / person.err are the welcome thread's (its contracts/wire.md §Words), here only for op
+// 'node.approve' (class owner-phone); `h` = SHA-256(nfp), the 32 bytes the challenge binds (core/assertion.js).
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Device words a frame sends only once the Central announced their scope in `caps.scopes` (the frame's side of the
+ * gate): a Central that does not know the words never announces the scope, so they never reach it (SC-007).
+ */
+export const SCOPED_WORDS = Object.freeze({ 'node.introduce': Object.freeze(['auth.ask', 'node.introduce']) });
+/**
+ * Device words a frame sends only in answer to a word the Central sent it in the same session (the frame's side of the
+ * gate: sat.js answers only an ask it holds, and forgets them when the session ends): a Central that does not know the
+ * answer never sends the question, so the answer never reaches it (SC-007). Answer → the Central's word it answers.
+ */
+export const REPLY_WORDS = Object.freeze({ 'seat.answer': 'seat.ask' });
+/** What `node.introduced` may say when it fails (closed). */
+export const INTRO_CODES = Object.freeze(['expired', 'busy', 'denied', 'uv-required', 'unreachable', 'mismatch']);
+/** A passkey assertion as wire.md's `Auth` (bytes base64url): cid 16, cdj ≤ 2048, ad ≤ 512, sig ≤ 512; a credential id ≤ 1023 (L3). */
+const AUTH = obj({ cid: b64(16), id: b64(1023), cdj: b64(2048), ad: b64(512), sig: b64(512) });
+const INTRO_RPC = {
+  'auth.ask': ['S', { op: oneOf('node.approve'), h: b64(32) }],
+  'auth.ch': ['H', { op: oneOf('node.approve'), cid: b64(16), ch: b64(32) }],
+  'person.err': ['H', { cid: opt(b64(16)), code: oneOf('uv-required', 'stale', 'vault-invalid', 'not-found', 'busy') }],
+  'node.introduce': ['S', { rid: CID, qr: str(256), name: str(40), auth: AUTH }],
+  // {rid, ok: true, name} or {rid, ok: false, code}: one or the other, never both
+  'node.introduced': ['H', { rid: CID, ok: (v) => typeof v === 'boolean', name: opt(str(40)), code: opt(oneOf(...INTRO_CODES)) },
+    (m) => (m.ok ? Object.hasOwn(m, 'name') && !Object.hasOwn(m, 'code') : Object.hasOwn(m, 'code') && !Object.hasOwn(m, 'name'))],
+};
 
 export const RPC = {
   'llm.start': ['S', {
@@ -214,18 +252,82 @@ export const RPC = {
   // A ticket names this session to the local page, which hands it back over the local channel to sit someone here.
   'who.ticket': ['S', { cid: CID }],
   'who.ticketed': ['H', { cid: CID, ticket: b64(16), exp: int(0, 2 ** 42) }],
+  ...INTRO_RPC, // a node through the owner's phone (above)
 };
 
+// ---------------------------------------------------------------------------------------------------------------
+// Background skills (spec 001 contracts/skills.md §Messages): what the Central ('H') and a skill ('S') say to each
+// other over the skill host's MessageChannel. The same closed check as the protocol; anything else ends the skill and
+// counts as skill.denied (proto/skill.js).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The closed list of v1 permissions; `read:<source>` for a source a feature registers. */
+export const SKILL_PERMISSION = /^(?:compute\.text|compute\.picture|store\.own|wake|notify:self|read:[a-z][a-z0-9-]{0,26})$/;
+export const SKILL_ID = /^[a-z][a-z0-9-]{1,31}$/;
+const SEMVER = /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/;
+const KIB = 1024;
+const orNull = (f) => (v) => v === null || f(v);
+const RID = int(1, 0x7fffffff);
+const HHMM = str(5, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const SOURCE = str(32, /^[a-z][a-z0-9-]{0,26}$/);
+const CITE = obj({ source: SOURCE, id: str(128) });
+export const SKILL_CODES = Object.freeze(['denied', 'busy', 'budget', 'not-found', 'internal']);
+
+export const SKILL = {
+  start: ['H', {
+    grants: arr(16, str(64, SKILL_PERMISSION)), checkpoint: orNull(jsonish(64 * KIB)), now: int(0, 2 ** 53 - 1),
+    text: opt(str(12_000)), // the instruction runner's SKILL.md text, and only for it
+    profile: opt(b64(16)), // a per-profile instance's own profile: the one its read and notify must name
+    prefs: opt(obj({
+      interests: str(2000), max_day: int(1, 10), quiet: orNull(obj({ from: HHMM, to: HHMM })),
+      feedback: arr(20, obj({ title: str(80), verdict: oneOf('more', 'less') })),
+    })),
+  }],
+  stop: ['H', { reason: oneOf('remote', 'load', 'budget', 'owner', 'watchdog') }],
+  reply: ['H', { rid: RID, ok: (v) => typeof v === 'boolean', data: opt(jsonish(1024 * KIB)), code: opt(oneOf(...SKILL_CODES)) }],
+  tok: ['H', { rid: RID, text: str(64 * KIB) }],
+  ready: ['S', { id: str(32, SKILL_ID), version: str(20, SEMVER) }],
+  checkpoint: ['S', { state: jsonish(64 * KIB) }],
+  compute: ['S', { rid: RID, kind: oneOf('text'), model: orNull(str(64, /^[a-z0-9._-]+$/i)), system: str(64 * KIB), history: arr(64, MSG), maxTokens: int(1, 4096) }],
+  picture: ['S', { rid: RID, prompt: str(1000) }],
+  read: ['S', { rid: RID, source: SOURCE, profile: b64(16), after: orNull(str(128)), max: int(1, 200) }],
+  // `cites` may be empty only from an instance that reads nothing (no `read:` grant): the Central checks it
+  // (pages/central/notices.js); a notice that cites must cite what `read` gave this profile
+  notify: ['S', { rid: RID, profile: b64(16), title: str(80), body: str(280), cites: arr(8, CITE) }],
+  'store.get': ['S', { rid: RID, key: str(128) }],
+  'store.put': ['S', { rid: RID, key: str(128), value: jsonish(256 * KIB) }],
+  'store.del': ['S', { rid: RID, key: str(128) }],
+  wake: ['S', { rid: RID, at: int(0, 2 ** 53 - 1) }],
+  done: ['S', {}],
+};
+
+/** A skill's manifest.json (contracts/skills.md §Install), or null. */
+export function skillManifest(m) {
+  const ok = check({
+    id: str(32, SKILL_ID), name: str(40), version: str(20, SEMVER), description: str(200),
+    instance: opt(oneOf('shared', 'per-profile')),
+    permissions: arr(16, str(64, SKILL_PERMISSION)),
+    sources: arr(8, obj({ source: SOURCE, contract: str(20, SEMVER) })),
+    budget: obj({ engine_s_hour: int(0, 1800), engine_s_day: int(0, 14_400), storage_bytes: int(0, 64 * KIB * KIB), step_ms: int(100, 600_000) }),
+  }, m);
+  if (!ok) return null;
+  // a skill that notifies runs one instance per profile (contracts/skills.md «One instance per profile»)
+  if (m.permissions.includes('notify:self') && m.instance !== 'per-profile') return null;
+  if (new Set(m.permissions).size !== m.permissions.length) return null;
+  return m;
+}
+
 /**
- * Validate a decoded message `m` received from `from` ('S' satellite, 'H' hub)
- * on channel `ch` ('ctl' | 'rpc'). Returns m or throws LinkError('protocol').
+ * Validate a decoded message `m` received from `from` ('S' satellite or skill, 'H' hub)
+ * on channel `ch` ('ctl' | 'rpc' | 'skill'). Returns m or throws LinkError('protocol').
  */
 export function validate(ch, from, m) {
-  const table = ch === 'ctl' ? CTL : ch === 'rpc' ? RPC : null;
+  const table = ch === 'ctl' ? CTL : ch === 'rpc' ? RPC : ch === 'skill' ? SKILL : null;
   if (!table || !m || typeof m !== 'object' || typeof m.t !== 'string' || !Object.hasOwn(table, m.t)) throw new LinkError('protocol', `unknown message on ${ch}`);
-  const [dir, shape] = table[m.t];
+  const [dir, shape, whole] = table[m.t];
   if (dir !== 'B' && dir !== from) throw new LinkError('protocol', `${m.t} in the wrong direction`);
   if (!check({ t: any, ...shape }, m)) throw new LinkError('protocol', `bad ${m.t}`);
+  if (whole && !whole(m)) throw new LinkError('protocol', `bad ${m.t}`); // a rule across fields (one of two shapes)
   return m;
 }
 
@@ -248,8 +350,9 @@ export const NODE_WORDS = rows({
 
 export const ROLE_WORDS = Object.freeze({
   device: rows({
-    ctl: ['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'profile.answer', 'ping', 'pong', 'bye'],
-    rpc: ['llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel'],
+    // seat.answer: a person's own device answers an ask to enter the Central's computer (spec local-profiles FR-133)
+    ctl: ['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'profile.answer', 'seat.answer', 'ping', 'pong', 'bye'],
+    rpc: ['llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel', 'auth.ask', 'node.introduce'],
   }),
   // A local device (spec local-profiles FR-027), written out word by word and never derived from the device's row, so a
   // word added to a device later (a passkey, a vault, an administration word) is never a local device's by accident.

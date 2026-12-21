@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 //
-// The typed code that pairs a computer without a camera (spec 001 FR-054, contracts/node.md §By code).
+// The typed code that pairs a computer without a camera (spec 001 FR-054, contracts/node.md §By code): a node, a
+// sister Central, or a person's device (FR-054d, §By code, for a device).
 //
 // 8 digits, shown as two groups of 4. The first 3 are the nameplate: where the two sides meet on the mailbox, public
 // by design (the mailbox can find it from the id in 1 000 tries). The other 5 are the CPace password, which never
 // leaves the two screens. The mailbox id depends on the nameplate only: one derived from all 8 digits would let the
 // mailbox find the whole code offline and then run the PAKE itself (plan §Self-review, P4).
 //
-// Each kind has its own label, so a node code never opens a sister Central's window and the other way round.
+// Each kind has its own label in the mailbox id, the CPace CI and the psk's HKDF info, so a code of one kind never
+// opens a window of another (plan §Self-review, P10).
 
 import { LinkError, utf8, wipe } from './bytes.js';
 import { lvCat } from './cpace.js';
@@ -19,6 +21,7 @@ import { mailboxId } from './schedule.js';
 export const CODE_KINDS = Object.freeze({
   node: Object.freeze({ label: 'elffuss-link/node-code/v1', peer: 'nodo' }),
   central: Object.freeze({ label: 'elffuss-link/central-code/v1', peer: 'central' }),
+  device: Object.freeze({ label: 'elffuss-link/device-code/v1', peer: 'aparato' }),
 });
 export const NAMEPLATE_DIGITS = 3;
 export const PASSWORD_DIGITS = 5;

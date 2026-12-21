@@ -9,11 +9,15 @@
 // count or a log, or learn who asked (the Central sends the request and nothing else). What it keeps: its pairing,
 // which models it lends, «Solo cuando esté libre» and its own pause.
 
-import { LinkError, b64url, b64urlDecode } from '../core/bytes.js';
+import { LinkError, b64url, b64urlDecode, toHex } from '../core/bytes.js';
 import { sha256 } from '../core/primitives.js';
+import { NODE_INTRO_KNOCK, newNodeIntroCode } from '../core/qr.js';
+import { importPsk, unpad } from '../core/noise.js';
+import { RV_FRAME } from '../core/session.js';
 import { Satellite } from './sat.js';
 import { photoShape } from './photo.js';
 import { MAX_PICTURE, NODE_TASKS } from './schemas.js';
+import { WORDS_V2_FROM, appVerAtLeast, dec, fingerprintWords, nowS } from './common.js';
 
 export const STATE_EVERY_MS = 5000; // node.state at most this often
 export const INPUT_QUIET_MS = 5 * 60_000; // «Solo cuando esté libre»: no keyboard or pointer for this long
@@ -65,6 +69,69 @@ export class Node {
   /** Pair with the 8 digits the Central shows (spec 001 FR-054): no camera needed. */
   pairByCode(typed, ui) {
     return this.sat.pairByCode(typed, ui);
+  }
+
+  /**
+   * «Con mi móvil» (spec 001 FR-055, contracts/node.md §Through a linked device): a picture for the owner's phone, which
+   * reads it in Elffuss and, with the owner's passkey there, hands it to the Central. The Central then knocks on this
+   * picture's mailbox id (NODE_INTRO_KNOCK) and pairs as the XXpsk0 responder; this computer is the initiator and
+   * confirms by itself, as with a typed code. One picture, one try: a fresh sid and psk each time, valid `ttl` seconds.
+   * Resolves { text, exp (ms), words, done, cancel }. `words`: this computer's own five, which the phone shows from the
+   * picture. `done` resolves with the pairing record, or rejects with LinkError 'qr-expired' when nobody came in time
+   * (draw another), 'cancelled', or the pairing's own error. `cancel()` stops waiting; once the Central came, the try
+   * finishes. `onSas` as pairByCode's: whose Central it is joining, to compare.
+   */
+  async viaPhone({ onSas, ttl } = {}) {
+    const sat = this.sat;
+    const dev = await sat.ensureStatic();
+    const now = this.now();
+    const code = await newNodeIntroCode({ nodeStaticPub: dev.publicKey, nowSeconds: nowS(now), ...(ttl ? { ttl } : {}) });
+    const words = await fingerprintWords(dev.publicKey, appVerAtLeast(sat.appVer, WORDS_V2_FROM) ? 2 : 1);
+    const psk = await importPsk(code.psk); // wipes the bytes; the picture keeps its own copy for the phone
+    await sat.rvOpen();
+    const rv = sat.rv;
+    await rv.sub(code.tokSid, { pairing: true });
+    const sid = toHex(code.sid);
+    let settle;
+    const done = new Promise((resolve, reject) => (settle = { resolve, reject }));
+    let run = null;
+    let ended = false;
+    let timer = null;
+    const prev = rv.onDeliver;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      rv.unsub(code.sid);
+      if (rv.onDeliver === onDeliver) rv.onDeliver = prev;
+    };
+    function onDeliver(id, rcorr, frame) {
+      if (toHex(id) !== sid) return prev?.(id, rcorr, frame);
+      if (frame.length !== RV_FRAME || ended) return;
+      if (run) return rcorr === run.rcorr ? run.push(frame) : undefined; // one try per picture
+      const hfp = knockOf(frame);
+      if (!hfp) return; // not the Central's knock: ignored, and it costs this picture nothing
+      clearTimeout(timer);
+      run = replyConv(rv, rcorr);
+      sat.setStatus('pairing');
+      sat.pairOn(run.conv, { sid: code.sid, hfp, exp: code.exp }, psk, { onSas, byCode: true }).then(
+        (rec) => (end(), settle.resolve(rec)),
+        (e) => (end(), settle.reject(e)),
+      );
+    }
+    rv.onDeliver = onDeliver;
+    timer = unref(setTimeout(() => {
+      if (run) return;
+      end();
+      settle.reject(new LinkError('qr-expired', 'El código ha caducado.'));
+    }, Math.max(0, code.exp * 1000 - now)));
+    const cancel = () => {
+      if (run || ended) return false;
+      end();
+      settle.reject(new LinkError('cancelled', 'Cancelado.'));
+      return true;
+    };
+    return { text: code.text, exp: code.exp * 1000, words, done, cancel };
   }
 
   connect() {
@@ -390,6 +457,46 @@ export class Node {
     if (this.job) this.job.ctl.abort();
     this.sat.close();
   }
+}
+
+/** The Central's knock on a «Con mi móvil» picture: its 16-byte fingerprint, or null for anything else. */
+function knockOf(frame) {
+  try {
+    const k = dec(unpad(frame, RV_FRAME));
+    if (!k || k.t !== NODE_INTRO_KNOCK || k.v !== 1 || typeof k.hfp !== 'string' || Object.keys(k).length !== 3) return null;
+    return b64urlDecode(k.hfp, 16);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Central's frames on one mailbox conversation, as the subscriber sees them (deliveries with one rcorr), shaped like
+ * RvClient.conversation() for Satellite.pairOn: send() answers on that rcorr, next() takes the next delivery.
+ */
+function replyConv(rv, rcorr) {
+  const queue = [];
+  const waiters = [];
+  return {
+    rcorr,
+    push: (f) => (waiters.length ? waiters.shift().resolve(f) : queue.push(f)),
+    conv: {
+      send: (f) => rv.reply(rcorr, f),
+      next: (ms = 15_000) => {
+        if (queue.length) return Promise.resolve(queue.shift());
+        return new Promise((resolve, reject) => {
+          const w = { resolve: (f) => (clearTimeout(t), resolve(f)), reject };
+          const t = unref(setTimeout(() => {
+            const i = waiters.indexOf(w);
+            if (i >= 0) waiters.splice(i, 1);
+            reject(new LinkError('link-fail', 'La Central no responde.'));
+          }, ms));
+          waiters.push(w);
+        });
+      },
+      close: () => {},
+    },
+  };
 }
 
 /** A look ahead never keeps a process alive (node tests); a browser's timers have no unref. */

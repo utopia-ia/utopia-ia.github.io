@@ -19,7 +19,7 @@ export const SUITE = P256;
 
 // Raised on every frame release from 1.2.0 on (spec 001 plan §Deployment, step 2): the Central gates each new word on
 // the session's authenticated app_ver, so a frame must say which words it knows.
-export const APP_VER = '1.4.0';
+export const APP_VER = '1.7.0';
 /**
  * Frames from this version accept `quota` (with `resume`) in task.err. The Central answers a picture over its limits
  * with `quota` only to them; older frames get `busy`, which they know (spec 001 FR-019, deployment step 3).
@@ -32,6 +32,12 @@ export const QUOTA_MEDIA_FROM = '1.2.0';
  */
 export const PROTO_MAX = 2;
 export const PROTO_V2_FROM = '1.1.0';
+/**
+ * R2, v2 QRs (SECURITY.md §15.9): the first frame that reads the R2 tag in a QR's psk, and then pairs only in
+ * XXpsk0+hfs. A Central refuses a v1 pairing on a tagged code from a frame at or above this version: that frame should
+ * have used v2. Must equal the APP_VER of the release that ships R2 (set when that release closes).
+ */
+export const R2_FROM = '1.6.0';
 /**
  * The format of what a Central keeps in its stores (IndexedDB 'elffuss-link-state' and 'elffuss-link-keys'). Raised
  * when a release writes something older code would misread; Hub.load() refuses data newer than this, and the
@@ -56,6 +62,23 @@ export const WORDS_V2_FROM = '1.3.0';
  * independent); the Central says these words only to a session at least this version.
  */
 export const LOCAL_FROM = '1.4.0';
+/**
+ * A node added through the owner's phone (spec 001 FR-055, contracts/node.md §Through a linked device): the first frame
+ * version that knows auth.ask/auth.ch, person.err and node.introduce/node.introduced. Above every frame released or
+ * planned (1.4.0 local and sealed, 1.5.0 skills), so no phone is offered the word until the release that carries the
+ * phone's scanner raises APP_VER to it: the way is not offered while the owner's passkey cannot answer on the phone.
+ * The Central announces node.introduce in caps.scopes only to a session at least this version.
+ * 1.6.0 shipped without the phone's side (proto/sat.js and the frame know none of these words; only the tests play the
+ * phone), so the gate sits out of reach until the release that carries it sets this to its own APP_VER.
+ */
+export const NODE_INTRO_FROM = '99.0.0';
+/**
+ * The first frame version that knows entering the Central's computer with one's phone (spec local-profiles FR-130–FR-137:
+ * `seat.ask`, `seat.answer`, `seat.done`): the APP_VER of the release that carries them. A frame below it does not know
+ * the words, and an unknown ctl from the hub is a protocol error there. The Central never sends them to a frame below it,
+ * and offers «Con mi móvil» only for a person with a device that said at least this version at its latest session.
+ */
+export const PHONE_FROM = '1.7.0';
 
 const VER = /^(\d{1,6})(?:\.(\d{1,6}))?(?:\.(\d{1,6}))?/;
 const verParts = (s) => {

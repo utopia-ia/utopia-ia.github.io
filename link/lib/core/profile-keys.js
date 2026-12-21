@@ -14,13 +14,17 @@
 //                  SECURITY.md §10); the private scalar wrapped as
 //                  nonce || AES-256-GCM(HKDF(ps_P[e], "…/profile/inbox"),
 //                  aad = "…/profile/inbox" || profile_id || u32be(e) || inbox_pub)
+//                  plus an ML-KEM-768 pair (inbox_kem) whose seed is
+//                  HKDF(ps_P[e], "…/profile/inbox-kem" || profile_id || u32be(e)),
+//                  64 bytes: seals to the inbox are hybrid (core/seal.js, §15.8)
 //
 // The inbox rotates with the epoch (a device that left P cannot open shares
 // sealed after it left). The wrap AAD binds the keys message to its profile:
 // keys relabelled for another profile do not import.
 
 import { LinkError, b64url, b64urlDecode, concat, u32be, wipe } from './bytes.js';
-import { AES_KEY_ALG, HMAC_KEY_ALG, aeadDecrypt, aeadEncrypt, getSubtle, hkdfToKey, importHkdfKey, randomBytes } from './primitives.js';
+import { MLKEM768 } from './mlkem.js';
+import { AES_KEY_ALG, HMAC_KEY_ALG, aeadDecrypt, aeadEncrypt, getSubtle, hkdf, hkdfToKey, importHkdfKey, randomBytes } from './primitives.js';
 import { label } from './schedule.js';
 
 export const PROFILE_KINDS = Object.freeze(['owner', 'adult', 'child']);
@@ -126,6 +130,22 @@ export async function deriveProfileKeys(psKey) {
     hkdfToKey(psKey, { info: label('profile/inbox') }, AES_KEY_ALG, ['encrypt', 'decrypt']),
   ]);
   return { sync, files, out, inboxWrap };
+}
+
+/**
+ * The ML-KEM-768 half of `inbox_P[e]` (§26.2 hybrid seal, SECURITY.md §15.8): the key pair whose 64-byte seed
+ * (d || z) is HKDF(ps_P[e], info = "…/profile/inbox-kem" || profile_id || u32be(e)). Whoever holds ps_P[e] already
+ * opens the P-256 half, so deriving it adds no holder; and nothing new is stored on the Central or sent in
+ * `profile.keys`, so profiles created before it have it too. Returns { inboxKem (1184 bytes), inboxKemPriv }.
+ */
+export async function deriveInboxKem(psKey, pidBytes, e) {
+  const seed = await hkdf(psKey, { info: concat(label('profile/inbox-kem'), pidBytes, u32be(e)), length: MLKEM768.seedLength });
+  try {
+    const kp = await MLKEM768.derive(seed);
+    return { inboxKem: kp.publicKey, inboxKemPriv: kp.privateKey };
+  } finally {
+    wipe(seed);
+  }
 }
 
 export function inboxAad(pidBytes, epoch, inboxPub) {
@@ -240,8 +260,24 @@ export async function openProfileEpoch(kek, st, e) {
   const ps = await psHkdf(kek, b64urlDecode(x.ps_w, 40));
   const keys = await deriveProfileKeys(ps);
   const pub = b64urlDecode(x.inbox_pub, 65);
-  const inboxPriv = await unwrapInbox(keys.inboxWrap, profileIdBytes(st.profile_id), e, pub, b64urlDecode(x.inbox_w, 60));
-  return { ps, sync: keys.sync, files: keys.files, out: keys.out, inboxPub: pub, inboxPriv };
+  const pid = profileIdBytes(st.profile_id);
+  const inboxPriv = await unwrapInbox(keys.inboxWrap, pid, e, pub, b64urlDecode(x.inbox_w, 60));
+  const { inboxKem, inboxKemPriv } = await deriveInboxKem(ps, pid, e);
+  return { ps, sync: keys.sync, files: keys.files, out: keys.out, inboxPub: pub, inboxPriv, inboxKem, inboxKemPriv };
+}
+
+/**
+ * The public half of epoch `e`'s inbox, as a sender needs it: { inbox_pub, inbox_kem } in base64url. Publishing
+ * `inbox_kem` goes with the first caller of §26.2, in a frame that accepts the field before any Central sends it
+ * (profile records are a closed schema, so a phone on an older frame would refuse the record).
+ */
+export async function inboxPublic(kek, st, e) {
+  const x = st.epochs.find((y) => y.e === e);
+  if (!x) throw new LinkError('epoch-unknown', `epoch ${e}`);
+  const ps = await psHkdf(kek, b64urlDecode(x.ps_w, 40));
+  const { inboxKem, inboxKemPriv } = await deriveInboxKem(ps, profileIdBytes(st.profile_id), e);
+  inboxKemPriv.wipe();
+  return { inbox_pub: x.inbox_pub, inbox_kem: b64url(inboxKem) };
 }
 
 /** Record that `deviceKey` has been sent epochs up to `e` (pure). */
@@ -298,6 +334,21 @@ export class ProfileKeyring {
     this.profileId = profileId;
     this.profileIdBytes = profileIdBytes(profileId);
     this.map = new Map();
+    this.kem = new Map();
+  }
+
+  /**
+   * The ML-KEM-768 half of epoch `e`'s inbox ({ inboxKem, inboxKemPriv }), derived from ps_P[e] on first use and
+   * kept: one ML-KEM key generation per epoch, only for epochs something is sealed to or opened from.
+   */
+  inboxKem(e) {
+    const k = this.epoch(e);
+    if (!this.kem.has(e)) {
+      const p = deriveInboxKem(k.ps, this.profileIdBytes, e);
+      p.catch(() => this.kem.delete(e));
+      this.kem.set(e, p);
+    }
+    return this.kem.get(e);
   }
 
   get current() {
@@ -327,7 +378,10 @@ export class ProfileKeyring {
     }
     const got = [];
     for (const x of msg.epochs) got.push(await importEpoch(this.profileIdBytes, x));
-    for (const k of got) this.map.set(k.e, k);
+    for (const k of got) {
+      this.map.set(k.e, k);
+      this.kem.delete(k.e);
+    }
     return this;
   }
 }

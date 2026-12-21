@@ -106,6 +106,16 @@ export const MLKEM768 = Object.freeze({
   },
 
   /**
+   * A key pair derived from a 64-byte secret seed (d || z), for keys that must be re-derivable from a secret the
+   * person holds: the ML-KEM half of a sealed profile's unlock key (core/person-unlock.js). The caller wipes `seed`;
+   * this module keeps only its own copy, wiped with the key.
+   */
+  async derive(seed) {
+    if (!isBytes(seed) || seed.length !== SEED_LEN) throw new LinkError('range', 'ML-KEM-768 seed must be 64 bytes');
+    return fromSeed(seed);
+  },
+
+  /**
    * Encapsulate to raw public key bytes (FIPS 203 §7.2 checks). Returns
    * { ciphertext (1088), sharedSecret (32, raw: the caller wipes it) }.
    * `testRandomness` (the 32-byte m of Algorithm 17) is for vectors ONLY.
