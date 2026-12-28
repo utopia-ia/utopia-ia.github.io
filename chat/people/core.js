@@ -151,6 +151,8 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     store = await openStore(pid);
     await readAll();
     const got = await lead();
+    // what has expired goes before anything shows, with or without a network (Kiko: «para siempre de verdad»)
+    if (got) { await sweep().catch((e) => log('sweep', e)); startSweeper(); }
     state = got ? 'ready' : 'elsewhere';
     emit('state');
     if (got) connect().catch((e) => log('connect', e));
@@ -173,6 +175,8 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
         if (!answered) { answered = true; resolve(true); return new Promise(() => {}); }
         // the other tab closed: this one runs from now on
         await readAll();
+        await sweep().catch((e) => log('sweep', e));
+        startSweeper();
         state = 'ready';
         emit('state');
         connect().catch((e) => log('connect', e));
@@ -578,6 +582,8 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
         const m = content.kind === 'text'
           ? { key, personId: pid, msgId: content.msg_id, mine: false, fromDevice: enc(from.deviceId), seq: content.seq, sentAt: content.sent_at, ts: now(), kind: 'text', text: content.body.text, status: 'received' }
           : { key, personId: pid, msgId: content.msg_id, mine: false, fromDevice: enc(from.deviceId), seq: content.seq, sentAt: content.sent_at, ts: now(), kind: 'attach', media: mediaOf(content.body), body: content.body, text: content.body.caption ?? '', status: 'received', got: false };
+        // a disappearing message: gone ttl after it arrives here, on this device as on every other
+        if (content.ttl) m.expiresAt = m.ts + content.ttl * 1000;
         if (m.kind === 'attach') fetchMedia = m;
         ops.push({ put: [key, m] });
         c2.lastTs = m.ts;
@@ -585,6 +591,13 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
         c2.lastMedia = m.kind === 'attach' ? mediaTag(m.media) : null;
         c2.lastMine = false;
         c2.unread = (c2.unread ?? 0) + 1;
+        shown = true;
+      }
+    } else if (content.kind === 'timer' && content.chat_id === c.chatId) {
+      const key = `msg:${pid}:${content.msg_id}`;
+      if (!(await store.get(key))) {
+        ops.push({ put: [key, { key, personId: pid, msgId: content.msg_id, mine: false, seq: content.seq, sentAt: content.sent_at, ts: now(), kind: 'timer', ttl: content.body.ttl, status: 'received' }] });
+        c2.ttl = content.body.ttl || 0;
         shown = true;
       }
     } else if (content.kind === 'receipt') {
@@ -602,8 +615,9 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     contacts.set(pid, shown ? c2 : c);
     if (newOpk) topUpOpk(newOpk).catch((e) => log('opk', e));
     if (fetchMedia) download(fetchMedia).catch((e) => { log('download', e); retryDownloads(); });
-    if (shown) {
-      emit('message', { personId: pid, incoming: true, text: content.kind === 'attach' ? content.body.caption ?? '' : content.body.text, media: content.kind === 'attach' ? mediaTag(mediaOf(content.body)) : null });
+    if (shown && content.kind === 'timer') emit('message', { personId: pid, timer: content.body.ttl });
+    else if (shown) {
+      emit('message', { personId: pid, incoming: true, text: content.kind === 'attach' ? (content.body.once ? '' : content.body.caption ?? '') : content.body.text, media: content.kind === 'attach' ? mediaTag(mediaOf(content.body)) : null });
       sendReceipt(pid, from.deviceId, content.seq, false).catch((e) => log('receipt', e));
     } else if (content.kind === 'receipt') emit('message', { personId: pid });
     return true;
@@ -650,7 +664,10 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
 
   function content(c, kind, body) {
     device = { ...device, seq: device.seq + 1 };
-    return { v: 1, kind, chat_id: c.chatId, msg_id: enc(randomBytes(16)), seq: device.seq, sent_at: now(), body };
+    const ct = { v: 1, kind, chat_id: c.chatId, msg_id: enc(randomBytes(16)), seq: device.seq, sent_at: now(), body };
+    // the chat's disappearing setting goes with every message a member reads (message.js MAY_EXPIRE)
+    if (c.ttl && msg.MAY_EXPIRE.includes(kind)) ct.ttl = c.ttl;
+    return ct;
   }
 
   // ---------------------------------------------------------------- attachments
@@ -659,7 +676,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   function mediaOf(b) {
     const type = b.mime.split('/')[0];
     const round = type === 'video' && b.w && b.w === b.h && b.dur && b.dur <= 60_000 && !b.name; // a video note
-    return { mime: b.mime, type: ['image', 'video', 'audio'].includes(type) ? type : 'file', size: b.size, name: b.name ?? null, w: b.w ?? null, h: b.h ?? null, dur: b.dur ?? null, wave: b.wave ?? null, thumb: b.thumb ?? null, caption: b.caption ?? null, round: !!round };
+    return { mime: b.mime, type: ['image', 'video', 'audio'].includes(type) ? type : 'file', size: b.size, name: b.name ?? null, w: b.w ?? null, h: b.h ?? null, dur: b.dur ?? null, wave: b.wave ?? null, thumb: b.thumb ?? null, caption: b.caption ?? null, round: !!round, once: b.once === true };
   }
   /** What a list shows of an attachment: its caption; the screen names the kind in its own language (lastMedia). */
   const mediaTag = (md) => ({ type: md.type, round: md.round, name: md.name });
@@ -723,14 +740,16 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     return serial(async () => {
       const sealed = await encryptAttachment(file.bytes);
       const d0 = c.devices.find((d) => !(c.removed ?? []).includes(enc(d.deviceId)));
-      const put = await sender.blobPut(d0.inboxId, c.capsTo[enc(d0.deviceId)], sealed.ciphertext, { devices: c.devices.length });
+      // a view-once file is read once by each of the person's devices, then mb forgets it
+      const put = await sender.blobPut(d0.inboxId, c.capsTo[enc(d0.deviceId)], sealed.ciphertext, { devices: c.devices.length, ...(file.once ? { maxReads: c.devices.length } : {}) });
       const body = { blob: enc(put.ref), key: enc(sealed.key), digest: enc(sealed.digest), size: sealed.size, mime: file.mime };
       if (file.name) body.name = file.name;
       if (file.w && file.h) { body.w = Math.round(file.w); body.h = Math.round(file.h); }
       if (file.dur) body.dur = Math.max(1, Math.round(file.dur));
       if (file.wave?.length) body.wave = enc(file.wave);
       if (file.thumb?.length) body.thumb = enc(file.thumb);
-      if (file.caption?.trim()) body.caption = file.caption;
+      if (file.caption?.trim() && !file.once) body.caption = file.caption;
+      if (file.once) { body.once = true; delete body.thumb; }
       const ct = content(c, 'attach', body);
       msg.checkContent(ct);
       const key = `msg:${pid}:${ct.msg_id}`;
@@ -738,12 +757,86 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
       const m = { key, personId: pid, msgId: ct.msg_id, mine: true, seq: ct.seq, sentAt: ct.sent_at, ts: now(), kind: 'attach', media: md, text: md.caption ?? '', status: 'queued', got: true, content: ct };
       const c2 = { ...c, lastTs: m.ts, lastText: m.text, lastMedia: mediaTag(md), lastMine: true };
       contacts.set(pid, c2);
-      await store.putBytes(`media:${pid}:${ct.msg_id}`, file.bytes);
+      // the sender keeps no copy of a view-once file: it is the other person's to open, once
+      if (file.once) m.got = false; else await store.putBytes(`media:${pid}:${ct.msg_id}`, file.bytes);
       await store.batch([{ put: [key, m] }, { put: ['device', device] }, { put: [`contact:${pid}`, c2] }, { put: [`outbox:${ct.msg_id}`, { key, personId: pid }] }]);
       emit('message', { personId: pid });
       await flush(key);
       return { msgId: ct.msg_id };
     });
+  }
+
+  // ---------------------------------------------------------------- disappearing messages, view-once
+
+  /** The chat's disappearing setting: 0 (off), or one of message.js TTLS. Both sides see a line and apply it. */
+  async function setTimer(pid, ttl) {
+    need();
+    const c = contacts.get(pid);
+    if (!c) throw new PeopleError('unknown', 'not one of your people');
+    if (ttl !== 0 && !msg.TTLS.includes(ttl)) throw new PeopleError('schema', 'that length is not offered');
+    return serial(async () => {
+      const ct = content(c, 'timer', { ttl });
+      msg.checkContent(ct);
+      const key = `msg:${pid}:${ct.msg_id}`;
+      const m = { key, personId: pid, msgId: ct.msg_id, mine: true, seq: ct.seq, sentAt: ct.sent_at, ts: now(), kind: 'timer', ttl, status: 'queued', content: ct };
+      const c2 = { ...c, ttl };
+      contacts.set(pid, c2);
+      await store.batch([{ put: [key, m] }, { put: ['device', device] }, { put: [`contact:${pid}`, c2] }, { put: [`outbox:${ct.msg_id}`, { key, personId: pid }] }]);
+      emit('message', { personId: pid, timer: ttl });
+      if (online) await flush(key);
+    });
+  }
+
+  /** Erase one message for good: its file overwritten and deleted, then the message itself (store.js shred). */
+  async function erase(pid, m, tombstone = null) {
+    if (m.kind === 'attach') await store.shred(`media:${pid}:${m.msgId}`);
+    await store.shred(m.key);
+    if (tombstone) await store.put(m.key, tombstone);
+  }
+
+  /** A view-once file was opened and closed: gone from this device; the message says «Abierta». */
+  const openedOnce = (pid, msgId) => serial(() => openedOnceNow(pid, msgId));
+  async function openedOnceNow(pid, msgId) {
+    const key = `msg:${pid}:${msgId}`;
+    const m = await store.get(key);
+    if (!m || m.kind !== 'attach' || !m.media?.once) return;
+    await erase(pid, m, { key, personId: pid, msgId, mine: m.mine, seq: m.seq, sentAt: m.sentAt, ts: m.ts, kind: 'attach', media: { ...m.media, wave: null, thumb: null }, text: '', status: m.status, got: false, opened: true, ...(m.expiresAt ? { expiresAt: m.expiresAt } : {}) });
+    emit('message', { personId: pid, opened: msgId });
+  }
+
+  /**
+   * Disappearing messages whose time came: erased everywhere on this device (each device does the same). In the same
+   * line as receiving: a receipt read before the erase and written after it would bring a message back.
+   */
+  const sweep = () => serial(() => sweepNow());
+  async function sweepNow() {
+    if (!store) return 0;
+    let total = 0;
+    const t = now();
+    for (const c of contacts.values()) {
+      let n = 0;
+      for (const { value: m } of await store.list(`msg:${c.personId}:`)) {
+        // a message still waiting to go has no clock yet (its expiry is set when it is sent)
+        if (!m.expiresAt || m.expiresAt > t || m.status === 'queued') continue;
+        await erase(c.personId, m);
+        n++;
+      }
+      total += n;
+      if (n) {
+        const left = (await store.list(`msg:${c.personId}:`)).map((x) => x.value).filter((x) => x.kind !== 'timer').sort((a, b) => b.ts - a.ts)[0];
+        const c2 = { ...contacts.get(c.personId), lastText: left?.text ?? '', lastMedia: left?.kind === 'attach' ? mediaTag(left.media) : null, lastTs: left?.ts ?? c.lastTs };
+        contacts.set(c.personId, c2);
+        await store.put(`contact:${c.personId}`, c2);
+        emit('message', { personId: c.personId, expired: true });
+      }
+    }
+    return total;
+  }
+  let sweeper = null;
+  function startSweeper() {
+    if (sweeper || !running) return;
+    sweep().catch((e) => log('sweep', e));
+    sweeper = setInterval(() => sweep().catch((e) => log('sweep', e)), 30_000);
   }
 
   async function send(pid, text) {
@@ -759,6 +852,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
       const ct = content(c, 'text', { text: t });
       msg.checkContent(ct);
       const key = `msg:${pid}:${ct.msg_id}`;
+      // a disappearing message's clock starts when it goes (flush), not while it waits for a network
       const m = { key, personId: pid, msgId: ct.msg_id, mine: true, seq: ct.seq, sentAt: ct.sent_at, ts: now(), kind: 'text', text: t, status: 'queued', content: ct };
       const c2 = { ...c, lastTs: m.ts, lastText: t, lastMedia: null, lastMine: true };
       contacts.set(pid, c2);
@@ -777,8 +871,10 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     if (!c || c.state === 'blocked') return;
     const failed = await deliver(c, m.content);
     if (failed.length === c.devices.length) return; // still queued
-    const { content: _drop, ...kept } = m;
-    await store.batch([{ put: [key, { ...kept, status: 'sent', undelivered: failed }] }, { del: `outbox:${m.msgId}` }]);
+    const { content: sent, ...kept } = m;
+    // message.js: the sender keeps a disappearing message ttl after it is sent
+    const expiry = sent?.ttl ? { expiresAt: now() + sent.ttl * 1000 } : {};
+    await store.batch([{ put: [key, { ...kept, ...expiry, status: 'sent', undelivered: failed }] }, { del: `outbox:${m.msgId}` }]);
     emit('message', { personId: m.personId });
   }
 
@@ -896,6 +992,8 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     retryTimer = null;
     clearTimeout(retryTimer2);
     retryTimer2 = null;
+    clearInterval(sweeper);
+    sweeper = null;
     // what is being handled finishes and is kept first: another page may open this store right after
     await chain;
     await Promise.all([owner?.disconnect(), sender?.disconnect()]);
@@ -904,7 +1002,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   // defineProperties, not assign: assign would copy each getter's value once instead of the getter
   return Object.defineProperties(ev, Object.getOwnPropertyDescriptors({
     load, refresh, createMe, setMyName, invite, cancelInvite, readInvitation, acceptInvitation, forgetPending,
-    send, sendAttach, media, messages, markRead, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush,
+    send, sendAttach, media, messages, markRead, setTimer, openedOnce, sweep, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush,
     get pushOn() { return !!device?.push; },
     get state() { return state; },
     get online() { return online; },

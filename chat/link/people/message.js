@@ -173,10 +173,20 @@ export const KINDS = Object.freeze([
   'self.sync',
   'history.chunk',
   'session.reset',
+  'timer',
 ]);
 
+/**
+ * Disappearing messages (Kiko, 2026-12-28: «configurar los mensajes 24 h y que se elimine para siempre de verdad»): a
+ * message may carry `ttl`, the seconds every device keeps it after it arrives (the sender's, after it is sent); then
+ * each device erases it and its file for good. A chat's setting travels as a `timer` message, which every member's
+ * device shows as a line («… activó los mensajes temporales: 24 horas») and applies to what it sends next. Only these
+ * lengths: 24 hours, 7 days, 90 days; 0 in a `timer` turns it off.
+ */
+export const TTLS = Object.freeze([86400, 604800, 7776000]);
+
 /** Kinds that wake a phone and get receipts. */
-export const VISIBLE = Object.freeze(['text', 'attach', 'elffuss', 'card', 'group.invite']);
+export const VISIBLE = Object.freeze(['text', 'attach', 'elffuss', 'card', 'group.invite', 'timer']);
 
 /**
  * Kinds that exist only while both sides are online: never stored (not in the
@@ -509,8 +519,15 @@ export function savedName(b) {
 
 /** An `attach` body: where the ciphertext waits (`blob`, read by people/home), its key, digest and what it is. */
 export function checkAttach(b) {
-  exactKeys(obj(b, 'attach'), MEDIA, ['name', 'w', 'h', 'dur', 'wave', 'thumb', 'caption', 'reply_to', 'fwd', 'mentions']);
+  exactKeys(obj(b, 'attach'), MEDIA, ['name', 'w', 'h', 'dur', 'wave', 'thumb', 'caption', 'reply_to', 'fwd', 'mentions', 'once']);
   const type = checkMedia(b, [...ATTACH_MIME, ...Object.keys(FILE_MIME)], MAX_ATTACH);
+  // «Ver una vez»: a photo, a video or a voice note the receiver opens once; its device then erases it. Nothing of it
+  // shows before the tap (no thumbnail, no caption), and it is not forwarded.
+  if (b.once !== undefined) {
+    if (b.once !== true) throw new LinkError('schema', 'once is true or absent');
+    if (type !== 'image' && type !== 'video' && type !== 'audio') throw new LinkError('schema', 'once is for photos, videos and voice notes');
+    if (b.thumb !== undefined || b.caption !== undefined || b.fwd !== undefined) throw new LinkError('schema', 'a view-once file shows nothing before it is opened');
+  }
   if (b.name !== undefined) checkFileName(b.name);
   if (type === 'file' && b.name === undefined) throw new LinkError('schema', 'a document carries its name');
   if (b.dur !== undefined) {
@@ -915,6 +932,10 @@ const BODIES = {
     if (list(b.changes, 8, 'changes').length < 1) throw new LinkError('schema', 'changes');
     for (const c of b.changes) BODIES['group.change'](obj(c, 'change'));
   },
+  timer(b) {
+    exactKeys(b, ['ttl']);
+    if (b.ttl !== 0 && !TTLS.includes(b.ttl)) throw new LinkError('schema', 'timer is off (0), 24 h, 7 d or 90 d');
+  },
   receipt(b) {
     exactKeys(b, ['upto', 'read']);
     const entries = Object.entries(obj(b.upto, 'upto'));
@@ -965,8 +986,15 @@ export const SUPPORTED = Object.freeze(Object.keys(BODIES));
 export const MAX_SENT_AT = 2 ** 42;
 
 /** Check a content object; returns it. */
+/** Kinds that may disappear (`ttl`): what a member reads; not the chat's own bookkeeping. */
+export const MAY_EXPIRE = Object.freeze(['text', 'attach', 'elffuss']);
+
 export function checkContent(c) {
-  exactKeys(obj(c, 'content'), ['v', 'kind', 'chat_id', 'msg_id', 'seq', 'sent_at', 'body'], ['state_hash']);
+  exactKeys(obj(c, 'content'), ['v', 'kind', 'chat_id', 'msg_id', 'seq', 'sent_at', 'body'], ['state_hash', 'ttl']);
+  if (c.ttl !== undefined) {
+    if (!TTLS.includes(c.ttl)) throw new LinkError('schema', 'ttl is 24 h, 7 d or 90 d');
+    if (!MAY_EXPIRE.includes(c.kind)) throw new LinkError('schema', 'only text, attach and elffuss disappear');
+  }
   if (c.v !== 1) throw new LinkError('schema', 'content version');
   if (!KINDS.includes(c.kind)) throw new LinkError('schema', 'unknown kind');
   const check = BODIES[c.kind];

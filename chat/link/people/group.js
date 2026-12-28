@@ -116,7 +116,8 @@ export const PERMS = Object.freeze(['all', 'admins']);
 /** What a v1 state allows, and what a new chat starts with. */
 export const V1_PERM = Object.freeze({ info: 'admins', send: 'all', add: 'admins' });
 /** Kinds perm.send = 'admins' keeps to admins (`pin` follows perm.info). */
-export const SEND_GATED = Object.freeze(['text', 'attach', 'card', 'elffuss', 'edit', 'typing']);
+// `timer` (disappearing messages, 2026-12-28) changes what everyone's next messages do: who may send decides it.
+export const SEND_GATED = Object.freeze(['text', 'attach', 'card', 'elffuss', 'edit', 'typing', 'timer']);
 /** Kinds a kids chat never carries, from anyone: edits and shared contacts (message.md «Kids chats»). */
 const KIDS_REFUSED = Object.freeze(['edit', 'card']);
 const ZERO_HASH = enc(new Uint8Array(HASH_LEN));

@@ -73,6 +73,12 @@ const T = {
     tooBig: 'Too big: up to 25 MB.', noMic: 'Elffuss may not use the microphone. Allow it in the browser settings.', noCamera: 'Elffuss may not use the camera. Allow it in the browser settings.',
     noRecord: 'This browser cannot record here.', unreadable: 'That file could not be read.',
     kind: { image: 'Photo', video: 'Video', round: 'Video note', audio: 'Voice note', file: 'Document' }, downloading: 'Downloading…', mediaGone: 'No longer available', play: 'Play', pause: 'Pause', save: 'Save',
+    timerRow: 'Disappearing messages', timerOff: 'Off', timerH: 'Disappearing messages',
+    timerP: 'New messages in this chat disappear for good from both phones after this time. Photos and voice notes too.',
+    ttl: { 0: 'Off', 86400: '24 hours', 604800: '7 days', 7776000: '90 days' },
+    timerMine: (x) => (x ? `You turned on disappearing messages: ${x}` : 'You turned off disappearing messages'),
+    timerTheirs: (n, x) => (x ? `${n} turned on disappearing messages: ${x}` : `${n} turned off disappearing messages`),
+    onceItem: 'Photo or video, view once', onceLabel: (k) => `${k} · view once`, openOnce: 'Open', opened: 'Opened', onceSent: 'View once',
     welcomeH: 'Invited by someone?', welcomeP: 'If someone sent you a link to talk on Elffuss, paste it here.', pasteInvite: 'Paste the invitation', justElffuss: 'No, I want to ask Elffuss',
     notify: 'Notify me when they write', notifySub: 'Even with Elffuss closed', notifyOn: 'Notifications on', notifyOnSub: 'On this device, even with Elffuss closed',
     notifyDenied: 'Notifications are blocked for elffuss.com in this browser\'s settings.', notifyFailed: 'They could not be turned on. Try again in a moment.',
@@ -129,6 +135,12 @@ const T = {
     tooBig: 'Demasiado grande: hasta 25 MB.', noMic: 'Elffuss no puede usar el micrófono. Permítelo en los ajustes del navegador.', noCamera: 'Elffuss no puede usar la cámara. Permítelo en los ajustes del navegador.',
     noRecord: 'Este navegador no puede grabar aquí.', unreadable: 'No se ha podido leer ese archivo.',
     kind: { image: 'Foto', video: 'Vídeo', round: 'Nota de vídeo', audio: 'Nota de voz', file: 'Documento' }, downloading: 'Descargando…', mediaGone: 'Ya no está disponible', play: 'Reproducir', pause: 'Pausa', save: 'Guardar',
+    timerRow: 'Mensajes temporales', timerOff: 'Desactivados', timerH: 'Mensajes temporales',
+    timerP: 'Los mensajes nuevos de este chat desaparecen para siempre de los dos móviles pasado este tiempo. También las fotos y las notas de voz.',
+    ttl: { 0: 'Desactivados', 86400: '24 horas', 604800: '7 días', 7776000: '90 días' },
+    timerMine: (x) => (x ? `Has activado los mensajes temporales: ${x}` : 'Has desactivado los mensajes temporales'),
+    timerTheirs: (n, x) => (x ? `${n} ha activado los mensajes temporales: ${x}` : `${n} ha desactivado los mensajes temporales`),
+    onceItem: 'Foto o vídeo, ver una vez', onceLabel: (k) => `${k} · ver una vez`, openOnce: 'Abrir', opened: 'Abierta', onceSent: 'Ver una vez',
     welcomeH: '¿Te han invitado?', welcomeP: 'Si alguien te mandó un enlace para hablar en Elffuss, pégalo aquí.', pasteInvite: 'Pegar invitación', justElffuss: 'No, quiero preguntar a Elffuss',
     notify: 'Avisarme cuando me escriban', notifySub: 'Aunque Elffuss esté cerrado', notifyOn: 'Avisos activados', notifyOnSub: 'En este aparato, aunque Elffuss esté cerrado',
     notifyDenied: 'Los avisos de elffuss.com están bloqueados en los ajustes de este navegador.', notifyFailed: 'No se han podido activar. Inténtalo en un momento.',
@@ -270,6 +282,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       case 'unknown': return unknownView(v.arg);
       case 'pick': return pickView();
       case 'welcome': return welcomeView();
+      case 'timer': return timerView(v.arg);
       default: return home();
     }
   }
@@ -596,10 +609,12 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       media: h('input', { type: 'file', hidden: true, accept: 'image/*,video/*', multiple: true, 'data-ppl': 'file-media' }),
       camera: h('input', { type: 'file', hidden: true, accept: 'image/*', capture: 'environment', 'data-ppl': 'file-camera' }),
       doc: h('input', { type: 'file', hidden: true, multiple: true, 'data-ppl': 'file-doc' }),
+      once: h('input', { type: 'file', hidden: true, accept: 'image/*,video/*', 'data-ppl': 'file-once' }),
     };
     const menu = h('div', { class: 'ppl-attmenu', role: 'menu', hidden: true, 'data-ppl': 'attmenu' },
       h('button', { type: 'button', role: 'menuitem', 'data-att': 'media', onclick: () => { menu.hidden = true; pickers.media.click(); } }, icon('image'), t().photoVideo),
       matchMedia('(pointer: coarse)').matches ? h('button', { type: 'button', role: 'menuitem', 'data-att': 'camera', onclick: () => { menu.hidden = true; pickers.camera.click(); } }, icon('camera'), t().camera) : null,
+      h('button', { type: 'button', role: 'menuitem', 'data-att': 'once', onclick: () => { menu.hidden = true; pickers.once.click(); } }, icon('round'), t().onceItem),
       h('button', { type: 'button', role: 'menuitem', 'data-att': 'doc', onclick: () => { menu.hidden = true; pickers.doc.click(); } }, icon('doc'), t().document));
     const plus = h('button', { class: 'ppl-ib', type: 'button', 'aria-label': t().attach, 'aria-haspopup': 'menu', 'data-ppl': 'attach', onclick: () => { menu.hidden = !menu.hidden; } }, icon('plus'));
     for (const [k, inp] of Object.entries(pickers)) inp.addEventListener('change', () => { const files = [...inp.files]; inp.value = ''; sendFiles(pid, files, k, status); });
@@ -667,6 +682,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
         const type = from === 'doc' ? 'file' : f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : 'file';
         status.textContent = t().sending(t().kind[type].toLowerCase());
         const file = type === 'image' ? await prepareImage(f) : type === 'video' ? await prepareVideo(f) : await prepareFile(f);
+        if (from === 'once' && (type === 'image' || type === 'video')) { file.once = true; delete file.thumb; }
         await sendPrepared(pid, file, t().kind[type].toLowerCase(), status);
       } catch (x) {
         status.textContent = x instanceof MediaError ? (x.code === 'big' ? t().tooBig : t().unreadable) : t().sendFailed;
@@ -753,6 +769,29 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       icon('doc'), h('span', { class: 't' }, h('b', { text: md.name || label }), h('small', { text: m.got ? `${kb} · ${t().save}` : m.expired ? t().mediaGone : t().downloading })));
   }
 
+  /** A view-once file: nothing of it before the tap; opened once in the viewer, then gone («Abierta»). */
+  function onceBody(c, m) {
+    const md = m.media;
+    const kind = t().kind[md.round ? 'round' : md.type];
+    if (m.mine) return h('span', { class: 'ppl-once' }, icon('round'), h('span', { text: m.opened ? t().opened : t().onceLabel(kind) }));
+    if (m.opened) return h('span', { class: 'ppl-once done' }, icon('round'), h('span', { text: t().opened }));
+    return h('button', { class: 'ppl-once', type: 'button', 'data-ppl': 'open-once', disabled: !m.got, onclick: async () => {
+      const u = await urlOf(c.personId, m);
+      if (!u) return;
+      const done = () => { URL.revokeObjectURL(u); urls.delete(m.msgId); core.openedOnce(c.personId, m.msgId).catch(() => {}); };
+      if (md.type === 'image') onceViewer(h('img', { src: u, alt: kind }), done);
+      else if (md.type === 'video') onceViewer(h('video', { src: u, autoplay: true, playsinline: true, controls: true }), done);
+      else { const a = h('audio', { src: u, autoplay: true, controls: true }); onceViewer(a, done); }
+    } }, icon('round'), h('span', { text: m.got ? t().onceLabel(kind) : t().downloading }));
+  }
+
+  function onceViewer(el, done) {
+    const v = h('div', { class: 'ppl-viewer', role: 'dialog', 'data-ppl': 'viewer', onclick: (e) => { if (e.target === v || e.target.closest('[data-close]')) close2(); } },
+      h('button', { class: 'ppl-ib', type: 'button', 'aria-label': t().close, 'data-close': true }, icon('close')), el);
+    const close2 = () => { el.pause?.(); el.removeAttribute('src'); v.remove(); done(); };
+    dialog.append(v);
+  }
+
   // The last messages painted for each chat: a chat paints from here at once, then from the store, so it never shows
   // empty while the store answers (in WebKit that blank was long enough to see).
   const feedCache = new Map();
@@ -772,7 +811,16 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     for (const m of msgs) {
       const k = dayKey(m.ts);
       if (k !== day) { day = k; out.push(h('p', { class: 'ppl-day', text: dayLabel(m.ts) })); }
-      const meta = h('span', { class: 'ppl-meta' }, hm(m.ts), m.mine ? tick(m) : null);
+      if (m.kind === 'timer') {
+        const x = m.ttl ? t().ttl[m.ttl].toLowerCase() : null;
+        out.push(h('p', { class: 'ppl-sys', 'data-ppl': 'timer-line' }, icon('clock', 'ic ppl-sys-ic'), ' ', m.mine ? t().timerMine(x) : t().timerTheirs(shown(c), x)));
+        continue;
+      }
+      const meta = h('span', { class: 'ppl-meta' }, m.expiresAt ? icon('clock', 'ic ppl-tick') : null, hm(m.ts), m.mine ? tick(m) : null);
+      if (m.kind === 'attach' && m.media.once) {
+        out.push(h('div', { class: `ppl-m ${m.mine ? 'me' : 'them'} media once`, 'data-msg': m.msgId, 'data-kind': 'once' }, onceBody(c, m), meta));
+        continue;
+      }
       if (m.kind === 'attach') {
         const md = m.media;
         out.push(h('div', { class: `ppl-m ${m.mine ? 'me' : 'them'} media ${md.round ? 'round' : md.type} ${m.status === 'queued' ? 'queued' : ''}`.replace(/\s+/g, ' ').trim(), 'data-msg': m.msgId, 'data-kind': md.round ? 'round' : md.type },
@@ -795,7 +843,8 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
         h('button', { class: 'ppl-btn', type: 'button', onclick: () => replace('chat', pid) }, icon('bubble'), t().write),
         h('button', { class: 'ppl-btn ghost', type: 'button', 'data-ppl': 'compare', onclick: () => go('words', pid) }, icon('shield'), t().compare)),
       h('div', { class: 'ppl-group' },
-        h('button', { class: 'ppl-row plain', type: 'button', 'data-ppl': 'rename', onclick: () => go('rename', pid) }, icon('edit'), h('div', { class: 't' }, h('b', { text: t().rename }), h('small', { text: t().renameSub })))),
+        h('button', { class: 'ppl-row plain', type: 'button', 'data-ppl': 'rename', onclick: () => go('rename', pid) }, icon('edit'), h('div', { class: 't' }, h('b', { text: t().rename }), h('small', { text: t().renameSub }))),
+        h('button', { class: 'ppl-row plain', type: 'button', 'data-ppl': 'timer', onclick: () => go('timer', pid) }, icon('clock'), h('div', { class: 't' }, h('b', { text: t().timerRow }), h('small', { text: t().ttl[c.ttl || 0] })))),
       h('div', { class: 'ppl-group' },
         c.state === 'blocked'
           ? h('button', { class: 'ppl-row plain', type: 'button', onclick: async () => { await core.unblock(pid); paint(); } }, icon('block'), h('div', { class: 't' }, h('b', { text: t().unblock })))
@@ -828,6 +877,17 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
         h('button', { class: 'ppl-btn ghost', type: 'button', onclick: async () => { await core.setVerified(pid, false); note.textContent = t().notSameP; } }, t().notSame)),
       note);
     return [bar({ title: shown(c) }), page];
+  }
+
+  function timerView(pid) {
+    const c = core.contact(pid);
+    if (!c) return home();
+    const page = h('div', { class: 'ppl-page' }, h('p', { text: t().timerP }),
+      h('div', { class: 'ppl-group', role: 'radiogroup', 'aria-label': t().timerH }, ...[0, 86400, 604800, 7776000].map((ttl) => h('button', {
+        class: 'ppl-row plain', type: 'button', role: 'radio', 'aria-checked': String((c.ttl || 0) === ttl), 'data-ttl': String(ttl),
+        onclick: async () => { if ((c.ttl || 0) !== ttl) await core.setTimer(pid, ttl); goBack(); },
+      }, h('div', { class: 't' }, h('b', { text: t().ttl[ttl] })), (c.ttl || 0) === ttl ? icon('check') : null))));
+    return [bar({ title: t().timerH }), page];
   }
 
   function renameView(pid) {

@@ -316,3 +316,13 @@ button.ppl-row:hover { background: color-mix(in srgb, var(--ef-board) 60%, trans
 .ppl-invite-card small { display: block; color: var(--ef-graphite); font-size: var(--ef-text-xs); line-height: 1.35; }
 .ppl-invite-card .ppl-btn { min-height: 36px; padding: 0 12px; flex: none; font-size: var(--ef-text-sm); }
 .ppl-invite-card .ppl-ib { width: 36px; height: 36px; flex: none; color: var(--ef-graphite); }
+
+/* disappearing messages: the line that says so; view-once: a button that shows nothing of what it holds */
+.ppl-sys-ic { width: 14px; height: 14px; vertical-align: -2px; }
+.ppl-once { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.ppl-once .ic { width: 22px; height: 22px; color: var(--ppl-accent); }
+.ppl-once.done, .ppl-once[disabled] { color: var(--ef-graphite); font-weight: 500; cursor: default; }
+.ppl-once.done .ic { color: var(--ef-graphite); }
+.ppl-m.media.once { padding: 4px 9px; }
+.ppl-viewer video, .ppl-viewer audio { max-width: 100%; max-height: 100%; }
+[role="radio"][aria-checked="true"] .ic { color: var(--ppl-accent); }

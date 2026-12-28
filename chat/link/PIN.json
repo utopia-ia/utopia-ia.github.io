@@ -3,6 +3,7 @@
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show), and frame/ is what its deploy/product-frame.mjs builds at that commit, served at /link/; node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
   "commit": "ee93f62fab7c6237438ad77d4e74de11fc6c1b7d",
+  "people_commit": "02df001a7c3b3ad3bf5b608dc7c1b3230a6ed306",
   "files": [
     {
       "from": "client/link-client.js",
@@ -77,7 +78,7 @@
     {
       "from": "people/group.js",
       "to": "people/group.js",
-      "sha256": "f570b95322416b51e275d0c2726a9b7c1e841736e9f27796be5c18355344d4d2"
+      "sha256": "c6c13287187167f44c29dbb834323f2b19e4d0ebde20af17a1d062e662e1669d"
     },
     {
       "from": "people/handle.js",
@@ -107,7 +108,7 @@
     {
       "from": "people/message.js",
       "to": "people/message.js",
-      "sha256": "f05f6439849f4e373a7aab7c6db9a4c988bda00fa177513f2c9babfb385a2805"
+      "sha256": "8cda8e6247f43e8589d45a92849a004c463d53c0aa2463088a36e33e265c5fdd"
     },
     {
       "from": "people/ratchet-dr.js",
