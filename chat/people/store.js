@@ -183,6 +183,52 @@ export async function sealedStore(raw) {
     async put(k, v) { return this.batch([{ put: [k, v] }]); },
     async del(k) { return this.batch([{ del: k }]); },
     async wipe() { await raw.wipe(); },
+    /** A photo, a voice note, a video: bytes sealed as they are (no JSON on the way), each with its own random key. */
+    async putBytes(k, bytes) {
+      const rk = await rawKey(k);
+      const own = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+      const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+      const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(rk) }, own, bytes));
+      const ownRaw = new Uint8Array(await subtle.exportKey('raw', own));
+      const wiv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+      const wrapped = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: wiv, additionalData: te.encode(rk) }, keys.seal, ownRaw));
+      ownRaw.fill(0);
+      await raw.batch([{ put: [rk, { s: 2, iv, ct, wiv, wrapped }] }]);
+    },
+    async getBytes(k) {
+      const rk = await rawKey(k);
+      const rec = await raw.get(rk);
+      if (!rec || rec.s !== 2) return null;
+      const ownRaw = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: rec.wiv, additionalData: te.encode(rk) }, keys.seal, rec.wrapped));
+      try {
+        const own = await subtle.importKey('raw', ownRaw, 'AES-GCM', false, ['decrypt']);
+        return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: rec.iv, additionalData: te.encode(rk) }, own, rec.ct));
+      } finally {
+        ownRaw.fill(0);
+      }
+    },
+    /**
+     * Gone for good, as far as a web page can make it: the record is first overwritten with random bytes of its own
+     * size (its wrapped key included) and then deleted. What a disk may keep of the old pages is sealed under a key
+     * that no longer exists anywhere readable.
+     */
+    async shred(k) {
+      const rk = await rawKey(k);
+      const rec = await raw.get(rk);
+      if (rec) {
+        // getRandomValues fills at most 64 KiB a call
+        const noise = (u) => {
+          if (!(u instanceof Uint8Array)) return u;
+          const out = new Uint8Array(u.length);
+          for (let i = 0; i < out.length; i += 65536) globalThis.crypto.getRandomValues(out.subarray(i, i + 65536));
+          return out;
+        };
+        const junk = {};
+        for (const [f, v] of Object.entries(rec)) junk[f] = noise(v);
+        await raw.batch([{ put: [rk, junk] }]);
+      }
+      await raw.batch([{ del: rk }]);
+    },
     raw,
   };
 }

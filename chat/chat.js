@@ -2138,7 +2138,9 @@ repaints.add(() => lib.repaint());
 // One's people and the chats with them, sealed end to end through mb.elffuss.com. Only on the official site and its
 // preview (pre.elffuss.com, to try it): any other copy (mirror.js) has no mailbox, and on the Central's own computer the identity key would sit on a shared machine (agreed
 // with the local-profiles thread, 2026-12-19: the IK lives only on the person's own device).
-const people = (!mirror || preview) && !seat.local && typeof indexedDB !== 'undefined' ? createPeopleUi({
+// Not in Elffuss Kids (/?kids=1, its own app): a child has no person and no Mensajes until Kids F6, and the kids door is
+// that app's first screen.
+const people = (!mirror || preview) && !seat.local && !kidsApp && typeof indexedDB !== 'undefined' ? createPeopleUi({
   dialog: $('people'),
   lang: () => lang,
   input: ui.input,

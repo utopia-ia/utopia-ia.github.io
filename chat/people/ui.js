@@ -18,6 +18,7 @@ import qrcode from '../link/vendor/qrcode-generator-2.0.4/qrcode.mjs';
 import { enablePush, pushState, pushSupported } from './push.js';
 import { fitToKeyboard } from '../keyboard.js';
 import { installInfo, promptInstall } from '../install.js';
+import { MediaError, NOTE_MAX_MS, prepareFile, prepareImage, prepareVideo, recordNote, recordVoice } from './media.js';
 
 const T = {
   en: {
@@ -67,7 +68,12 @@ const T = {
     stepsPrompt: (inv) => ['Tap «Install Elffuss».', inv ? 'Then tap the invitation link again: it opens in the app.' : 'Then open Elffuss from your home screen.'],
     stepsOther: (inv) => [...(inv ? ['Tap «Copy the invitation».'] : []), 'Open the browser menu and choose «Install app» or «Add to Home screen».', inv ? 'Open Elffuss and tap «Paste the invitation».' : 'Open Elffuss and come back to People.'],
     already: 'Already have Elffuss on your home screen? Copy the invitation and open it there.',
-    welcomeH: 'Here for an invitation?', welcomeP: 'If someone sent you a link to talk on Elffuss, paste it here.', pasteInvite: 'Paste the invitation', justElffuss: 'No, I want to ask Elffuss',
+    attach: 'Attach', photoVideo: 'Photo or video', camera: 'Camera', document: 'Document', voiceNote: 'Voice note', videoNote: 'Video note',
+    recording: 'Recording', cancelRec: 'Cancel', sendRec: 'Send', sending: (what) => `Sending ${what}…`, sendFailed: 'It could not be sent. Try again.',
+    tooBig: 'Too big: up to 25 MB.', noMic: 'Elffuss may not use the microphone. Allow it in the browser settings.', noCamera: 'Elffuss may not use the camera. Allow it in the browser settings.',
+    noRecord: 'This browser cannot record here.', unreadable: 'That file could not be read.',
+    kind: { image: 'Photo', video: 'Video', round: 'Video note', audio: 'Voice note', file: 'Document' }, downloading: 'Downloading…', mediaGone: 'No longer available', play: 'Play', pause: 'Pause', save: 'Save',
+    welcomeH: 'Invited by someone?', welcomeP: 'If someone sent you a link to talk on Elffuss, paste it here.', pasteInvite: 'Paste the invitation', justElffuss: 'No, I want to ask Elffuss',
     notify: 'Notify me when they write', notifySub: 'Even with Elffuss closed', notifyOn: 'Notifications on', notifyOnSub: 'On this device, even with Elffuss closed',
     notifyDenied: 'Notifications are blocked for elffuss.com in this browser\'s settings.', notifyFailed: 'They could not be turned on. Try again in a moment.',
   },
@@ -118,13 +124,27 @@ const T = {
     stepsPrompt: (inv) => ['Toca «Instalar Elffuss».', inv ? 'Después vuelve a tocar el enlace de la invitación: se abre en la app.' : 'Después abre Elffuss desde tu pantalla de inicio.'],
     stepsOther: (inv) => [...(inv ? ['Toca «Copiar invitación».'] : []), 'Abre el menú del navegador y elige «Instalar aplicación» o «Añadir a pantalla de inicio».', inv ? 'Abre Elffuss y toca «Pegar invitación».' : 'Abre Elffuss y vuelve a Personas.'],
     already: '¿Ya tienes Elffuss en tu pantalla de inicio? Copia la invitación y ábrela allí.',
-    welcomeH: '¿Vienes por una invitación?', welcomeP: 'Si alguien te mandó un enlace para hablar en Elffuss, pégalo aquí.', pasteInvite: 'Pegar invitación', justElffuss: 'No, quiero preguntar a Elffuss',
+    attach: 'Adjuntar', photoVideo: 'Foto o vídeo', camera: 'Cámara', document: 'Documento', voiceNote: 'Nota de voz', videoNote: 'Nota de vídeo',
+    recording: 'Grabando', cancelRec: 'Cancelar', sendRec: 'Enviar', sending: (what) => `Enviando ${what}…`, sendFailed: 'No se ha podido enviar. Inténtalo otra vez.',
+    tooBig: 'Demasiado grande: hasta 25 MB.', noMic: 'Elffuss no puede usar el micrófono. Permítelo en los ajustes del navegador.', noCamera: 'Elffuss no puede usar la cámara. Permítelo en los ajustes del navegador.',
+    noRecord: 'Este navegador no puede grabar aquí.', unreadable: 'No se ha podido leer ese archivo.',
+    kind: { image: 'Foto', video: 'Vídeo', round: 'Nota de vídeo', audio: 'Nota de voz', file: 'Documento' }, downloading: 'Descargando…', mediaGone: 'Ya no está disponible', play: 'Reproducir', pause: 'Pausa', save: 'Guardar',
+    welcomeH: '¿Te han invitado?', welcomeP: 'Si alguien te mandó un enlace para hablar en Elffuss, pégalo aquí.', pasteInvite: 'Pegar invitación', justElffuss: 'No, quiero preguntar a Elffuss',
     notify: 'Avisarme cuando me escriban', notifySub: 'Aunque Elffuss esté cerrado', notifyOn: 'Avisos activados', notifyOnSub: 'En este aparato, aunque Elffuss esté cerrado',
     notifyDenied: 'Los avisos de elffuss.com están bloqueados en los ajustes de este navegador.', notifyFailed: 'No se han podido activar. Inténtalo en un momento.',
   },
 };
 
 const SVG = 'http://www.w3.org/2000/svg';
+
+/**
+ * Sending files (photos, videos, documents, voice and video notes) waits for mb to take messages in pieces (elffuss-link
+ * rv/ws.js, people/ws-fragments): Chrome sends every 1 MiB blob chunk fragmented, and the mb of Link 1.9.0 closes the
+ * socket on a fragment. On when the release with that mb (1.10.0) is live on link-vm. Receiving files works either way.
+ * Tests turn it on with window.__elffussPeopleFiles.
+ */
+const FILES_ON = false;
+const filesOn = () => FILES_ON || globalThis.__elffussPeopleFiles === true;
 
 /** One DOM element: h('div', { class: 'x', onclick: f }, child, 'text', …). */
 function h(tag, attrs = {}, ...kids) {
@@ -411,11 +431,12 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
   }
 
   function contactRow(c) {
-    const last = c.lastText ? `${c.lastMine ? t().you : ''}${c.lastText}` : null;
+    const lastWhat = c.lastText || (c.lastMedia ? t().kind[c.lastMedia.round ? 'round' : c.lastMedia.type] : '');
+    const last = lastWhat ? `${c.lastMine ? t().you : ''}${lastWhat}` : null;
     return h('button', { class: 'ppl-row', type: 'button', 'data-person': c.personId, onclick: () => go('chat', c.personId) },
       av(shown(c), c.personId),
       h('div', { class: 't' }, h('b', { text: shown(c) }), last ? h('small', { text: last }) : h('small', {}, stateLine(c))),
-      h('span', { class: 'ppl-aside' }, c.lastText ? listTime(c.lastTs) : null, c.unread ? h('span', { class: 'ppl-n', 'aria-label': String(c.unread) }, String(c.unread)) : null));
+      h('span', { class: 'ppl-aside' }, lastWhat ? listTime(c.lastTs) : null, c.unread ? h('span', { class: 'ppl-n', 'aria-label': String(c.unread) }, String(c.unread)) : null));
   }
 
   // ---------------------------------------------------------------- inviting
@@ -557,25 +578,179 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     } else if (c.state === 'blocked') {
       dock.append(h('div', { class: 'ppl-held' }, h('span', { text: t().blockedP(shown(c)) + ' ' }), h('button', { class: 'ppl-btn text', type: 'button', onclick: async () => { await core.unblock(pid); paint(); } }, t().unblock)));
     } else {
-      const ta = h('textarea', { rows: 1, 'aria-label': t().typeHere, placeholder: t().typeHere, enterkeyhint: 'send', 'data-ppl': 'box', 'data-autofocus': matchMedia('(pointer: fine)').matches ? true : null });
-      const sendBtn = h('button', { class: 'ppl-send', type: 'submit', 'aria-label': t().send, 'data-ppl': 'send', disabled: true }, icon('send'));
-      const fit = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 144)}px`; sendBtn.disabled = !ta.value.trim(); };
-      ta.addEventListener('input', fit);
-      const f = h('form', { class: 'ppl-composer', onsubmit: async (e) => {
-        e.preventDefault();
-        const text = ta.value;
-        if (!text.trim()) return;
-        ta.value = '';
-        fit();
-        try { await core.send(pid, text); } catch (x) { console.warn('[people] send', x); ta.value = text; fit(); }
-      } }, ta, sendBtn);
-      ta.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); f.requestSubmit(); }
-      });
-      dock.append(f);
+      dock.append(...composer(pid, filesOn()));
     }
     fillFeed(feed, c);
     return [head, feed, dock];
+  }
+
+  // ---------------------------------------------------------------- the box of a chat with a person
+  // [+] the text [video note] [voice note] — and send once there is text. «+» opens photo or video, camera, document.
+  function composer(pid, files = true) {
+    const status = h('p', { class: 'ppl-err', role: 'status', 'data-ppl': 'dock-status' });
+    const ta = h('textarea', { rows: 1, 'aria-label': t().typeHere, placeholder: t().typeHere, enterkeyhint: 'send', 'data-ppl': 'box', 'data-autofocus': matchMedia('(pointer: fine)').matches ? true : null });
+    const sendBtn = h('button', { class: 'ppl-send', type: 'submit', 'aria-label': t().send, 'data-ppl': 'send' }, icon('send'));
+    const micBtn = h('button', { class: 'ppl-send', type: 'button', 'aria-label': t().voiceNote, 'data-ppl': 'mic', onclick: () => voice() }, icon('mic'));
+    const noteBtn = h('button', { class: 'ppl-ib', type: 'button', 'aria-label': t().videoNote, 'data-ppl': 'note', onclick: () => videoNote(pid, status) }, icon('round'));
+    const pickers = {
+      media: h('input', { type: 'file', hidden: true, accept: 'image/*,video/*', multiple: true, 'data-ppl': 'file-media' }),
+      camera: h('input', { type: 'file', hidden: true, accept: 'image/*', capture: 'environment', 'data-ppl': 'file-camera' }),
+      doc: h('input', { type: 'file', hidden: true, multiple: true, 'data-ppl': 'file-doc' }),
+    };
+    const menu = h('div', { class: 'ppl-attmenu', role: 'menu', hidden: true, 'data-ppl': 'attmenu' },
+      h('button', { type: 'button', role: 'menuitem', 'data-att': 'media', onclick: () => { menu.hidden = true; pickers.media.click(); } }, icon('image'), t().photoVideo),
+      matchMedia('(pointer: coarse)').matches ? h('button', { type: 'button', role: 'menuitem', 'data-att': 'camera', onclick: () => { menu.hidden = true; pickers.camera.click(); } }, icon('camera'), t().camera) : null,
+      h('button', { type: 'button', role: 'menuitem', 'data-att': 'doc', onclick: () => { menu.hidden = true; pickers.doc.click(); } }, icon('doc'), t().document));
+    const plus = h('button', { class: 'ppl-ib', type: 'button', 'aria-label': t().attach, 'aria-haspopup': 'menu', 'data-ppl': 'attach', onclick: () => { menu.hidden = !menu.hidden; } }, icon('plus'));
+    for (const [k, inp] of Object.entries(pickers)) inp.addEventListener('change', () => { const files = [...inp.files]; inp.value = ''; sendFiles(pid, files, k, status); });
+    const fit = () => {
+      ta.style.height = 'auto';
+      ta.style.height = `${Math.min(ta.scrollHeight, 144)}px`;
+      const typing = !!ta.value.trim();
+      sendBtn.hidden = files && !typing;
+      sendBtn.disabled = !typing;
+      micBtn.hidden = noteBtn.hidden = typing;
+    };
+    ta.addEventListener('input', fit);
+    const f = h('form', { class: 'ppl-composer', onsubmit: async (e) => {
+      e.preventDefault();
+      const text = ta.value;
+      if (!text.trim()) return;
+      ta.value = '';
+      fit();
+      try { await core.send(pid, text); } catch (x) { console.warn('[people] send', x); ta.value = text; fit(); }
+    } }, ...(files ? [plus, menu] : []), ta, ...(files ? [noteBtn, micBtn] : []), sendBtn, ...(files ? Object.values(pickers) : []));
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); f.requestSubmit(); }
+    });
+    fit();
+
+    // A voice note: tap to record, then «Enviar» or «Cancelar» (the box gives way to the recording bar).
+    async function voice() {
+      status.textContent = '';
+      let rec;
+      try { rec = await recordVoice({ onLevel: (lvl, ms) => { clock.textContent = mmss(ms); bars.append(h('i', { style: `height:${Math.max(3, Math.round(lvl / 8))}px` })); while (bars.childElementCount > 40) bars.firstChild.remove(); } }); } catch (x) {
+        status.textContent = x.code === 'mic' ? t().noMic : t().noRecord;
+        return;
+      }
+      const clock = h('span', { class: 'ppl-rec-clock', text: '0:00' });
+      const bars = h('span', { class: 'ppl-rec-bars', 'aria-hidden': 'true' });
+      const bar2 = h('div', { class: 'ppl-recbar', 'data-ppl': 'recbar' },
+        h('button', { class: 'ppl-ib', type: 'button', 'aria-label': t().cancelRec, 'data-ppl': 'rec-cancel', onclick: () => { rec.cancel(); bar2.replaceWith(f); } }, icon('close')),
+        h('span', { class: 'ppl-rec-dot', 'aria-hidden': 'true' }), h('span', { class: 'ef-visually-hidden', text: t().recording }), clock, bars,
+        h('button', { class: 'ppl-send', type: 'button', 'aria-label': t().sendRec, 'data-ppl': 'rec-send', onclick: async () => {
+          const out = await rec.stop();
+          bar2.replaceWith(f);
+          await sendPrepared(pid, out, t().kind.audio.toLowerCase(), status);
+        } }, icon('send')));
+      f.replaceWith(bar2);
+    }
+    return [status, f];
+  }
+
+  const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+  async function sendPrepared(pid, file, what, status) {
+    status.textContent = t().sending(what);
+    try {
+      await core.sendAttach(pid, file);
+      status.textContent = '';
+    } catch (x) {
+      console.warn('[people] attach', x);
+      status.textContent = x.code === 'big' ? t().tooBig : x.code === 'down' ? t().offline : t().sendFailed;
+    }
+  }
+
+  async function sendFiles(pid, files, from, status) {
+    for (const f of files) {
+      try {
+        const type = from === 'doc' ? 'file' : f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : 'file';
+        status.textContent = t().sending(t().kind[type].toLowerCase());
+        const file = type === 'image' ? await prepareImage(f) : type === 'video' ? await prepareVideo(f) : await prepareFile(f);
+        await sendPrepared(pid, file, t().kind[type].toLowerCase(), status);
+      } catch (x) {
+        status.textContent = x instanceof MediaError ? (x.code === 'big' ? t().tooBig : t().unreadable) : t().sendFailed;
+      }
+    }
+  }
+
+  // A round video note: the front camera in a circle, at most a minute; «Enviar» or «Cancelar».
+  async function videoNote(pid, status) {
+    status.textContent = '';
+    const cv = h('canvas', { class: 'ppl-note-cv', 'aria-hidden': 'true' });
+    const clock = h('span', { class: 'ppl-rec-clock', text: '0:00' });
+    const ring = h('div', { class: 'ppl-note-ring' }, cv);
+    let rec;
+    try { rec = await recordNote(cv); } catch (x) {
+      status.textContent = x.code === 'camera' ? t().noCamera : t().noRecord;
+      return;
+    }
+    const tick = setInterval(() => { const ms = performance.now() - rec.started; clock.textContent = mmss(ms); ring.style.setProperty('--p', String(Math.min(1, ms / NOTE_MAX_MS))); }, 200);
+    const done = () => { clearInterval(tick); ov.remove(); };
+    const ov = h('div', { class: 'ppl-noteov', role: 'dialog', 'aria-label': t().videoNote, 'data-ppl': 'noteov' }, ring, h('div', { class: 'ppl-note-row' },
+      h('button', { class: 'ppl-btn ghost', type: 'button', 'data-ppl': 'note-cancel', onclick: () => { rec.cancel(); done(); } }, t().cancelRec), clock,
+      h('button', { class: 'ppl-btn', type: 'button', 'data-ppl': 'note-send', onclick: async () => { const out = await rec.stop(); done(); await sendPrepared(pid, out, t().kind.round.toLowerCase(), status); } }, icon('send'), t().sendRec)));
+    dialog.append(ov);
+  }
+
+  // ---------------------------------------------------------------- photos, videos, notes and documents in the feed
+  const urls = new Map(); // msgId → object URL of its bytes (revoked when the sheet closes)
+  const b64std = (s) => s.replace(/-/g, '+').replace(/_/g, '/');
+  const thumbUrl = (md) => (md.thumb ? `data:image/jpeg;base64,${b64std(md.thumb)}` : null);
+  async function urlOf(pid, m) {
+    if (urls.has(m.msgId)) return urls.get(m.msgId);
+    if (!m.got) return null;
+    const bytes = await core.media(pid, m.msgId);
+    if (!bytes) return null;
+    const u = URL.createObjectURL(new Blob([bytes], { type: m.media.mime }));
+    urls.set(m.msgId, u);
+    return u;
+  }
+  const whenUrl = (pid, m, fn) => { urlOf(pid, m).then((u) => { if (u) fn(u); }).catch(() => {}); };
+
+  function viewer(src, alt) {
+    const v = h('div', { class: 'ppl-viewer', role: 'dialog', 'aria-label': alt, 'data-ppl': 'viewer', onclick: (e) => { if (e.target === v || e.target.closest('[data-close]')) v.remove(); } },
+      h('button', { class: 'ppl-ib', type: 'button', 'aria-label': t().close, 'data-close': true }, icon('close')), h('img', { src, alt }));
+    dialog.append(v);
+  }
+
+  function mediaBody(c, m) {
+    const md = m.media;
+    const kind = md.round ? 'round' : md.type;
+    const label = t().kind[kind];
+    if (md.type === 'image') {
+      const img = h('img', { class: 'ppl-img', alt: label, src: thumbUrl(md) || 'data:,', width: md.w || null, height: md.h || null });
+      const b = h('button', { class: 'ppl-media-btn', type: 'button', 'aria-label': label, onclick: () => urlOf(c.personId, m).then((u) => u && viewer(u, label)) }, img);
+      if (!m.got) b.append(h('span', { class: 'ppl-media-wait', text: m.expired ? t().mediaGone : t().downloading }));
+      whenUrl(c.personId, m, (u) => { img.src = u; });
+      return b;
+    }
+    if (md.type === 'video' && md.round) {
+      const v = h('video', { playsinline: true, preload: 'metadata', poster: thumbUrl(md) });
+      const r = h('button', { class: 'ppl-round', type: 'button', 'aria-label': `${label} · ${mmss(md.dur)}`, 'data-ppl': 'round', onclick: () => { if (!v.src) return; if (v.paused) { v.muted = false; v.play().catch(() => {}); } else v.pause(); } }, v, h('span', { class: 'ppl-round-dur', text: mmss(md.dur) }));
+      v.addEventListener('ended', () => { v.currentTime = 0; });
+      whenUrl(c.personId, m, (u) => { v.src = u; });
+      return r;
+    }
+    if (md.type === 'video') {
+      const v = h('video', { class: 'ppl-video', controls: true, playsinline: true, preload: 'metadata', poster: thumbUrl(md) });
+      whenUrl(c.personId, m, (u) => { v.src = u; });
+      return v;
+    }
+    if (md.type === 'audio') {
+      const a = h('audio', { preload: 'metadata' });
+      const levels = md.wave ? Array.from(atob(b64std(md.wave)), (ch) => ch.charCodeAt(0)) : Array(24).fill(40);
+      const bars = h('span', { class: 'ppl-wave', 'aria-hidden': 'true' }, ...levels.map((l) => h('i', { style: `height:${Math.max(3, Math.round(l / 7))}px` })));
+      const btn = h('button', { class: 'ppl-play', type: 'button', 'aria-label': t().play, 'data-ppl': 'play', onclick: () => { if (!a.src) return; if (a.paused) a.play().catch(() => {}); else a.pause(); } }, icon('play'));
+      a.addEventListener('play', () => { btn.replaceChildren(icon('pause')); btn.setAttribute('aria-label', t().pause); });
+      a.addEventListener('pause', () => { btn.replaceChildren(icon('play')); btn.setAttribute('aria-label', t().play); });
+      a.addEventListener('timeupdate', () => { const k = a.duration ? a.currentTime / a.duration : 0; bars.style.setProperty('--p', String(k)); });
+      whenUrl(c.personId, m, (u) => { a.src = u; });
+      return h('div', { class: 'ppl-audio' }, btn, bars, h('span', { class: 'ppl-audio-dur', text: md.dur ? mmss(md.dur) : '' }), a);
+    }
+    const kb = md.size < 1024 * 1024 ? `${Math.max(1, Math.round(md.size / 1024))} KB` : `${(md.size / 1024 / 1024).toFixed(1)} MB`;
+    return h('button', { class: 'ppl-file', type: 'button', 'data-ppl': 'file', onclick: () => urlOf(c.personId, m).then((u) => { if (!u) return; const a = h('a', { href: u, download: md.name || 'documento' }); document.body.append(a); a.click(); a.remove(); }) },
+      icon('doc'), h('span', { class: 't' }, h('b', { text: md.name || label }), h('small', { text: m.got ? `${kb} · ${t().save}` : m.expired ? t().mediaGone : t().downloading })));
   }
 
   // The last messages painted for each chat: a chat paints from here at once, then from the store, so it never shows
@@ -597,7 +772,12 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     for (const m of msgs) {
       const k = dayKey(m.ts);
       if (k !== day) { day = k; out.push(h('p', { class: 'ppl-day', text: dayLabel(m.ts) })); }
-      out.push(h('div', { class: `ppl-m ${m.mine ? 'me' : 'them'} ${m.status === 'queued' ? 'queued' : ''}`.trim(), 'data-msg': m.msgId }, m.text, h('span', { class: 'ppl-meta' }, hm(m.ts), m.mine ? tick(m) : null)));
+      const meta = h('span', { class: 'ppl-meta' }, hm(m.ts), m.mine ? tick(m) : null);
+      if (m.kind === 'attach') {
+        const md = m.media;
+        out.push(h('div', { class: `ppl-m ${m.mine ? 'me' : 'them'} media ${md.round ? 'round' : md.type} ${m.status === 'queued' ? 'queued' : ''}`.replace(/\s+/g, ' ').trim(), 'data-msg': m.msgId, 'data-kind': md.round ? 'round' : md.type },
+          mediaBody(c, m), md.caption ? h('p', { class: 'ppl-cap', text: md.caption }) : null, meta));
+      } else out.push(h('div', { class: `ppl-m ${m.mine ? 'me' : 'them'} ${m.status === 'queued' ? 'queued' : ''}`.trim(), 'data-msg': m.msgId }, m.text, meta));
     }
     feed.replaceChildren(...out);
     if (atEnd || !feed.dataset.filled) feed.scrollTop = feed.scrollHeight;
@@ -720,7 +900,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     unread(totalUnread());
     if (e.what === 'message' && e.incoming) {
       const here = dialog.open && top().v === 'chat' && top().arg === e.personId && document.visibilityState === 'visible';
-      if (!here) toast(e.personId, e.text);
+      if (!here) toast(e.personId, e.text || (e.media ? t().kind[e.media.round ? 'round' : e.media.type] : ''));
     }
     if (e.what === 'contacts' && e.joined && dialog.open && top().v === 'accept') { replace('chat', e.personId); return; }
     // the person accepted while their invitation is on the inviter's screen: straight to the chat with them
@@ -849,7 +1029,12 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
 
   // 'close' comes a task after the dialog closed: if it was opened again meanwhile (closed and reopened at once, or
   // «dile a …» right after Escape), that late event must not send the new view back to the list.
-  dialog.addEventListener('close', () => { if (!dialog.open) stack = [{ v: 'home' }]; });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    stack = [{ v: 'home' }];
+    for (const u of urls.values()) URL.revokeObjectURL(u);
+    urls.clear();
+  });
   // the iPhone keyboard: the sheet is as tall as what the keyboard leaves visible, so the box sits on it and the bar with
   // the name stays in sight (the same as the Elffuss chat, keyboard.js)
   fitToKeyboard(dialog);
@@ -862,13 +1047,28 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     pick: () => open('pick'),
     intercept,
     invitation: (text) => open('accept', { text }),
-    /** The installed app opened on a phone, nobody here yet, never asked: «¿Vienes por una invitación?», once. */
-    async firstRun() {
+    /**
+     * The installed app on a phone, nobody here yet: «¿Vienes por una invitación?» as a card in the empty chat (never
+     * a sheet over it: it must not stand in front of the kids door, the Link sheet or an update), until there is a
+     * person here or it is closed.
+     */
+    async firstRun(welcome = document.getElementById('welcome')) {
       const i = installInfo();
-      if (!i.installed || !i.phone) return;
+      if (!i.installed || !i.phone || !welcome) return;
       if ((await ready()) !== 'none') return;
-      try { if (localStorage.getItem('elffuss.people.welcomed')) return; localStorage.setItem('elffuss.people.welcomed', '1'); } catch { return; }
-      open('welcome');
+      try { if (localStorage.getItem('elffuss.people.welcomed')) return; } catch { return; }
+      const forget = () => { try { localStorage.setItem('elffuss.people.welcomed', '1'); } catch { /* — */ } card.remove(); };
+      const card = h('section', { class: 'ppl-invite-card', 'data-ppl': 'invite-card', 'aria-label': t().welcomeH },
+        h('div', { class: 't' }, h('b', { text: t().welcomeH })), // one line: the empty chat has enough words (Kiko, 2026-12-19)
+        h('button', { class: 'ppl-btn', type: 'button', 'data-ppl': 'paste-invite', onclick: async () => {
+          let text = '';
+          try { text = (await navigator.clipboard.readText()).trim(); } catch { /* not allowed: paste by hand */ }
+          forget();
+          if (/\/i#[A-Za-z0-9_-]{60,}/.test(text)) open('accept', { text }); else open('paste');
+        } }, t().pasteInvite),
+        h('button', { class: 'ppl-ib', type: 'button', 'aria-label': t().close, 'data-ppl': 'invite-card-close', onclick: forget }, icon('close')));
+      welcome.prepend(card);
+      core.addEventListener('change', (e) => { if (e.what === 'state' && core.me) card.remove(); });
     },
     get unread() { return totalUnread(); },
   };

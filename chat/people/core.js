@@ -41,6 +41,7 @@ import * as msg from '../link/people/message.js';
 import * as ses from '../link/people/session.js';
 import * as sig from '../link/people/sig.js';
 import * as x3dh from '../link/people/x3dh.js';
+import { attachCiphertextLength, decryptAttachment, encryptAttachment } from '../link/people/attach.js';
 import { createMb, makePrekeys, publishPrekeys } from '../link/people/transport-mb.js';
 
 export const SUITE = SUITE_PQ;
@@ -299,6 +300,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     emit('online');
     await serial(() => backlog());
     await drainOutbox();
+    pendingDownloads().catch((e) => log('download', e));
   }
 
   /** Everything that came while this page was closed, oldest first. */
@@ -569,13 +571,18 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     const c2 = { ...c };
     const content = r.content;
     let shown = false;
-    if (content.kind === 'text' && content.chat_id === c.chatId) {
+    let fetchMedia = null;
+    if ((content.kind === 'text' || content.kind === 'attach') && content.chat_id === c.chatId) {
       const key = `msg:${pid}:${content.msg_id}`;
       if (!(await store.get(key))) {
-        const m = { key, personId: pid, msgId: content.msg_id, mine: false, fromDevice: enc(from.deviceId), seq: content.seq, sentAt: content.sent_at, ts: now(), kind: 'text', text: content.body.text, status: 'received' };
+        const m = content.kind === 'text'
+          ? { key, personId: pid, msgId: content.msg_id, mine: false, fromDevice: enc(from.deviceId), seq: content.seq, sentAt: content.sent_at, ts: now(), kind: 'text', text: content.body.text, status: 'received' }
+          : { key, personId: pid, msgId: content.msg_id, mine: false, fromDevice: enc(from.deviceId), seq: content.seq, sentAt: content.sent_at, ts: now(), kind: 'attach', media: mediaOf(content.body), body: content.body, text: content.body.caption ?? '', status: 'received', got: false };
+        if (m.kind === 'attach') fetchMedia = m;
         ops.push({ put: [key, m] });
         c2.lastTs = m.ts;
         c2.lastText = m.text;
+        c2.lastMedia = m.kind === 'attach' ? mediaTag(m.media) : null;
         c2.lastMine = false;
         c2.unread = (c2.unread ?? 0) + 1;
         shown = true;
@@ -594,8 +601,9 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     await store.batch(ops);
     contacts.set(pid, shown ? c2 : c);
     if (newOpk) topUpOpk(newOpk).catch((e) => log('opk', e));
+    if (fetchMedia) download(fetchMedia).catch((e) => { log('download', e); retryDownloads(); });
     if (shown) {
-      emit('message', { personId: pid, incoming: true, text: content.body.text });
+      emit('message', { personId: pid, incoming: true, text: content.kind === 'attach' ? content.body.caption ?? '' : content.body.text, media: content.kind === 'attach' ? mediaTag(mediaOf(content.body)) : null });
       sendReceipt(pid, from.deviceId, content.seq, false).catch((e) => log('receipt', e));
     } else if (content.kind === 'receipt') emit('message', { personId: pid });
     return true;
@@ -645,6 +653,99 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     return { v: 1, kind, chat_id: c.chatId, msg_id: enc(randomBytes(16)), seq: device.seq, sent_at: now(), body };
   }
 
+  // ---------------------------------------------------------------- attachments
+
+  /** What an attach says about itself, for the screen (never the key). */
+  function mediaOf(b) {
+    const type = b.mime.split('/')[0];
+    const round = type === 'video' && b.w && b.w === b.h && b.dur && b.dur <= 60_000 && !b.name; // a video note
+    return { mime: b.mime, type: ['image', 'video', 'audio'].includes(type) ? type : 'file', size: b.size, name: b.name ?? null, w: b.w ?? null, h: b.h ?? null, dur: b.dur ?? null, wave: b.wave ?? null, thumb: b.thumb ?? null, caption: b.caption ?? null, round: !!round };
+  }
+  /** What a list shows of an attachment: its caption; the screen names the kind in its own language (lastMedia). */
+  const mediaTag = (md) => ({ type: md.type, round: md.round, name: md.name });
+
+  /** Download, check and keep (sealed) one received attachment; the message then says it has its bytes. */
+  async function download(m) {
+    if (!sender) await ensureConn();
+    const blob = await sender.blobGetRef(dec(m.body.blob, Math.floor((m.body.blob.length * 3) / 4), 'blob'), { length: attachCiphertextLength(m.body.size) });
+    const bytes = await decryptAttachment(m.body, blob);
+    if (m.media.type === 'image') msg.checkImageBytes(m.media.mime, bytes); // before anything decodes it (image.js)
+    await store.putBytes(`media:${m.personId}:${m.msgId}`, bytes);
+    const cur = await store.get(m.key);
+    if (cur) await store.put(m.key, { ...cur, got: true });
+    emit('message', { personId: m.personId, media: m.msgId });
+  }
+
+  /**
+   * Files that came but could not be fetched (mb away for a moment, the page closed mid-download): tried again a few
+   * seconds later and whenever the sockets come back (watchAll), until their blob expires at mb.
+   */
+  let retryTimer2 = null;
+  function retryDownloads(delay = 5000) {
+    if (retryTimer2 || !running) return;
+    retryTimer2 = setTimeout(async () => {
+      retryTimer2 = null;
+      await pendingDownloads().catch((e) => log('download', e));
+    }, delay);
+  }
+  async function pendingDownloads() {
+    let failed = false;
+    for (const c of contacts.values()) {
+      for (const { value: m } of await store.list(`msg:${c.personId}:`)) {
+        if (m.kind !== 'attach' || m.mine || m.got || m.expired) continue;
+        try { await download(m); } catch (e) {
+          log('download', e);
+          // mb says no (blob gone or out of reads): not coming back; anything else is tried again later
+          if (e?.code === 'no') await store.put(m.key, { ...m, expired: true }); else failed = true;
+        }
+      }
+    }
+    if (failed) retryDownloads(30_000);
+  }
+
+  /** The bytes of an attachment of this chat (sent or received), or null while they are not here. */
+  const media = (pid, msgId) => store.getBytes(`media:${pid}:${msgId}`);
+
+  /**
+   * Send one attachment: encrypted with its own key (attach.js), uploaded once to mb for every device of the person,
+   * then the `attach` message, which carries the key. `file` = { bytes, mime, name?, w?, h?, dur?, wave?, thumb?,
+   * caption? } (wave and thumb as bytes).
+   */
+  async function sendAttach(pid, file) {
+    need();
+    const c = contacts.get(pid);
+    if (!c) throw new PeopleError('unknown', 'not one of your people');
+    if (c.state === 'blocked') throw new PeopleError('blocked', 'unblock first');
+    if (c.state === 'pending') throw new PeopleError('pending', 'confirm who it is first');
+    if (!online) throw new PeopleError('down', 'a file goes only while connected');
+    if (!(file?.bytes instanceof Uint8Array) || !file.bytes.length) throw new PeopleError('empty', 'nothing to send');
+    if (file.bytes.length > msg.MAX_ATTACH) throw new PeopleError('big', 'too big');
+    return serial(async () => {
+      const sealed = await encryptAttachment(file.bytes);
+      const d0 = c.devices.find((d) => !(c.removed ?? []).includes(enc(d.deviceId)));
+      const put = await sender.blobPut(d0.inboxId, c.capsTo[enc(d0.deviceId)], sealed.ciphertext, { devices: c.devices.length });
+      const body = { blob: enc(put.ref), key: enc(sealed.key), digest: enc(sealed.digest), size: sealed.size, mime: file.mime };
+      if (file.name) body.name = file.name;
+      if (file.w && file.h) { body.w = Math.round(file.w); body.h = Math.round(file.h); }
+      if (file.dur) body.dur = Math.max(1, Math.round(file.dur));
+      if (file.wave?.length) body.wave = enc(file.wave);
+      if (file.thumb?.length) body.thumb = enc(file.thumb);
+      if (file.caption?.trim()) body.caption = file.caption;
+      const ct = content(c, 'attach', body);
+      msg.checkContent(ct);
+      const key = `msg:${pid}:${ct.msg_id}`;
+      const md = mediaOf(body);
+      const m = { key, personId: pid, msgId: ct.msg_id, mine: true, seq: ct.seq, sentAt: ct.sent_at, ts: now(), kind: 'attach', media: md, text: md.caption ?? '', status: 'queued', got: true, content: ct };
+      const c2 = { ...c, lastTs: m.ts, lastText: m.text, lastMedia: mediaTag(md), lastMine: true };
+      contacts.set(pid, c2);
+      await store.putBytes(`media:${pid}:${ct.msg_id}`, file.bytes);
+      await store.batch([{ put: [key, m] }, { put: ['device', device] }, { put: [`contact:${pid}`, c2] }, { put: [`outbox:${ct.msg_id}`, { key, personId: pid }] }]);
+      emit('message', { personId: pid });
+      await flush(key);
+      return { msgId: ct.msg_id };
+    });
+  }
+
   async function send(pid, text) {
     need();
     const c = contacts.get(pid);
@@ -659,7 +760,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
       msg.checkContent(ct);
       const key = `msg:${pid}:${ct.msg_id}`;
       const m = { key, personId: pid, msgId: ct.msg_id, mine: true, seq: ct.seq, sentAt: ct.sent_at, ts: now(), kind: 'text', text: t, status: 'queued', content: ct };
-      const c2 = { ...c, lastTs: m.ts, lastText: t, lastMine: true };
+      const c2 = { ...c, lastTs: m.ts, lastText: t, lastMedia: null, lastMine: true };
       contacts.set(pid, c2);
       await store.batch([{ put: [key, m] }, { put: ['device', device] }, { put: [`contact:${pid}`, c2] }, { put: [`outbox:${ct.msg_id}`, { key, personId: pid }] }]);
       emit('message', { personId: pid });
@@ -752,7 +853,12 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     if (!c) return;
     if (running && c.capFrom) { try { await owner.capsDel(device.tok, c.capFrom, 'forget'); } catch { /* — */ } }
     const ops = [{ del: `contact:${pid}` }];
-    for (const pre of [`session:${pid}:`, `msg:${pid}:`]) for (const { key } of await store.list(pre)) ops.push({ del: key });
+    for (const pre of [`session:${pid}:`]) for (const { key } of await store.list(pre)) ops.push({ del: key });
+    // the conversation goes for good: each message and its file overwritten, then deleted
+    for (const { key, value } of await store.list(`msg:${pid}:`)) {
+      if (value.kind === 'attach') await store.shred(`media:${pid}:${value.msgId}`);
+      await store.shred(key);
+    }
     await store.batch(ops);
     contacts.delete(pid);
     emit('contacts', { personId: pid, removed: true });
@@ -788,6 +894,8 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     running = false;
     clearTimeout(retryTimer);
     retryTimer = null;
+    clearTimeout(retryTimer2);
+    retryTimer2 = null;
     // what is being handled finishes and is kept first: another page may open this store right after
     await chain;
     await Promise.all([owner?.disconnect(), sender?.disconnect()]);
@@ -796,7 +904,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   // defineProperties, not assign: assign would copy each getter's value once instead of the getter
   return Object.defineProperties(ev, Object.getOwnPropertyDescriptors({
     load, refresh, createMe, setMyName, invite, cancelInvite, readInvitation, acceptInvitation, forgetPending,
-    send, messages, markRead, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush,
+    send, sendAttach, media, messages, markRead, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush,
     get pushOn() { return !!device?.push; },
     get state() { return state; },
     get online() { return online; },
