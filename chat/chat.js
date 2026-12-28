@@ -39,6 +39,7 @@ import { centralNo, centralRefusal } from './central-no.js';
 import { parseToolCall, writingTool, systemPrompt, contextBlock, withContext, CONTEXT_LABEL } from './tools.js';
 import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, putMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine, isTextPage } from './media-tools.js';
 import { createLibrary } from './library.js';
+import { createPeopleUi } from './people/ui.js';
 import { needsMediaTools, hasMediaIn, editTarget, cutoutAsked, asksForText } from './media-intent.js';
 import { needsAppTools, wrapsOnlyMedia } from './app-intent.js';
 import { attachFile, attachmentOf, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote, renderPdfPage, mergeScans, DOC_BUDGET } from './attach.js';
@@ -2133,6 +2134,43 @@ const lib = createLibrary({
 });
 repaints.add(() => lib.repaint());
 
+// ---------- «Personas» (people/ui.js, 001 people-in-chat F3) ----------
+// One's people and the chats with them, sealed end to end through mb.elffuss.com. Only on the official site and its
+// preview (pre.elffuss.com, to try it): any other copy (mirror.js) has no mailbox, and on the Central's own computer the identity key would sit on a shared machine (agreed
+// with the local-profiles thread, 2026-12-19: the IK lives only on the person's own device).
+const people = (!mirror || preview) && !seat.local && typeof indexedDB !== 'undefined' ? createPeopleUi({
+  dialog: $('people'),
+  lang: () => lang,
+  input: ui.input,
+  form: ui.form,
+  unread: (n) => {
+    for (const b of document.querySelectorAll('[data-people-unread]')) { b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n); }
+    for (const d of document.querySelectorAll('[data-people-dot]')) d.hidden = !n;
+  },
+}) : null;
+if (people) {
+  for (const b of document.querySelectorAll('[data-open-people]')) {
+    b.hidden = false;
+    b.addEventListener('click', () => { closeSide(); people.open(); });
+  }
+  const person = document.querySelector('#att-menu [data-att="person"]');
+  if (person) person.hidden = false;
+  // An invitation link (https://elffuss.com/i#…): the secret is in the fragment, which never reaches a server; it
+  // leaves the address bar at once, so a bookmark or the history never keeps it.
+  if (location.pathname === '/i' && location.hash.length > 1) {
+    const text = `${location.origin}/i${location.hash}`;
+    history.replaceState(history.state, '', '/');
+    people.invitation(text);
+  } else if (new URLSearchParams(location.search).has('personas')) {
+    // the notice of a new message (people/sw.js) opens here
+    const u = new URL(location.href);
+    u.searchParams.delete('personas');
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    people.open();
+  }
+  people.ready();
+}
+
 /** The number of things in each tab, where an entry shows it (data-lib-count; the sheet's tabs count on their own). */
 async function paintLibCounts() {
   const nodes = document.querySelectorAll('[data-lib-count]');
@@ -4202,6 +4240,7 @@ function wireAttach() {
     b.addEventListener('click', () => {
       close();
       if (b.dataset.att === 'central') return openLinkSheet();
+      if (b.dataset.att === 'person') return people?.pick();
       ({ doc: docIn, media: mediaIn, camera: camIn })[b.dataset.att].click();
     });
   }
@@ -4239,6 +4278,12 @@ function wire() {
   ui.form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = ui.input.value.trim();
+    // «dile a Vilma …» or «@Vilma …»: for a person, never for the model; a card shows what goes (people/ui.js)
+    if (text && people && !pending.some((p) => p.rec) && people.intercept(text)) {
+      ui.input.value = '';
+      autosize();
+      return;
+    }
     if (!canSend() || turn) return;
     const typed = !pasted;
     const attach = pending.filter((p) => p.rec).map((p) => p.rec);

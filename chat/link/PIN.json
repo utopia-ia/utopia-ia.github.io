@@ -53,6 +53,181 @@
       "from": "proto/kids-data/filter-es-dibujo.starter.txt",
       "to": "proto/kids-data/filter-es-dibujo.starter.txt",
       "sha256": "4cd7218b664b4fe16b6282b36c620b5e1174f4f219110c753b06d3295443aee9"
+    },
+    {
+      "from": "people/attach.js",
+      "to": "people/attach.js",
+      "sha256": "7cd24d741a32e9495fc52e284c7c1ac093dc61f05548545ee4eeb3cb90578a11"
+    },
+    {
+      "from": "people/common.js",
+      "to": "people/common.js",
+      "sha256": "29153891cf0c77864f7b3aa5f3f11240d745b4f5874820453a5beb9121afa73e"
+    },
+    {
+      "from": "people/emoji-ranges.js",
+      "to": "people/emoji-ranges.js",
+      "sha256": "27a2d2ad205561c4f29e2014743e68f66f5d225b7d3e046f0612b4a2ca92f3b9"
+    },
+    {
+      "from": "people/envelope.js",
+      "to": "people/envelope.js",
+      "sha256": "ed5f317b92e32a6f7dd2fa128493973374aca269e5bbfb19ec7c82f16a714c9f"
+    },
+    {
+      "from": "people/group.js",
+      "to": "people/group.js",
+      "sha256": "f570b95322416b51e275d0c2726a9b7c1e841736e9f27796be5c18355344d4d2"
+    },
+    {
+      "from": "people/handle.js",
+      "to": "people/handle.js",
+      "sha256": "6afa2084984a18c0c780daf4c243ec3906e3ebffa9d1b78d8c08477f07e1c3b6"
+    },
+    {
+      "from": "people/identity.js",
+      "to": "people/identity.js",
+      "sha256": "5dbc36218f54767be67dc4c47068a4136e5f2d805592a11518a6decffb675055"
+    },
+    {
+      "from": "people/image.js",
+      "to": "people/image.js",
+      "sha256": "8dd060d8e029ef4994fffbdb75b089ea7ba5966e76e6cbe11ee2e21ccb9dc2c6"
+    },
+    {
+      "from": "people/index.js",
+      "to": "people/index.js",
+      "sha256": "85973884f8d165ca55291a8dea0ca2c26723f09d05f27aaf041b58e8a9e569f4"
+    },
+    {
+      "from": "people/invite.js",
+      "to": "people/invite.js",
+      "sha256": "cd5587332a8b3ef0802a55873ac9241917759365255ddcaf3f9332d3029f7821"
+    },
+    {
+      "from": "people/message.js",
+      "to": "people/message.js",
+      "sha256": "f05f6439849f4e373a7aab7c6db9a4c988bda00fa177513f2c9babfb385a2805"
+    },
+    {
+      "from": "people/ratchet-dr.js",
+      "to": "people/ratchet-dr.js",
+      "sha256": "452a7b9a46200de941922c9cb1d9d1b30f9a0a6240bd5d841f63d6d0ff8897e5"
+    },
+    {
+      "from": "people/session.js",
+      "to": "people/session.js",
+      "sha256": "c9fb2fd78bba05e9d8c82662f3adce7d5876ac23cb99371a2daf9ddd3c725361"
+    },
+    {
+      "from": "people/sig.js",
+      "to": "people/sig.js",
+      "sha256": "30dab1bdd29b55fd5ae0b4b086d2b679b9bec47bfbe40b04824e92e2ae313435"
+    },
+    {
+      "from": "people/transport-mb.js",
+      "to": "people/transport-mb.js",
+      "sha256": "2a8208edcf750b76a02ca58fa690cbbaf14d5cadb01eb46f4f16540b01937abc"
+    },
+    {
+      "from": "people/x3dh.js",
+      "to": "people/x3dh.js",
+      "sha256": "46f8c63c0f4f632fbd7fe1f2729b3d44781162a2322d38c67632552955a166ee"
+    },
+    {
+      "from": "people/home/pow.js",
+      "to": "people/home/pow.js",
+      "sha256": "fee6ebf13e121190f03f731383d020726f5994384cdd5f66c656e8b9ce7f18fa"
+    },
+    {
+      "from": "people/home/wire.js",
+      "to": "people/home/wire.js",
+      "sha256": "3ea6975cafbbdb44f4356c112fbc5029aa9c5d351895eb048cf0f7beedbc10b5"
+    },
+    {
+      "from": "core/canon.js",
+      "to": "core/canon.js",
+      "sha256": "3ed29feee9ae911df4d8620fe0bc08d8e28ff925fef564229e8d33880d3688a7"
+    },
+    {
+      "from": "core/mlkem.js",
+      "to": "core/mlkem.js",
+      "sha256": "d0a949645556c0893751986a225b416980ad0454e4e56fee81ff21cd3256bc88"
+    },
+    {
+      "from": "core/noise.js",
+      "to": "core/noise.js",
+      "sha256": "a9126d3e1dddd87e69b246e5b7dba2eac7f9d2060f5db691d277910b8128e014"
+    },
+    {
+      "from": "core/primitives.js",
+      "to": "core/primitives.js",
+      "sha256": "cc8108fc8217f571367b1a08f3dc1e9793f27caa6bd637cb5de37d2ca43d14c9"
+    },
+    {
+      "from": "core/schedule.js",
+      "to": "core/schedule.js",
+      "sha256": "152f3f2122d25cf4d765a253734db645f1d32bebb034a28551f82ba5233e49bc"
+    },
+    {
+      "from": "core/seal.js",
+      "to": "core/seal.js",
+      "sha256": "ef6003bbc4eb6db5ed76aff26012c80e7ad86ee4b573cb0c26a56da6d531e432"
+    },
+    {
+      "from": "proto/wordlist-es.js",
+      "to": "proto/wordlist-es.js",
+      "sha256": "0d70d3e6b28e4060aa3352ede454c5bd7d1ed170f27cc113aa37e0b272e8f877"
+    },
+    {
+      "from": "vendor/noble-curves-2.4.0/abstract/fft.js",
+      "to": "vendor/noble-curves-2.4.0/abstract/fft.js",
+      "sha256": "a4b2ff7ca33f4acc85d61f0e83ec3303c3f6b38ecc19b20d0f6462d820e518cf"
+    },
+    {
+      "from": "vendor/noble-curves-2.4.0/abstract/modular.js",
+      "to": "vendor/noble-curves-2.4.0/abstract/modular.js",
+      "sha256": "9ced3aa10598277a735e54f7b61d88e929d565da884ba5385f9006ebb3b6aab2"
+    },
+    {
+      "from": "vendor/noble-curves-2.4.0/utils.js",
+      "to": "vendor/noble-curves-2.4.0/utils.js",
+      "sha256": "77573344121fea1b1dcecaf4f52e18b32f7cbf3256af135b528693f39f9c3abc"
+    },
+    {
+      "from": "vendor/noble-hashes-2.4.0/_u64.js",
+      "to": "vendor/noble-hashes-2.4.0/_u64.js",
+      "sha256": "b09da8c07fe8187c07649494cdb7cd0bcf13df90b506a9473d19e4d5f8c2e102"
+    },
+    {
+      "from": "vendor/noble-hashes-2.4.0/sha3.js",
+      "to": "vendor/noble-hashes-2.4.0/sha3.js",
+      "sha256": "9a81e1edb24eae27b335533220167609cfb58008c5690e140ce478acdc669f32"
+    },
+    {
+      "from": "vendor/noble-hashes-2.4.0/utils.js",
+      "to": "vendor/noble-hashes-2.4.0/utils.js",
+      "sha256": "037ad49adb78168b6b699598fd33f85f7877456b1d28b4d032e2a1a16807947c"
+    },
+    {
+      "from": "vendor/noble-post-quantum-0.7.1/_crystals.js",
+      "to": "vendor/noble-post-quantum-0.7.1/_crystals.js",
+      "sha256": "d7b9eaef195132d2f52df29d006365b8f4e50efaaed99f0ba04d6e7237312483"
+    },
+    {
+      "from": "vendor/noble-post-quantum-0.7.1/ml-kem.js",
+      "to": "vendor/noble-post-quantum-0.7.1/ml-kem.js",
+      "sha256": "7fe751318b6b034de855015747dbe250e3bd2270d01b631fe3c2ab6ea0c88975"
+    },
+    {
+      "from": "vendor/noble-post-quantum-0.7.1/utils.js",
+      "to": "vendor/noble-post-quantum-0.7.1/utils.js",
+      "sha256": "40bc1d105cdbd88065ac658920713ba322c7887f592f9452c176915b245a8282"
+    },
+    {
+      "from": "vendor/qrcode-generator-2.0.4/qrcode.mjs",
+      "to": "vendor/qrcode-generator-2.0.4/qrcode.mjs",
+      "sha256": "ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0"
     }
   ],
   "frame": {

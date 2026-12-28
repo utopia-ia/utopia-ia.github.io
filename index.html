@@ -44,6 +44,7 @@
 <link rel="stylesheet" href="chat/chat.css">
 <link rel="stylesheet" href="chat/slate.css">
 <link rel="stylesheet" href="chat/voice.css">
+<link rel="stylesheet" href="chat/people/people.css">
 <!-- Every address of the chat's own files is relative, so the same page works at a sub-path too: a public copy at
      https://<user>.github.io/elffuss-chat/ (mirror.js). The docroot's other pages (/how-it-works/, /blog/) stay
      absolute: on a copy, mirror.js sends them to elffuss.com. -->
@@ -71,6 +72,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M7 11H6a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-1"/></symbol><symbol id="i-bubble" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 3v-3H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17 14.3c1.9.6 3.1 2.2 3.5 4.7"/></symbol><symbol id="i-userplus" viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.2"/><path d="M4 19c.6-3.2 2.9-5 6-5 1.4 0 2.6.3 3.6 1M18 13v6M15 16h6"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.4-3 8-7 10-4-2-7-5.6-7-10V6z"/><path d="M9 12l2 2 4-4"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></symbol><symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol><symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M6.5 6.5l11 11"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol><symbol id="i-check2" viewBox="0 0 24 24"><path d="M2.5 12.5L7 17l9.5-9.5"/><path d="M11.5 16.5l.5.5 9.5-9.5"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v12M6 12l6 6 6-6M5 20h14"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
@@ -108,6 +110,8 @@
     <nav class="side-lib needs-js" aria-label="Your things" data-aria-en="Your things" data-aria-es="Tus cosas">
       <button class="side-lib-btn" type="button" data-open-lib="gallery"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg><span class="side-lib-name"><span data-l="en">Gallery</span><span data-l="es" lang="es">Galería</span></span></button>
       <button class="side-lib-btn" type="button" data-open-lib="docs"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span class="side-lib-name"><span data-l="en">Documents</span><span data-l="es" lang="es">Documentos</span></span></button>
+      <!-- «Personas» (people/ui.js): only on the official site, never on a copy or the Central's own computer. -->
+      <button class="side-lib-btn" type="button" data-open-people hidden><svg class="ic" aria-hidden="true"><use href="#i-people"/></svg><span class="side-lib-name"><span data-l="en">People</span><span data-l="es" lang="es">Personas</span></span><span class="ppl-badge" data-people-unread hidden></span></button>
     </nav>
 
     <section class="chats needs-js" aria-labelledby="chats-h">
@@ -230,6 +234,7 @@
               <button type="button" role="menuitem" data-att="doc"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span data-l="en">Document</span><span data-l="es" lang="es">Documento</span></button>
               <button type="button" role="menuitem" data-att="media"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg><span data-l="en">Photo or video</span><span data-l="es" lang="es">Foto o vídeo</span></button>
               <button type="button" role="menuitem" data-att="camera" hidden><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg><span data-l="en">Camera</span><span data-l="es" lang="es">Cámara</span></button>
+              <button type="button" role="menuitem" data-att="person" hidden><svg class="ic" aria-hidden="true"><use href="#i-userplus"/></svg><span data-l="en">Add a person to the conversation</span><span data-l="es" lang="es">Añadir persona a la conversación</span></button>
               <button type="button" role="menuitem" data-att="central" hidden><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span data-l="en">Pair with your Central</span><span data-l="es" lang="es">Vincular con tu Central</span></button>
             </div>
             <input type="file" id="att-doc" hidden multiple>
@@ -264,7 +269,7 @@
          camera. Hidden while typing. Avisos joins when the Central's notices reach the chat: no button without a place
          to go. -->
     <nav class="tabbar needs-js" id="tabbar" aria-label="Chat" data-aria-en="Chat" data-aria-es="Chat">
-      <button class="tab" type="button" data-open-side aria-controls="side" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-bubble"/></svg><span data-l="en">Chats</span><span data-l="es" lang="es">Chats</span></button>
+      <button class="tab" type="button" data-open-side aria-controls="side" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-bubble"/></svg><span data-l="en">Chats</span><span data-l="es" lang="es">Chats</span><span class="ppl-dot" data-people-dot hidden></span></button>
       <button class="tab" type="button" data-open-apps aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span>Apps</span></button>
       <button class="tab" type="button" data-new-chat><svg class="ic" aria-hidden="true"><use href="#i-compose"/></svg><span data-l="en">New chat</span><span data-l="es" lang="es">Nuevo chat</span></button>
       <button class="tab" type="button" id="tab-camera" hidden><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg><span data-l="en">Camera</span><span data-l="es" lang="es">Cámara</span></button>
@@ -332,6 +337,7 @@
 </dialog>
 
 <dialog class="lib" id="lib" aria-labelledby="lib-tab-gallery"></dialog>
+<dialog class="ppl" id="people" aria-label="People" data-aria-en="People" data-aria-es="Personas"></dialog>
 
 <dialog class="sheet mem-sheet" id="mem-sheet" aria-labelledby="mem-sheet-h">
   <div class="sheet-head">
@@ -341,6 +347,6 @@
   <div id="mem-sheet-body"></div>
 </dialog>
 
-<script type="module" src="chat/chat.js?v=c46889a56dc7"></script>
+<script type="module" src="chat/chat.js?v=9e3b295198fc"></script>
 </body>
 </html>
