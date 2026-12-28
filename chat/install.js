@@ -169,6 +169,27 @@ function wireEntry() {
   addEventListener('appinstalled', () => { entry.hidden = true; });
 }
 
+/**
+ * For «Personas» (people/ui.js): where this page stands, and whether the browser has its own install dialog. On a phone
+ * the people and their keys live in the installed app (its own storage on an iPhone, and one the browser does not clear
+ * after days without use), so an invitation opened in a phone's browser asks to install first.
+ */
+export const installInfo = () => ({ installed: installed(), phone: phone(), iOS: iOS(), canPrompt: !!deferred });
+
+/** Chrome's install dialog, when the browser gave one: true if the person installed. */
+export async function promptInstall() {
+  const e = deferred;
+  if (!e) return false;
+  deferred = null;
+  hide();
+  try {
+    await e.prompt();
+    return (await e.userChoice)?.outcome === 'accepted';
+  } catch {
+    return false;
+  }
+}
+
 export function offerInstall() {
   if (installed()) { navigator.storage?.persist?.().catch(() => {}); return; }
   wireEntry();

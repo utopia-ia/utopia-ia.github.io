@@ -81,6 +81,7 @@ button.ppl-row:hover { background: color-mix(in srgb, var(--ef-board) 60%, trans
 /* round initials, a colour per person */
 .ppl-av { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #0f1222; font-weight: 700; font-size: 0.95rem; }
 .ppl-av.lg { width: 76px; height: 76px; font-size: 1.9rem; }
+.ppl-av.lg .ic { width: 34px; height: 34px; color: #0f1222; }
 .ppl-av.sm { width: 30px; height: 30px; font-size: 0.8rem; }
 .ppl-av[data-c="1"] { background: color-mix(in srgb, #4fd1a5 62%, #303752); }
 .ppl-av[data-c="2"] { background: color-mix(in srgb, #4cc3e6 62%, #303752); }
@@ -119,6 +120,10 @@ button.ppl-row:hover { background: color-mix(in srgb, var(--ef-board) 60%, trans
 .ppl-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0 4px; text-align: center; }
 .ppl-hero b { font-size: 1.5rem; font-weight: 720; }
 .ppl-hero small { font-size: var(--ef-text-sm); color: var(--ef-graphite); }
+
+/* install first, on a phone's browser */
+.ppl-steps { margin: 0; padding: 0 0 0 1.4em; display: flex; flex-direction: column; gap: 8px; color: var(--ef-ink); line-height: 1.45; }
+.ppl-steps li::marker { color: var(--ppl-accent); font-weight: 700; }
 
 /* the invitation: the link, the QR */
 .ppl-link { padding: 10px 14px; border-radius: 12px; background: var(--ef-surface); color: var(--ef-graphite); font: 0.78rem/1.4 var(--ef-font-mono); overflow-wrap: anywhere; user-select: all; }

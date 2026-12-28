@@ -17,6 +17,7 @@ import { foldName } from '../link/people/invite.js';
 import qrcode from '../link/vendor/qrcode-generator-2.0.4/qrcode.mjs';
 import { enablePush, pushState, pushSupported } from './push.js';
 import { fitToKeyboard } from '../keyboard.js';
+import { installInfo, promptInstall } from '../install.js';
 
 const T = {
   en: {
@@ -60,6 +61,13 @@ const T = {
     newMsg: (n) => `${n}`,
     meH: 'Your name', save: 'Save',
     sentMark: 'Sent', delivered: 'Delivered', readMark: 'Read', queued: 'Waiting to go', preparing: 'Getting ready…',
+    installFirst: (n) => (n ? `To talk with ${n}, install Elffuss on your phone first. Your conversations are kept in the app, and its notices reach you.` : 'Install Elffuss on your phone first. Your people and your conversations are kept in the app, and its notices reach you.'),
+    copyInvite: 'Copy the invitation', copiedInvite: 'Invitation copied', installNow: 'Install Elffuss',
+    stepsIos: (inv) => [...(inv ? ['Tap «Copy the invitation».'] : []), 'Tap Share, then «Add to Home Screen».', inv ? 'Open Elffuss from your home screen and tap «Paste the invitation».' : 'Open Elffuss from your home screen and come back to People.'],
+    stepsPrompt: (inv) => ['Tap «Install Elffuss».', inv ? 'Then tap the invitation link again: it opens in the app.' : 'Then open Elffuss from your home screen.'],
+    stepsOther: (inv) => [...(inv ? ['Tap «Copy the invitation».'] : []), 'Open the browser menu and choose «Install app» or «Add to Home screen».', inv ? 'Open Elffuss and tap «Paste the invitation».' : 'Open Elffuss and come back to People.'],
+    already: 'Already have Elffuss on your home screen? Copy the invitation and open it there.',
+    welcomeH: 'Here for an invitation?', welcomeP: 'If someone sent you a link to talk on Elffuss, paste it here.', pasteInvite: 'Paste the invitation', justElffuss: 'No, I want to ask Elffuss',
     notify: 'Notify me when they write', notifySub: 'Even with Elffuss closed', notifyOn: 'Notifications on', notifyOnSub: 'On this device, even with Elffuss closed',
     notifyDenied: 'Notifications are blocked for elffuss.com in this browser\'s settings.', notifyFailed: 'They could not be turned on. Try again in a moment.',
   },
@@ -104,6 +112,13 @@ const T = {
     newMsg: (n) => `${n}`,
     meH: 'Tu nombre', save: 'Guardar',
     sentMark: 'Enviado', delivered: 'Entregado', readMark: 'Leído', queued: 'Esperando a salir', preparing: 'Preparando…',
+    installFirst: (n) => (n ? `Para hablar con ${n}, instala antes Elffuss en tu móvil. Vuestras conversaciones se guardan en la app y te llegan sus avisos.` : 'Instala antes Elffuss en tu móvil. Tus personas y tus conversaciones se guardan en la app y te llegan sus avisos.'),
+    copyInvite: 'Copiar invitación', copiedInvite: 'Invitación copiada', installNow: 'Instalar Elffuss',
+    stepsIos: (inv) => [...(inv ? ['Toca «Copiar invitación».'] : []), 'Pulsa Compartir y luego «Añadir a pantalla de inicio».', inv ? 'Abre Elffuss desde tu pantalla de inicio y toca «Pegar invitación».' : 'Abre Elffuss desde tu pantalla de inicio y vuelve a Personas.'],
+    stepsPrompt: (inv) => ['Toca «Instalar Elffuss».', inv ? 'Después vuelve a tocar el enlace de la invitación: se abre en la app.' : 'Después abre Elffuss desde tu pantalla de inicio.'],
+    stepsOther: (inv) => [...(inv ? ['Toca «Copiar invitación».'] : []), 'Abre el menú del navegador y elige «Instalar aplicación» o «Añadir a pantalla de inicio».', inv ? 'Abre Elffuss y toca «Pegar invitación».' : 'Abre Elffuss y vuelve a Personas.'],
+    already: '¿Ya tienes Elffuss en tu pantalla de inicio? Copia la invitación y ábrela allí.',
+    welcomeH: '¿Vienes por una invitación?', welcomeP: 'Si alguien te mandó un enlace para hablar en Elffuss, pégalo aquí.', pasteInvite: 'Pegar invitación', justElffuss: 'No, quiero preguntar a Elffuss',
     notify: 'Avisarme cuando me escriban', notifySub: 'Aunque Elffuss esté cerrado', notifyOn: 'Avisos activados', notifyOnSub: 'En este aparato, aunque Elffuss esté cerrado',
     notifyDenied: 'Los avisos de elffuss.com están bloqueados en los ajustes de este navegador.', notifyFailed: 'No se han podido activar. Inténtalo en un momento.',
   },
@@ -234,6 +249,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       case 'send': return sendView(v.arg);
       case 'unknown': return unknownView(v.arg);
       case 'pick': return pickView();
+      case 'welcome': return welcomeView();
       default: return home();
     }
   }
@@ -262,7 +278,46 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
   }
 
   // ---------------------------------------------------------------- intro (no person yet)
+  // On a phone, the people and their keys live in the installed app: an iPhone keeps its storage apart from Safari's
+  // (accepted in a Safari tab, the app would not have them) and Safari clears a site's storage after days without use.
+  // So a phone's browser without a person here asks to install first; a computer goes on in the browser.
+  const mustInstall = () => { const i = installInfo(); return i.phone && !i.installed && !core.me; };
+
+  function installSteps(text = null, name = null) {
+    const i = installInfo();
+    const out = [h('p', { class: 'ink', text: t().installFirst(name) })];
+    const btns = h('div', { class: 'ppl-btns' });
+    if (i.canPrompt && !i.iOS) btns.append(h('button', { class: 'ppl-btn', type: 'button', 'data-ppl': 'install', onclick: () => promptInstall().then(() => paint()) }, t().installNow));
+    if (text) {
+      const copy = h('button', { class: `ppl-btn ${i.canPrompt && !i.iOS ? 'ghost' : ''}`.trim(), type: 'button', 'data-ppl': 'copy-invite', onclick: async () => {
+        try { await navigator.clipboard.writeText(text); copy.textContent = t().copiedInvite; } catch { /* the steps still work: the link can be opened again in the app */ }
+      } }, t().copyInvite);
+      btns.append(copy);
+    }
+    const steps = i.iOS ? t().stepsIos(!!text) : i.canPrompt ? t().stepsPrompt(!!text) : t().stepsOther(!!text);
+    out.push(h('ol', { class: 'ppl-steps', 'data-ppl': 'install-steps' }, ...steps.map((x) => h('li', { text: x }))));
+    if (btns.childElementCount) out.push(btns);
+    if (text) out.push(h('p', { class: 'ppl-foot', text: t().already }));
+    return out;
+  }
+
+  /** The installed app's first open on a phone, with nobody yet: «¿Vienes por una invitación?» (plan §Invitations). */
+  function welcomeView() {
+    const err = h('p', { class: 'ppl-err', role: 'alert' });
+    const page = h('div', { class: 'ppl-page' },
+      h('div', { class: 'ppl-hero' }, h('span', { class: 'ppl-av lg', 'data-c': '3', 'aria-hidden': 'true' }, icon('people')), h('b', { text: t().welcomeH })),
+      h('p', { text: t().welcomeP }),
+      h('button', { class: 'ppl-btn wide', type: 'button', 'data-ppl': 'paste-invite', onclick: async () => {
+        let text = '';
+        try { text = (await navigator.clipboard.readText()).trim(); } catch { /* not allowed: paste by hand */ }
+        if (/\/i#[A-Za-z0-9_-]{60,}/.test(text)) replace('accept', { text }); else replace('paste');
+      } }, t().pasteInvite),
+      h('button', { class: 'ppl-btn text', type: 'button', 'data-ppl': 'just-elffuss', onclick: close }, t().justElffuss), err);
+    return [bar({ title: t().people }), page];
+  }
+
   function intro(then = null) {
+    if (mustInstall()) return [bar({ title: t().people }), h('div', { class: 'ppl-page', 'data-ppl': 'install-first' }, h('h2', { text: t().introH }), ...installSteps())];
     const err = h('p', { class: 'ppl-err', role: 'alert' });
     const name = h('input', { class: 'ppl-input', id: 'ppl-myname', name: 'name', autocomplete: 'given-name', maxlength: 40, 'data-autofocus': true, enterkeyhint: 'done' });
     const go1 = h('button', { class: 'ppl-btn wide', type: 'submit' }, t().start);
@@ -445,6 +500,11 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     }
     if (p.known) {
       page.append(h('p', { class: 'ink', text: t().known(p.name) }));
+      return [bar({ title: t().people }), page];
+    }
+    if (mustInstall()) {
+      page.dataset.ppl = 'install-first';
+      page.append(...installSteps(st.text, p.name.split(/\s+/)[0]));
       return [bar({ title: t().people }), page];
     }
     page.append(h('p', { text: t().acceptNote }));
@@ -802,6 +862,14 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     pick: () => open('pick'),
     intercept,
     invitation: (text) => open('accept', { text }),
+    /** The installed app opened on a phone, nobody here yet, never asked: «¿Vienes por una invitación?», once. */
+    async firstRun() {
+      const i = installInfo();
+      if (!i.installed || !i.phone) return;
+      if ((await ready()) !== 'none') return;
+      try { if (localStorage.getItem('elffuss.people.welcomed')) return; localStorage.setItem('elffuss.people.welcomed', '1'); } catch { return; }
+      open('welcome');
+    },
     get unread() { return totalUnread(); },
   };
 }

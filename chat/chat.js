@@ -2167,7 +2167,7 @@ if (people) {
     u.searchParams.delete('personas');
     history.replaceState(history.state, '', u.pathname + u.search + u.hash);
     people.open();
-  }
+  } else people.firstRun();
   people.ready();
 }
 
