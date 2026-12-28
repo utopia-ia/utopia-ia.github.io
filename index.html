@@ -61,6 +61,7 @@
   <symbol id="t-copilot" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10.5" r="2"/><path d="M5.5 16c.6-1.5 1.7-2.25 3-2.25s2.4.75 3 2.25M14 9.5h4M14 12.5h4M14 15.5h2.5"/></symbol>
   <symbol id="i-tag" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M3 16 10.6 6.5H27.5A2 2 0 0 1 29.5 8.5V23.5A2 2 0 0 1 27.5 25.5H10.6ZM14.2 16a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0Z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-compose" viewBox="0 0 24 24"><path d="M12 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/><path d="M17.5 4.5l2 2L12 14l-3 1 1-3z"/></symbol>
 <symbol id="i-swap" viewBox="0 0 24 24"><path d="M5 8h13l-3.5-3.5M19 16H6l3.5 3.5"/></symbol>
   <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></symbol>
   <symbol id="i-chats" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
@@ -75,6 +76,8 @@
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4"/></symbol>
   <symbol id="i-window" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17"/><circle cx="6.5" cy="6.8" r=".4"/><circle cx="8.6" cy="6.8" r=".4"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M10 7h10M10 12h10M10 17h10M4 7l1.2 1.2L7.5 6M4 12l1.2 1.2 2.3-2.2M4 17l1.2 1.2 2.3-2.2"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5Z"/></symbol>
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 3.5h12a1 1 0 0 1 1 1v16l-7-4-7 4v-16a1 1 0 0 1 1-1Z"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17.5l5-4.5 4 3.5 3-2.5 4.5 3.5"/></symbol>
   <symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
@@ -182,8 +185,6 @@
           </div>
         </div>
         <button class="central-btn needs-js" id="central-btn" type="button" hidden aria-label="Your Central" data-aria-en="Your Central" data-aria-es="Tu Central"><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span class="central-label" aria-hidden="true"><span data-l="en">Your Central</span><span data-l="es" lang="es">Tu Central</span></span></button>
-        <button class="icon-btn only-narrow" type="button" data-new-chat aria-label="New chat" data-aria-en="New chat" data-aria-es="Nueva conversación"><svg class="ic"><use href="#i-plus"/></svg></button>
-        <button class="apps-btn only-narrow" type="button" data-open-apps aria-haspopup="dialog"><svg class="ic"><use href="#i-apps"/></svg>Apps</button>
       </div>
     </header>
 
@@ -191,7 +192,7 @@
       <div class="scroller" id="scroller">
         <div class="column">
           <div class="welcome" id="welcome">
-            <h1><span data-l="en">Ask anything.</span><span data-l="es" lang="es">Pregunta lo que quieras.</span></h1>
+            <h1><span data-l="en">What shall we do today?</span><span data-l="es" lang="es">¿Qué hacemos hoy?</span></h1>
             <!-- Elffuss Link, the first time the installed app opens on a phone and it is not paired (chat.js paintLinkOffer). -->
             <div class="link-offer" id="link-offer" hidden>
               <p class="link-offer-title"><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg><span><span data-l="en">Use your computer's power</span><span data-l="es" lang="es">Usa la potencia de tu ordenador</span></span></p>
@@ -201,11 +202,16 @@
                 <button class="link-offer-later" id="link-offer-later" type="button"><span data-l="en">Not now</span><span data-l="es" lang="es">Ahora no</span></button>
               </div>
             </div>
-            <p data-l="en">A model running in this browser writes the answer, on your own device. What you type does not leave it, except a web search you ask for, or feedback you choose to send, which you can check word for word before it goes.</p>
-            <p data-l="es" lang="es">Responde un modelo que corre en este navegador, en tu propio dispositivo. Lo que escribes no sale de él, salvo las búsquedas web que le pidas o una valoración o un aviso que decidas mandar, que puedes revisar palabra por palabra antes de que salga.</p>
-            <p class="welcome-can" data-l="en">Ask it for a small app and it builds it here, ready to use. Ask it to remember something and Claw remembers it too. Ask it to search the web and it answers with the links.</p>
-            <p class="welcome-can" data-l="es" lang="es">Pídele una app pequeña y la construye aquí, lista para usar. Pídele que recuerde algo y Claw también lo recordará. Pídele que busque en la web y te contesta con los enlaces.</p>
-            <a class="all-apps welcome-more" href="apps/"><span data-l="en">Meet Elffuss and all its apps</span><span data-l="es" lang="es">Conoce Elffuss y todas sus apps</span><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <!-- Things to start with (welcome.js): each one puts its request in the box, ready to change or send. -->
+            <ul class="starters needs-js" id="starters" aria-label="Ideas to start" data-aria-en="Ideas to start" data-aria-es="Ideas para empezar">
+              <li><button class="starter" type="button" data-prompt-en="Plan simple meals for this week and make me the shopping list." data-prompt-es="Hazme un menú sencillo para esta semana y la lista de la compra."><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span data-l="en">This week's meals</span><span data-l="es" lang="es">Menú de la semana</span></button></li>
+              <li><button class="starter" type="button" data-prompt-en="Make me an app to split the cost of a dinner between friends." data-prompt-es="Hazme una app para repartir los gastos de una cena entre amigos."><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span data-l="en">Split the bill</span><span data-l="es" lang="es">Repartir gastos</span></button></li>
+              <li data-needs="web"><button class="starter" type="button" data-prompt-en="Search for today's most important news and sum it up in five points." data-prompt-es="Busca las noticias más importantes de hoy y resúmemelas en cinco puntos."><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg><span data-l="en">Today's news</span><span data-l="es" lang="es">Noticias de hoy</span></button></li>
+              <li><button class="starter" type="button" data-prompt-en="Help me write a message to " data-prompt-es="Ayúdame a escribir un mensaje para "><svg class="ic" aria-hidden="true"><use href="#i-bubble"/></svg><span data-l="en">Write a message</span><span data-l="es" lang="es">Escribir un mensaje</span></button></li>
+            </ul>
+            <p class="tip needs-js" id="tip"></p>
+            <!-- The promise, short (#fine under the box speaks only about a download still to come). -->
+            <p class="welcome-private"><span data-l="en">It runs on your device: nothing leaves it unless you ask.</span><span data-l="es" lang="es">Corre en tu dispositivo: nada sale de él si no lo pides.</span></p>
           </div>
           <ol class="thread" id="thread" aria-label="Conversation" data-aria-en="Conversation" data-aria-es="Conversación"></ol>
           <!-- «Report this chat» and its send box (chat.js paintReport, feedback.js); the thumbs go under each answer. -->
@@ -253,6 +259,16 @@
 
       <noscript><p class="noscript">The chat needs JavaScript. <a href="apps/">See all the Elffuss apps</a>.</p></noscript>
     </div>
+
+    <!-- On a phone, what the thumb needs, at the bottom (Kiko, 2026-12-19): the chats, the apps, a new chat and the
+         camera. Hidden while typing. Avisos joins when the Central's notices reach the chat: no button without a place
+         to go. -->
+    <nav class="tabbar needs-js" id="tabbar" aria-label="Chat" data-aria-en="Chat" data-aria-es="Chat">
+      <button class="tab" type="button" data-open-side aria-controls="side" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-bubble"/></svg><span data-l="en">Chats</span><span data-l="es" lang="es">Chats</span></button>
+      <button class="tab" type="button" data-open-apps aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span>Apps</span></button>
+      <button class="tab" type="button" data-new-chat><svg class="ic" aria-hidden="true"><use href="#i-compose"/></svg><span data-l="en">New chat</span><span data-l="es" lang="es">Nuevo chat</span></button>
+      <button class="tab" type="button" id="tab-camera" hidden><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg><span data-l="en">Camera</span><span data-l="es" lang="es">Cámara</span></button>
+    </nav>
   </main>
 
   <section class="app-panel" id="app-panel" hidden aria-labelledby="app-panel-name">
@@ -325,6 +341,6 @@
   <div id="mem-sheet-body"></div>
 </dialog>
 
-<script type="module" src="chat/chat.js?v=15ea1277bb60"></script>
+<script type="module" src="chat/chat.js?v=c46889a56dc7"></script>
 </body>
 </html>

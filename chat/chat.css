@@ -165,13 +165,6 @@ body { overflow: hidden; background: var(--ef-wall); }
 .model[data-state="ready"] .model-state::before, .model[data-state="cached"] .model-state::before { background: var(--ef-ok); box-shadow: none; }
 .model[data-state="loading"] .model-state::before { background: var(--ef-tape); box-shadow: inset 0 0 0 1.5px var(--ef-ink); }
 
-.apps-btn {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 10px;
-  border: 1px solid var(--ef-steel); border-radius: var(--ef-r2); background: var(--ef-wall); color: var(--ef-ink);
-  font: inherit; font-size: var(--ef-text-sm); font-weight: var(--ef-weight-strong); cursor: pointer;
-}
-.apps-btn:hover { border-color: var(--ef-steel-strong); }
-
 .stage { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .column { width: 100%; max-width: var(--column); margin-inline: auto; padding: var(--ef-s4) var(--ef-s4) var(--ef-s6); }
@@ -182,7 +175,25 @@ body { overflow: hidden; background: var(--ef-wall); }
 .welcome { padding-bottom: var(--ef-s5); }
 .welcome h1 { margin: 0 0 var(--ef-s3); font-size: clamp(2rem, 1.4rem + 2.4vw, 3rem); }
 .welcome p { max-width: 38rem; margin: 0; color: var(--ef-graphite); font-size: var(--ef-text-md); }
-.welcome-more { margin-top: var(--ef-s3); padding: 0; font-size: var(--ef-text-base); text-decoration: underline; text-decoration-color: var(--ef-tape, currentColor); text-underline-offset: 4px; text-decoration-thickness: 2px; }
+/* Things to start with: one tap puts the request in the box (welcome.js). Pills that wrap: the four fit two by two on a
+   375 px phone and in one row on a computer, in Spanish too (measured: 689 px of a 704 px column). */
+.starters { display: flex; flex-wrap: wrap; gap: var(--ef-s2); margin: var(--ef-s4) 0 0; padding: 0; list-style: none; }
+.starters [hidden] { display: none; }
+.starter {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 12px;
+  border: 1px solid var(--ef-steel); border-radius: var(--ef-r-pill); background: var(--ef-wall); color: var(--ef-ink);
+  font: inherit; font-size: var(--ef-text-sm); font-weight: var(--ef-weight-strong); line-height: 1.2; text-align: left; cursor: pointer;
+  transition: border-color var(--ef-fast) var(--ef-ease), background-color var(--ef-fast) var(--ef-ease);
+}
+.starter:hover { border-color: var(--ef-steel-strong); background: var(--ef-board); }
+.starter:active { background: var(--ef-board-hole); }
+.starter:focus-visible { outline: 2px solid var(--ef-focus); outline-offset: 2px; }
+.starter .ic { width: 18px; height: 18px; flex: none; color: var(--ef-graphite); }
+.welcome .tip { margin-top: var(--ef-s5); font-size: var(--ef-text-sm); line-height: 1.5; }
+.welcome .tip:empty { display: none; }
+.tip b { color: var(--ef-ink); font-weight: var(--ef-weight-strong); }
+/* The promise, one short line (#fine under the box speaks only about a download still to come). */
+.welcome .welcome-private { margin-top: var(--ef-s2); font-size: var(--ef-text-xs); line-height: 1.4; }
 
 /* ---------- Composer ---------- */
 .dock { width: 100%; max-width: var(--column); margin-inline: auto; padding: 0 var(--ef-s4) max(var(--ef-s3), env(safe-area-inset-bottom)); }
@@ -469,6 +480,40 @@ body { overflow: hidden; background: var(--ef-wall); }
   .main.is-empty .stage { justify-content: flex-end; }
 }
 
+/* ---------- The bar at the bottom (phone) ---------- */
+/* Kiko, 2026-12-19: «la opción de apps y algún botón más crítico como cámara, nuevo chat, notificaciones, deberían de
+   salir en un menú nuevo abajo del todo para facilitar el uso en móvil». On a phone the chats, the apps, a new chat and
+   the camera sit under the thumb, all with the same weight; the top bar keeps the name, the voice and the memory. The
+   bar goes while typing (the keyboard takes its place), and it keeps the iPhone's home bar under it, so the box above
+   no longer has to. */
+.tabbar { display: none; }
+@media (max-width: 899px) {
+  .tabbar {
+    display: flex; flex: none; align-items: stretch;
+    padding: 2px var(--ef-s1) env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--ef-steel); background: var(--ef-surface);
+  }
+  .tabbar .tab {
+    flex: 1 1 0; min-width: 0; min-height: 52px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    padding: 6px 2px 4px; border: 0; border-radius: var(--ef-r2); background: none;
+    color: var(--ef-graphite); font: inherit; font-size: 0.6875rem; font-weight: var(--ef-weight-strong); letter-spacing: 0.01em;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar .tab[hidden] { display: none; }
+  .tabbar .tab .ic { width: 24px; height: 24px; }
+  .tabbar .tab:active, .tabbar .tab[aria-expanded="true"] { color: var(--ef-ink); }
+  .tabbar .tab:active { background: var(--ef-wall); }
+  .tabbar .tab:focus-visible { outline: 2px solid var(--ef-focus); outline-offset: -2px; }
+  .topbar [data-open-side] { display: none !important; }
+  .main > .stage > .dock { padding-bottom: var(--ef-s2); }
+  /* Only with the keyboard really up (keyboard.js, iPhone and Android alike), never on the box's focus alone: a tap on
+     «+» takes the focus away from the box, and a bar coming back in the middle of that tap moved the box 57px up under
+     the finger, so the tap missed. */
+  .app[data-keyboard] .tabbar { display: none; }
+  .main.no-gpu .tabbar [data-new-chat] { display: none; }
+}
+
 /* A short window: the chats keep their eight rows; the line «With love from Málaga» gives way. */
 /* A short window: tighter gaps, the line «With love from Málaga» gives way, and the room is shared so that the chats
    keep seven rows and the three groups their headings, with the footer in sight. */
@@ -577,8 +622,6 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 .ask .ask-detail { padding: var(--ef-s2) var(--ef-s3); border-radius: var(--ef-r2); background: var(--ef-board); color: var(--ef-ink); font-size: var(--ef-text-base); overflow-wrap: anywhere; }
 .ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ef-s2); }
 .ask-no { min-height: var(--ef-hit); padding: 0 var(--ef-s4); font-size: var(--ef-text-sm); }
-
-.welcome .welcome-can { margin-top: var(--ef-s2); color: var(--ef-ink); }
 
 /* ---------- The app panel ---------- */
 .app.has-panel { grid-template-columns: var(--side-w) minmax(0, 1fr) minmax(0, var(--panel-w, clamp(360px, 42vw, 760px))); }
@@ -808,6 +851,11 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 
 /* What the model is thinking about, on the folded line while it thinks: one line, cut with an ellipsis. */
 .think-now { display: inline-block; max-width: min(60ch, 70vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; opacity: .7; font-style: italic; }
+/* While it thinks the pill keeps one size: the row's width up to 30rem, one line, and the sentence fills what is left,
+   cut with an ellipsis. As wide as each sentence, it grew and shrank with every one, and on a phone a long one broke
+   it into two lines and pushed the conversation down and back (Kiko, 2026-12-19: «se hace más grande y más pequeño»). */
+.think.is-live summary { display: flex; width: min(100%, 30rem); white-space: nowrap; overflow: hidden; }
+.think.is-live .think-now { flex: 1 1 0; min-width: 0; max-width: none; }
 
 /* elffuss.improve (improve.js): the request, «¿Programas?» with two chips, then where it went. */
 .card-improve .improve-pide { color: var(--ef-graphite); font-size: var(--ef-text-sm); overflow-wrap: anywhere; }

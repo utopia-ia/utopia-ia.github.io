@@ -45,6 +45,7 @@ import { attachFile, attachmentOf, docContext, mediaContext, kindOf, DOC_ACCEPT,
 import { createVoice } from './voice.js';
 import { inputHistory } from './input-history.js';
 import { fitToKeyboard } from './keyboard.js';
+import { initWelcome } from './welcome.js';
 import { startTheme, themeText } from './theme.js';
 import { needsImprove } from './improve-intent.js';
 import { replyLang } from './reply-lang.js';
@@ -582,6 +583,18 @@ const ui = {
   list: $('chat-list'), empty: $('chats-empty'), side: $('side'), scrim: $('scrim'), sheet: $('apps-sheet'),
 };
 fitToKeyboard($('app')); // the writing bar stays on the keyboard and comes back down after it (iPhone, 2026-11-30)
+// The empty chat's starters and today's tip, only for what this page can do (welcome.js). A copy has no web search, no
+// voice notes, no pictures looked at and no Tools. The Central's own computer loads no model in the tab (FR-086): a
+// voice note is not heard there and a picture is not looked at.
+initWelcome({
+  can: { web: !mirror, mic: !mirror && !seat.local && canRecord(), media: !mirror && !seat.local },
+  fill: (text) => {
+    ui.input.value = text;
+    ui.input.dispatchEvent(new Event('input', { bubbles: true })); // the box's own resize and send state
+    ui.input.focus();
+    ui.input.setSelectionRange(text.length, text.length);
+  },
+});
 const device = { ok: null, id: null, why: '', cpu: false };
 const narrow = () => matchMedia('(max-width: 899px)').matches;
 let modelState = 'checking';        // checking | missing | cached | loading | ready
@@ -823,19 +836,13 @@ const MODEL_TOOLS = ['image.elffuss.com', 'video.elffuss.com', 'audio.elffuss.co
 /** Whether the chat offers this app here, in its list and inside the page (appview.js). */
 const offeredHere = (host) => !seat.local || (!MODEL_TOOLS.includes(host) && (seat.current()?.owner === true || !OWNERS_APPS.includes(host)));
 const NOTICED = 'elffuss.local.noticed';      // someone's: each person sees the notice once
-// The welcome says where the answers come from: here, the Central, never «a model in this browser»; and a memory that is
-// only this person's is not Claw's.
+// The welcome's promise says where the answers come from: here, the Central, never «it runs on your device».
 const LOCAL_WELCOME = {
   en: 'Your Central thinks the answer, on this same computer. Your conversations are kept here, apart from everyone else\'s.',
   es: 'Lo piensa tu Central, en este mismo ordenador. Tus conversaciones se guardan aquí, aparte de las de los demás.',
 };
-const APART_CAN = {
-  en: 'Ask it for a small app and it builds it here, ready to use. Ask it to remember something and it remembers it only for you. Ask it to search the web and it answers with the links.',
-  es: 'Pídele una app pequeña y la construye aquí, lista para usar. Pídele que recuerde algo y lo recordará solo para ti. Pídele que busque en la web y te contesta con los enlaces.',
-};
 function seatApps(s) {
-  for (const p of document.querySelectorAll('#welcome > p[data-l]:not([class])')) p.textContent = LOCAL_WELCOME[p.dataset.l] || p.textContent;
-  if (!s.owner) for (const p of document.querySelectorAll('#welcome > p.welcome-can')) p.textContent = APART_CAN[p.dataset.l] || p.textContent;
+  for (const p of document.querySelectorAll('#welcome .welcome-private [data-l]')) p.textContent = LOCAL_WELCOME[p.dataset.l] || p.textContent;
   for (const a of document.querySelectorAll('a[href]')) {
     let host = '';
     try { host = new URL(a.href).host; } catch { continue; }
@@ -3878,7 +3885,7 @@ function closeSide() {
   if (!ui.side.classList.contains('is-open')) return;
   ui.side.classList.remove('is-open');
   ui.scrim.hidden = true;
-  document.querySelector('[data-open-side]')?.setAttribute('aria-expanded', 'false');
+  for (const b of document.querySelectorAll('[data-open-side]')) b.setAttribute('aria-expanded', 'false');
   opener?.focus();
 }
 
@@ -4166,8 +4173,14 @@ function wireAttach() {
   if (!btn) return;
   const docIn = $('att-doc'), mediaIn = $('att-media'), camIn = $('att-camera');
   docIn.accept = DOC_ACCEPT;
-  // The camera entry only where there is one to point: a phone or a tablet.
-  if (matchMedia('(pointer: coarse)').matches) menu.querySelector('[data-att="camera"]').hidden = false;
+  // The camera entry only where there is one to point: a phone or a tablet. On a phone it is in the bar at the bottom
+  // too, the same camera.
+  const camTab = $('tab-camera');
+  if (matchMedia('(pointer: coarse)').matches) {
+    menu.querySelector('[data-att="camera"]').hidden = false;
+    if (camTab) camTab.hidden = false;
+  }
+  camTab?.addEventListener('click', () => camIn.click());
   // «Vincular con tu Central» too, on a phone or tablet not paired yet: the «+» is where Kiko looked for a camera that
   // reads the Central's code.
   const centralItem = menu.querySelector('[data-att="central"]');
@@ -4242,13 +4255,14 @@ function wire() {
   wireAttach();
   wireMic();
   for (const b of document.querySelectorAll('[data-new-chat]')) b.addEventListener('click', () => { startNew(); closeSide(); });
-  document.querySelector('[data-open-side]')?.addEventListener('click', (e) => {
+  // The chats open from the top bar on a computer with the menu hidden, and from the bar at the bottom on a phone.
+  for (const b of document.querySelectorAll('[data-open-side]')) b.addEventListener('click', (e) => {
     if (wide() && $('app').classList.contains('side-collapsed')) { sideHidden = false; keepSide(); setSide(false); return; }
     openSide(e.currentTarget);
   });
   document.querySelector('[data-collapse-side]')?.addEventListener('click', () => {
     sideHidden = true; keepSide(); setSide(true);
-    document.querySelector('[data-open-side]')?.focus({ preventScroll: true });
+    document.querySelector('.topbar [data-open-side]')?.focus({ preventScroll: true });
   });
   for (const b of document.querySelectorAll('[data-close-side]')) b.addEventListener('click', closeSide);
   ui.scrim.addEventListener('click', closeSide);

@@ -71,13 +71,9 @@ export const WORDS = {
   },
 };
 
-const WELCOME = {
-  en: 'Ask it for a small app and it builds it here, ready to use. Ask it to remember something and it remembers it in this browser.',
-  es: 'Pídele una app pequeña y la construye aquí, lista para usar. Pídele que recuerde algo y lo recordará en este navegador.',
-};
-
-// The note at the top of the page, the links that leave for elffuss.com, and the welcome line. Repaints itself when
-// the page's language changes. Does nothing on the official site.
+// The note at the top of the page and the links that leave for elffuss.com. Repaints itself when the page's language
+// changes. Does nothing on the official site. (The empty chat's starters and tip that need web search are left out by
+// welcome.js, from chat.js, which knows this is a copy.)
 export function mountNote(where = document.querySelector('main')) {
   if (!mirror || !where || document.getElementById('mirror-note')) return;
   const p = document.createElement('p');
@@ -107,13 +103,6 @@ export function mountNote(where = document.querySelector('main')) {
   // Paths the docroot of elffuss.com serves but this copy does not have.
   for (const a of document.querySelectorAll('a[href^="/how-it-works/"], a[href^="/como-funciona/"], a[href^="/blog/"]')) {
     a.href = OFFICIAL + a.getAttribute('href'); a.target = '_blank'; a.rel = 'noopener'; a.dataset.outside = '';
-  }
-  for (const el of document.querySelectorAll('.welcome-can')) el.textContent = WELCOME[el.getAttribute('lang') === 'es' ? 'es' : 'en'];
-  // No web search here, so the promise that only a search leaves the device is simply that nothing does.
-  for (const el of document.querySelectorAll('.welcome > p:not(.welcome-can)')) {
-    el.textContent = el.getAttribute('lang') === 'es'
-      ? 'Responde un modelo que corre en este navegador, en tu propio dispositivo. Lo que escribes no sale de él.'
-      : 'A model running in this browser writes the answer, on your own device. What you type does not leave it.';
   }
 
   paint();

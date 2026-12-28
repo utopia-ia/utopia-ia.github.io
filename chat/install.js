@@ -22,7 +22,8 @@ const T = {
   en: {
     title: 'Install Elffuss as an app',
     why: 'The browser keeps the model saved instead of clearing it after a few days without use, and the chat opens in its own window.',
-    whyApart: 'The app keeps the model in its own storage, apart from the browser, and never clears it after days without use. Install it before the first answer: the model then downloads once, inside the app.',
+    // One sentence (Kiko, 2026-12-19: the empty chat had «un montón de texto»): the gate before the download says the rest.
+    whyApart: 'The model then downloads once and stays saved, even after days without use.',
     install: 'Install',
     ios: 'Tap Share, then «Add to Home Screen».',
     mac: 'In the File menu, choose «Add to Dock».',
@@ -32,7 +33,7 @@ const T = {
   es: {
     title: 'Instala Elffuss como app',
     why: 'El navegador guarda el modelo en vez de borrarlo tras unos días sin usarlo, y el chat se abre en su propia ventana.',
-    whyApart: 'La app guarda el modelo en su propio almacén, aparte del navegador, y no lo borra aunque pasen días sin usarla. Instálala antes de la primera respuesta: así el modelo se descarga una sola vez, ya dentro de la app.',
+    whyApart: 'Así el modelo se descarga una sola vez y no se borra aunque pasen días sin usarla.',
     install: 'Instalar',
     ios: 'Pulsa Compartir y luego «Añadir a pantalla de inicio».',
     mac: 'En el menú Archivo, elige «Añadir al Dock».',
@@ -141,6 +142,7 @@ function show() {
     box.append(h, p, row);
   };
   paint();
+  box._paint = paint;
   box._lang = new MutationObserver(paint);
   box._lang.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   // In the page's flow, under the chat's top bar, so it pushes the chat down instead of covering what is loading.
@@ -172,9 +174,19 @@ export function offerInstall() {
   wireEntry();
   let skipped = false;
   try { skipped = sessionStorage.getItem(SKIP) === '1'; } catch { /* private mode */ }
-  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; if (!skipped) { hide(); show(); } });
+  // Chrome sends its event when it likes, often in the middle of a conversation. The box goes in the page's flow, so
+  // coming then it pushed what was being read 164 px down (on a phone, mid «Pensando…»). By itself it comes only while
+  // the chat has no conversation on screen; after that the menu entry offers it, with Chrome's dialog kept for it. A box
+  // already up gains its button painted in place, not taken out and put back, and not mid-conversation either (the
+  // button and the steps are not the same height).
+  const reading = () => !!document.querySelector('#thread .msg');
+  addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault(); deferred = e;
+    if (skipped || reading()) return;
+    if (box) box._paint(); else show();
+  });
   addEventListener('appinstalled', () => { hide(); navigator.storage?.persist?.().catch(() => {}); });
   if (skipped) return;
   if (iOS() || macSafari()) show();
-  else if (phone()) setTimeout(() => { if (!deferred) show(); }, 2500);
+  else if (phone()) setTimeout(() => { if (!deferred && !reading()) show(); }, 2500);
 }
