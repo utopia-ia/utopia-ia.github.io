@@ -244,9 +244,51 @@ const CATALOG = {
 // turn): measured on elffuss.com, with them always there the small model built apps nobody asked for.
 // elffuss.improve is never offered here: a turn whose words ask to change Elffuss runs it at once, without the model
 // (improve-intent.js, chat.js), and any other turn refuses it. Only its name and spellings are known (TOOL_NAMES).
-export function systemPrompt(lang, mem = null, { web = true, media = false, apps = true } = {}) {
+export function systemPrompt(lang, mem = null, { web = true, media = false, apps = true, small = false } = {}) {
+  if (small && web) return smallPrompt(lang, mem, media, apps);
   const full = fullPrompt(lang, mem, media, apps);
   return web ? full : copyPrompt(full, lang);
+}
+
+// The same assistant in a third of the words, for a model whose context is small (chat.js SMALL_CTX: a Central's Qwen4
+// with 2,048 tokens). The whole prompt is over a thousand tokens; with it, a question and one search's results left the
+// answer 65 tokens, or nothing (28-dic-2026, the weather in Málaga).
+function smallPrompt(lang, mem, media, apps) {
+  const es = lang === 'es';
+  const m = mem ? (k) => mem.save.replace(/save$/, k) : null;
+  const tools = es ? [
+    '- web.search(query): buscar en internet', '- web.fetch(url): leer una página web',
+    ...(apps ? ['- app.open(name): abrir una app del usuario', '- app.list(): listar sus apps'] : []),
+    ...(m ? [`- ${m('save')}(fact): guardar algo SOLO si el usuario pide recordarlo`, `- ${m('list')}(): ver lo que recuerdas de él`, `- ${m('forget')}(query): olvidar lo que él pida`] : []),
+  ] : [
+    '- web.search(query): search the internet', '- web.fetch(url): read a web page',
+    ...(apps ? ['- app.open(name): open one of the user\'s apps', '- app.list(): list their apps'] : []),
+    ...(m ? [`- ${m('save')}(fact): save something ONLY when the user asks you to remember it`, `- ${m('list')}(): see what you remember about them`, `- ${m('forget')}(query): forget what they ask`] : []),
+  ];
+  const all = [...tools, ...(media ? mediaToolLines(lang) : [])].join('\n');
+  const call = (q) => '```tool\n' + JSON.stringify({ tool: 'web.search', args: { query: q } }).replace(/":/g, '": ').replace(/,"/g, ', "') + '\n```';
+  return es ? `Eres el asistente del chat de Elffuss. Responde en el idioma del usuario, con claridad y brevedad. Usa Markdown cuando ayude.
+
+HERRAMIENTAS:
+${all}
+
+Para usar una herramienta responde SOLO con:
+${call('tiempo en Madrid hoy')}
+1) Lo que dependa de internet o de datos actuales (noticias, precios, el tiempo, resultados, personas, empresas, «busca…») búscalo con web.search. No pongas años si el usuario no los dice. Para lo demás, responde directamente.
+2) Con un [result …] delante, responde con sus datos y pon los enlaces de donde los sacas. No busques otra vez lo mismo; usa web.fetch solo si falta el dato.
+3) La fecha de hoy y lo que recuerdas del usuario están en CONTEXTO AHORA. No inventes la hora ni otra fecha.
+4) No digas que has hecho algo sin haber llamado a su herramienta.${apps ? '\n5) Para crear o cambiar una app responde SOLO con su documento HTML completo en un bloque ```html, corto y con un <title>.' : ''}${media ? '\n' + mediaRule(lang) : ''}`
+    : `You are the assistant of the Elffuss chat. Reply in the user's language, clearly and briefly. Use Markdown when it helps.
+
+TOOLS:
+${all}
+
+To use a tool, reply ONLY with:
+${call('weather in Madrid today')}
+1) Anything that depends on the internet or on current data (news, prices, weather, results, people, companies, "search…"): look it up with web.search. No years unless the user says them. For the rest, answer directly.
+2) With a [result …] in front of you, answer from what it says and give the links you took it from. Do not search the same again; use web.fetch only when the fact is missing.
+3) Today's date and what you remember about the user are in CONTEXT NOW. Never invent the time or another date.
+4) Never say you did something without having called its tool.${apps ? '\n5) To build or change an app, reply ONLY with its complete HTML document in one ```html block, short and with a <title>.' : ''}${media ? '\n' + mediaRule(lang) : ''}`;
 }
 
 function copyPrompt(full, lang) {
@@ -339,12 +381,16 @@ export const CONTEXT_LABEL = { en: 'CONTEXT NOW (the real state, use it when you
 // the system prompt.
 // `reply`: the language of the user's message (reply-lang.js), said in that language, so a page in English with a
 // message in Spanish gets its answer in Spanish.
-const REPLY = { es: 'El usuario escribe en español: responde en español.', en: 'The user writes in English: answer in English.' };
+export const REPLY = { es: 'El usuario escribe en español: responde en español.', en: 'The user writes in English: answer in English.' };
 // `read`: the user asks for the text of a picture whose text was read, or of a document (media-intent.js asksForText):
 // it is written out whole, as read. Asked «leela» about a child's letter, LFM3 summed it up in tables and wrote to the child (6-dic-2026).
 const READ = {
   es: 'El usuario pide el texto de lo que ha adjuntado: escríbelo entero, tal como se ha leído, línea a línea y en su orden: cada línea en su propia línea, sin juntar líneas en frases. No lo resumas ni lo reorganices, y no añadas nada; como mucho, una frase antes.',
   en: 'The user asks for the text of what was attached: write it out whole, as it was read, line by line and in its order: each line on a line of its own, without joining lines into sentences. Do not summarise or rearrange it, and add nothing; one sentence before it at most.',
+};
+export const VOICE = {
+  es: 'Modo de voz: tu respuesta se leerá en voz alta. Responde en 1 a 3 frases cortas, como hablando, sin listas, tablas, código ni enlaces, salvo que te pidan más detalle.',
+  en: 'Voice mode: your answer is read aloud. Answer in 1 to 3 short sentences, as speech, with no lists, tables, code or links, unless asked for more detail.',
 };
 export function contextBlock(lang, { apps, open, memory = '', today = '', voice = false, reply = null, read = false }) {
   const es = lang === 'es';
@@ -360,8 +406,7 @@ export function contextBlock(lang, { apps, open, memory = '', today = '', voice 
     ...(memory ? [memory] : []),
     // The answer is read aloud (the voice mode): short, and said as speech. In the turn's context, not in the system
     // prompt, so the engine keeps reusing the system prompt it already read.
-    ...(voice ? [es ? 'Modo de voz: tu respuesta se leerá en voz alta. Responde en 1 a 3 frases cortas, como hablando, sin listas, tablas, código ni enlaces, salvo que te pidan más detalle.'
-      : 'Voice mode: your answer is read aloud. Answer in 1 to 3 short sentences, as speech, with no lists, tables, code or links, unless asked for more detail.'] : []),
+    ...(voice ? [VOICE[es ? 'es' : 'en']] : []),
   ].join('\n');
 }
 

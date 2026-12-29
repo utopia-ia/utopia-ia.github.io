@@ -589,6 +589,8 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 .tc-title { font-size: var(--ef-text-md); font-weight: 700; font-stretch: 106%; line-height: 1.3; overflow-wrap: anywhere; }
 .card-mem .tc-title { font-size: var(--ef-text-base); font-weight: 600; }
 .tc-line { color: var(--ef-graphite); font-size: var(--ef-text-sm); line-height: 1.4; }
+.tc-grant { margin: 0; color: var(--ef-graphite); font-size: var(--ef-text-sm); }
+.tc-grant-off { min-height: var(--ef-hit); padding: 0 var(--ef-s1); border: 0; background: none; color: var(--ef-ink); font: inherit; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
 .tc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--ef-s3); }
 .tc-open { min-height: 36px; padding: 0 var(--ef-s4); border-color: var(--ef-ink); background: var(--ef-ink); color: var(--ef-on-ink); font-size: var(--ef-text-sm); }
 .tc-open:hover { background: #000; }
@@ -599,6 +601,14 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 .tc-items li + li { margin-top: 2px; }
 .tc-sent { margin-top: var(--ef-s1); color: var(--ef-graphite); font-size: var(--ef-text-xs); }
 .tc-sent summary { cursor: pointer; }
+.tc-more { margin-top: 0; font-size: var(--ef-text-sm); }
+.tc-more summary { display: flex; align-items: center; gap: 0.4em; min-height: var(--ef-hit); }
+.tc-more summary::before { content: '▸'; }
+.tc-more[open] summary::before { content: '▾'; }
+.tc-more summary::-webkit-details-marker { display: none; }
+.tc-more .tc-line { margin: var(--ef-s2) 0 0; }
+/* While a tool waits for the user's yes, the question says what it is: its card comes back when it runs. */
+.msg-bot:has(> .remote-ask) > .tool-card { display: none; }
 .tc-url { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--ef-text-xs); }
 .tc-item-btn { padding: 2px 0; border: 0; background: none; color: var(--ef-ink); font: inherit; text-decoration: underline; text-decoration-color: var(--ef-steel-strong); text-underline-offset: 3px; cursor: pointer; }
 .building {

@@ -36,7 +36,8 @@ import * as web from './web.js';
 import * as appview from './appview.js';
 import { mirror, preview, WORDS as MIRROR_WORDS, mountNote } from './mirror.js';
 import { centralNo, centralRefusal } from './central-no.js';
-import { parseToolCall, writingTool, systemPrompt, contextBlock, withContext, CONTEXT_LABEL } from './tools.js';
+import { parseToolCall, writingTool, systemPrompt, contextBlock, withContext, CONTEXT_LABEL, REPLY, VOICE } from './tools.js';
+import { searchKey, composePrompt, composeMessage } from './web-answer.js';
 import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, putMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine, isTextPage } from './media-tools.js';
 import { createLibrary } from './library.js';
 import { createPeopleUi } from './people/ui.js';
@@ -194,7 +195,7 @@ const T = {
     webSentUrl: 'Only this address left this device, to read the page.',
     webSentRead: (n) => `Only these search words left this device, to DuckDuckGo, and the ${n === 1 ? 'address of the page' : n + ' addresses of the pages'} it read to answer.`,
     webSentSite: (n) => `Only the search words and ${n === 1 ? 'this address' : 'these ' + n + ' addresses'} left this device, to read that site (its robots.txt included).`,
-    webSentList: 'What left this device',
+    webMore: (n) => (n ? `${n} ${n === 1 ? 'result' : 'results'} and what left this device` : 'What left this device'),
     webSent: ({ engine, ddg, pages, site }) => {
       const to = engine && ddg ? 'to the Elffuss search server, which asks several search engines, and, as a fallback, to DuckDuckGo'
         : engine ? 'to the Elffuss search server, which asks several search engines' : ddg ? 'to DuckDuckGo' : '';
@@ -235,6 +236,22 @@ const T = {
     cutCentral: '(cut: the connection to your Central was lost; this device answers again below)',
     cutCentralHere: '(cut: the connection to your Central was lost)',
     toolDenied: 'Not allowed',
+    askSearch: (who) => `“${who}” wants to search the internet`,
+    askRead: (who) => `“${who}” wants to read a web page`,
+    askUse: (who) => `“${who}” wants to use a tool here`,
+    askNote: (fp) => `This chat has answers from your Central (fingerprint ${fp}). Nothing runs here unless you allow it.`,
+    askAlwaysNote: { web: '“Always allow” covers every search and page this Central asks for. Take it back by opening any search, with “Ask again”.',
+      apps: '“Always allow” covers the apps this Central asks for. Take it back with “Ask again”.',
+      media: '“Always allow” covers the pictures, audio and video this Central asks for. Take it back with “Ask again”.' },
+    askAlways: 'Always allow',
+    askOnce: 'Just this once',
+    askNo: 'No',
+    askWhat: { 'app.create': (a) => `Build the app “${a.name || 'no name'}”`, 'app.open': (a) => `Open the app “${a.name || 'in the panel'}”`, 'app.list': () => 'See the list of your apps',
+      'memory.save': (a) => `Save in memory: ${a.fact || ''}`, 'memory.list': () => 'See what it remembers about you', 'memory.forget': (a) => `Forget: ${a.query || a.id || ''}`,
+      image: (a) => `Make a picture: ${a.prompt || ''}`, audio: (a) => `Make audio: ${a.prompt || a.text || ''}`, video: (a) => `Make a video: ${a.prompt || ''}` },
+    alwaysOn: 'Always allowed for this Central.',
+    alwaysOff: 'Ask again',
+    alwaysGone: 'It will ask next time.',
     linkEntry: 'Your Central',
     cutTool: 'The model ran out of room before it finished. Ask again, perhaps for something smaller.',
     appError: (m) => `The app hit an error: ${m}`,
@@ -424,7 +441,7 @@ const T = {
     webSentUrl: 'Solo esta dirección ha salido de este dispositivo, para leer la página.',
     webSentRead: (n) => `Solo estas palabras han salido de este dispositivo, hacia DuckDuckGo, y ${n === 1 ? 'la dirección de la página que se leyó' : 'las direcciones de las ' + n + ' páginas que se leyeron'} para responder.`,
     webSentSite: (n) => `Solo las palabras de la búsqueda y ${n === 1 ? 'esta dirección han' : 'estas ' + n + ' direcciones han'} salido de este dispositivo, para leer esa web (con su robots.txt).`,
-    webSentList: 'Lo que ha salido de este dispositivo',
+    webMore: (n) => (n ? `${n} ${n === 1 ? 'resultado' : 'resultados'} y qué ha salido de este dispositivo` : 'Qué ha salido de este dispositivo'),
     webSent: ({ engine, ddg, pages, site }) => {
       const to = engine && ddg ? 'a nuestro propio buscador (Elffuss), que pregunta a varios buscadores, y como respaldo a DuckDuckGo'
         : engine ? 'a nuestro propio buscador (Elffuss), que pregunta a varios buscadores' : ddg ? 'a DuckDuckGo' : '';
@@ -465,6 +482,22 @@ const T = {
     cutCentral: '(cortado: se perdió la conexión con tu Central; este móvil responde otra vez abajo)',
     cutCentralHere: '(cortado: se perdió la conexión con tu Central)',
     toolDenied: 'No permitido',
+    askSearch: (who) => `«${who}» quiere buscar en internet`,
+    askRead: (who) => `«${who}» quiere leer una página web`,
+    askUse: (who) => `«${who}» quiere usar una herramienta aquí`,
+    askNote: (fp) => `Esta conversación tiene respuestas de tu Central (huella ${fp}). Nada se ejecuta aquí sin que lo permitas.`,
+    askAlwaysNote: { web: '«Permitir siempre» vale para todas las búsquedas y páginas que pida esta Central. Se quita abriendo cualquier búsqueda, con «Volver a preguntar».',
+      apps: '«Permitir siempre» vale para las apps que pida esta Central. Se quita con «Volver a preguntar».',
+      media: '«Permitir siempre» vale para las imágenes, el audio y el vídeo que pida esta Central. Se quita con «Volver a preguntar».' },
+    askAlways: 'Permitir siempre',
+    askOnce: 'Solo esta vez',
+    askNo: 'No',
+    askWhat: { 'app.create': (a) => `Crear la app «${a.name || 'sin nombre'}»`, 'app.open': (a) => `Abrir la app «${a.name || 'del panel'}»`, 'app.list': () => 'Ver la lista de tus apps',
+      'memory.save': (a) => `Guardar en la memoria: ${a.fact || ''}`, 'memory.list': () => 'Ver lo que recuerda de ti', 'memory.forget': (a) => `Olvidar: ${a.query || a.id || ''}`,
+      image: (a) => `Hacer una imagen: ${a.prompt || ''}`, audio: (a) => `Hacer un audio: ${a.prompt || a.text || ''}`, video: (a) => `Hacer un vídeo: ${a.prompt || ''}` },
+    alwaysOn: 'Permitido siempre a esta Central.',
+    alwaysOff: 'Volver a preguntar',
+    alwaysGone: 'La próxima vez se volverá a preguntar.',
     linkEntry: 'Tu Central',
     cutTool: 'El modelo se quedó sin margen antes de terminar. Pídelo otra vez, quizá algo más pequeño.',
     appError: (m) => `La app ha dado un error: ${m}`,
@@ -1538,6 +1571,10 @@ function clawLink(href, label) {
 // The card a tool step leaves in the conversation, painted from what is stored with the message (call + result), so
 // a reloaded chat shows the same card in either language.
 function paintCard(li, m) {
+  paintToolCard(li, m);
+  paintRemoteGrant(li, m);
+}
+function paintToolCard(li, m) {
   const r = m.result || { pending: true };
   const c = m.call || {};
   let card = li.querySelector('.tool-card');
@@ -1643,6 +1680,9 @@ function paintCard(li, m) {
       const w = m.webLive, own = w.url.startsWith(location.origin + '/websearch');
       body.append(el('span', 'tc-line tc-live', own ? t('webAsking', w.n, w.of) : t('webProgress', hostOf(w.url), w.n, w.of)));
     }
+    // Folded: the pages found and what left this device, one press away. Open, they filled a phone's screen and the
+    // answer started below it, so a search looked like nothing but its links (Kiko, 28-dic-2026).
+    const more = el('details', 'tc-sent tc-more');
     if (r.error) body.append(el('span', 'tc-line', r.error));
     else if (!r.pending && (search || inSite)) {
       const items = r.items || [];
@@ -1654,7 +1694,7 @@ function paintCard(li, m) {
         liItem.append(a);
         ul.append(liItem);
       }
-      if (items.length) body.append(ul);
+      if (items.length) more.append(ul);
     }
     // What left the device, said exactly: the search words, and every address the proxy was asked for (robots.txt,
     // the site's search, the pages read). A chat saved before this change has no `sent` and keeps its old line.
@@ -1669,15 +1709,14 @@ function paintCard(li, m) {
         : inSite && sent ? t('webSentSite', pages.length)
         : search && pages.length ? t('webSentRead', pages.length)
         : search ? t('webSentSearch') : t('webSentUrl');
-      body.append(el('span', 'tc-line', line));
+      more.append(el('p', 'tc-line', line));
       if (sent && sent.length > 1) {
-        const d = el('details', 'tc-sent');
-        d.append(el('summary', null, `${t('webSentList')} (${sent.length})`));
         const ul = el('ul', 'tc-items');
         for (const u of sent) ul.append(el('li', 'tc-url', u));
-        d.append(ul);
-        body.append(d);
+        more.append(ul);
       }
+      more.prepend(el('summary', null, t('webMore', (r.items || []).length)));
+      body.append(more);
     }
     card.append(body);
     if (r.error) card.classList.add('is-error');
@@ -1791,30 +1830,73 @@ function requirePerm(scope, detail, li, signal) {
   });
 }
 
-// The card of a tool proposed in a conversation with the Central's answers: nothing runs without «Permitir esta vez».
+// The card of a tool proposed in a conversation with the Central's answers (link/taint.js): nothing runs without the
+// user's yes, «Solo esta vez» or «Permitir siempre». «Siempre» is kept per Central (its fingerprint) and per kind of
+// tool, with the other grants, and is taken back on any card that used it. The memory has no «siempre»: what goes in or
+// out of it is decided each time, on its own card too. Kiko: «no le puedes dar a permitir siempre en las búsquedas».
+const REMOTE_KINDS = { web: 'web', app: 'apps', image: 'media', audio: 'media', video: 'media' };
+const remoteKind = (call) => { const k = String(call.tool).split('.')[0]; return Object.hasOwn(REMOTE_KINDS, k) ? REMOTE_KINDS[k] : null; };
+const remoteGrant = (mine, call) => { const k = remoteKind(call), fp = mine.taint?.hub_fp; return k && fp ? `central:${k}:${fp}` : null; };
+const saveGrants = () => { try { localStorage.setItem(GRANTS, JSON.stringify([...granted])); } catch { /* — */ } };
 function askRemoteTool(li, mine, call, signal) {
+  const grant = remoteGrant(mine, call);
+  if (grant && granted.has(grant)) return Promise.resolve(grant);
   voice?.attention();
   return new Promise((resolve, reject) => {
-    const w = linkTaint.approvalText(mine, call);
     const box = el('div', 'ask remote-ask');
     box.setAttribute('role', 'group');
     box.dataset.remoteAsk = '';
-    const h = el('h2', null, w.title);
-    const d = el('p', 'ask-detail', w.detail);
-    const n = el('p', null, w.note);
-    const yes = el('button', 'btn', w.yes); yes.type = 'button'; yes.dataset.remoteYes = '';
-    const no = el('button', 'mini-btn ask-no', w.no); no.type = 'button'; no.dataset.remoteNo = '';
-    const done = (ok) => { box.remove(); resolve(ok); };
-    yes.addEventListener('click', (e) => { if (e.isTrusted) done(true); }, { once: false });
-    no.addEventListener('click', () => done(false), { once: true });
-    const row = el('div', 'ask-row'); row.append(yes, no);
-    box.append(h, d, n, row);
-    box.setAttribute('aria-label', h.textContent);
+    const a = call.args || {}, tool = String(call.tool), who = mine.taint?.hub_name || '';
+    const what = t('askWhat')[tool] || t('askWhat')[tool.split('.')[0]];
+    const search = tool === 'web.search' || tool === 'web.site';
+    let focused = false;
+    const paint = () => {
+      box.textContent = '';
+      const h = el('h2', null, t(search ? 'askSearch' : tool === 'web.fetch' ? 'askRead' : 'askUse', who));
+      const detail = search ? [a.query ?? a.q ?? a.text ?? '', tool === 'web.site' ? hostOf(String(a.url ?? a.site ?? '')) : ''].filter(Boolean).join(' · ') : tool === 'web.fetch' ? a.url : what ? what(a) : tool;
+      const text = String(detail || '');
+      const d = el('p', 'ask-detail', text.length > 240 ? text.slice(0, 240) + '…' : text);
+      const n = el('p', null, t('askNote', mine.taint?.hub_fp || ''));
+      const once = el('button', grant ? 'mini-btn ask-no' : 'btn', t('askOnce')); once.type = 'button'; once.dataset.remoteYes = '';
+      const no = el('button', 'mini-btn ask-no', t('askNo')); no.type = 'button'; no.dataset.remoteNo = '';
+      // Only a real press counts: nothing on the page can answer for the user.
+      once.addEventListener('click', (e) => { if (e.isTrusted) done(true); });
+      no.addEventListener('click', () => done(false), { once: true });
+      const row = el('div', 'ask-row');
+      if (grant) {
+        const always = el('button', 'btn', t('askAlways')); always.type = 'button'; always.dataset.remoteAlways = '';
+        always.addEventListener('click', (e) => { if (!e.isTrusted) return; granted.add(grant); saveGrants(); done(grant); });
+        row.append(always);
+      }
+      row.append(once, no);
+      box.append(h, d, n, ...(grant ? [el('p', null, t('askAlwaysNote')[remoteKind(call)])] : []), row);
+      box.setAttribute('aria-label', h.textContent);
+      if (focused) no.focus({ preventScroll: true });
+    };
+    const done = (ok) => { repaints.delete(paint); box.remove(); resolve(ok); };
+    live(paint);
     li.append(box);
     scrollEnd(true);
-    no.focus({ preventScroll: true });
-    signal.addEventListener('abort', () => { box.remove(); reject(Object.assign(new Error('stopped'), { name: 'AbortError' })); }, { once: true });
+    box.querySelector('[data-remote-no]').focus({ preventScroll: true });
+    focused = true;
+    signal.addEventListener('abort', () => { repaints.delete(paint); box.remove(); reject(Object.assign(new Error('stopped'), { name: 'AbortError' })); }, { once: true });
   });
+}
+// On the card of a tool that ran with «Permitir siempre»: that it did, and the way back.
+function paintRemoteGrant(li, m) {
+  li.querySelector('.tc-grant')?.remove();
+  const card = li.querySelector('.tool-card');
+  if (!card || !m.auto || !m.result || !granted.has(m.auto)) return;
+  const line = el('p', 'tc-grant');
+  const b = el('button', 'tc-grant-off', t('alwaysOff')); b.type = 'button'; b.dataset.remoteAskAgain = '';
+  b.addEventListener('click', () => {
+    granted.delete(m.auto); saveGrants();
+    for (const x of document.querySelectorAll('#thread .tc-grant')) if (x._grant === m.auto) x.textContent = t('alwaysGone');
+  }, { once: true });
+  line._grant = m.auto;
+  line.append(t('alwaysOn') + ' ', b);
+  const more = card.querySelector('.tc-more');
+  if (more) more.append(line); else card.after(line);
 }
 
 // ---------- Running a tool ----------
@@ -3096,12 +3178,28 @@ const unshownCall = (m) => ({ role: 'assistant', content: m.content, thinking: '
 //   2. this step answers without the reasoning block (it has the results; it only has to write)
 //   3. the earlier web results of this turn become digests; the newest stays whole
 //   4. the earlier turns go, oldest first; this turn must fit on its own
-// If this turn alone does not fit, the turn closes with what it found instead of overflowing.
+// If this turn alone does not fit, its last step writes the answer from what the web brought, with a prompt of its own and
+// the results cut to size (web-answer.js; composing below).
 const CHARS_PER_TOKEN = 3;
 const ANSWER_ROOM = 900;             // tokens kept free for the answer when the step does not reason
 const REASON_ANSWER_ROOM = 2000;     // …and, past its thinking budget, when it does (the longest web answers measured: ~1,800)
+const SMALL_CTX = 3072;              // under this, the short instructions (tools.js smallPrompt) and no reasoning
 const MSG_OVERHEAD = 6;              // the template's tokens around each message (<|im_start|>role … <|im_end|>)
-function contextOf() {
+// A shorter context keeps less for the answer: 512 of a Central's 2,048, which is also the least its engine accepts.
+const answerRoom = (ctx) => (ctx >= 4096 ? ANSWER_ROOM : Math.max(512, Math.round(ctx / 4)));
+// A step on the Central has the Central's context and tokenizer, not this device's. A Central says how long its model's
+// context is (hub.ctx); an older one does not, and measured with this device's 8,192 a turn on Qwen4's 2,048 never fitted:
+// the Central refused it, the chat took that for a lost connection and searched again with its own model. So: what the
+// Central says; else what its «context full» said (learnCentral, for the visit); else what the older ones load.
+const centralSeen = new Map();       // model key -> { ctx, cpt }: context, and characters a token in this chat's prompts
+const centralKey = () => link?.status.hub?.models?.[0] || '';
+const CENTRAL_CPT = 3.3;             // measured with Qwen4's tokenizer on these prompts, 3.2 (results) to 3.7 (words)
+function contextOf(where = 'local') {
+  if (where === 'central') {
+    const key = centralKey(), said = link?.status.hub?.ctx?.[key];
+    if (said > 0) return said;
+    return centralSeen.get(key)?.ctx || (/^qwen4-35b-a3b/.test(key) ? 2048 : Math.min(MODELS[key]?.ctx || 8192, 16384));
+  }
   const m = model() || {};
   const real = engine?.contextoEfectivo?.() || 0;
   return real || (device.cpu ? Math.min(m.ctx || 4096, 4096) : (m.ctx || 8192));
@@ -3119,6 +3217,14 @@ function tokensOf(text) {
   return v;
 }
 const estTokens = (system, history) => tokensOf(system) + MSG_OVERHEAD + history.reduce((n, x) => n + tokensOf(x.content) + MSG_OVERHEAD, 0);
+const charsOf = (system, history) => String(system).length + history.reduce((n, x) => n + String(x.content).length, 0);
+const estCentral = (system, history) => Math.ceil(charsOf(system, history) / (centralSeen.get(centralKey())?.cpt || CENTRAL_CPT)) + MSG_OVERHEAD * (history.length + 2);
+// The Central refused a step for its size: its own numbers (the context, the prompt's exact tokens) measure the next.
+function learnCentral(e, system, history) {
+  const words = e.promptTokens - MSG_OVERHEAD * (history.length + 2);
+  const cpt = words > 0 ? Math.min(5, Math.max(1.5, charsOf(system, history) / words)) : CENTRAL_CPT;
+  centralSeen.set(centralKey(), { ctx: e.contextTokens || contextOf('central'), cpt });
+}
 const isWebResult = (x) => x.role === 'user' && /^\[result web\./.test(x.content);
 const isCtx = (x) => x.role === 'user' && /^(CONTEXTO AHORA|CONTEXT NOW)/.test(x.content);
 function digestResult(content) {
@@ -3141,13 +3247,13 @@ function digestResult(content) {
 }
 // → { history, reason, over, steps } for this step. `tighter`: tokens to take off the budget (the engine said
 // ContextFull with a count the estimate missed).
-function fitTurn(history, system, reason, { ctx = contextOf(), tighter = 0, reasonRoom = model()?.presupuesto || 4000, budget = (r) => ctx - tighter - (r === false ? ANSWER_ROOM : reasonRoom) } = {}) {
+function fitTurn(history, system, reason, { ctx = contextOf(), tighter = 0, est = estTokens, reasonRoom = model()?.presupuesto || 4000, budget = (r) => ctx - tighter - (r === false ? answerRoom(ctx) : reasonRoom) } = {}) {
   let h = history, r = reason;
   // Where this turn begins: its context block, else the visitor's message.
   let start = -1;
   for (let i = h.length - 1; i >= 0; i--) if (h[i].role === 'user' && !/^\[result /.test(h[i].content) && !isCtx(h[i])) { start = i; break; }
   if (start > 0 && isCtx(h[start - 1])) start--;
-  const fits = (list = h) => estTokens(system, list) <= budget(r);
+  const fits = (list = h) => est(system, list) <= budget(r);
   if (fits()) return { history: h, reason: r, over: false, steps: [] };
   const steps = ['earlier'];
   const removed = h.slice(0, Math.max(0, start)).filter(isCtx).length;
@@ -3170,6 +3276,32 @@ function fitTurn(history, system, reason, { ctx = contextOf(), tighter = 0, reas
     start -= cut;
   }
   return { history: h, reason: r, over: !fits(), steps };
+}
+
+// Today, and tomorrow's date when the user speaks of tomorrow: measured with LFM3, «¿y mañana?» was answered with today's.
+function dayLines(text) {
+  const today = memory.today(lang);
+  if (!/(^|[^\p{L}])(mañana|tomorrow)(?![\p{L}])/iu.test(String(text || ''))) return today;
+  const d = new Date(); d.setHours(12); d.setDate(d.getDate() + 1);
+  return `${today} ${memory.today(lang, d.getTime()).replace(/^(Hoy|Today)/, (w) => (w === 'Hoy' ? 'Mañana' : 'Tomorrow'))}`;
+}
+// What the step that only writes the answer reads: the question and what the web tools said this turn, in one message.
+function composeFrom(mine, lastUser, { ctx, system, tighter, est, voice }) {
+  const from = lastUser ? mine.messages.indexOf(lastUser) : -1;
+  const results = mine.messages.slice(from + 1).filter((m) => m.meta === 'result' && /^\[result web\./.test(m.content) && !/^\[result [^\n]*\nERROR/.test(m.content) && /https?:\/\//.test(m.content)).map((m) => m.content);
+  const before = mine.messages.slice(0, Math.max(0, from)).filter((m) => m.meta !== 'result' && !m.call && String(m.content || '').trim()).slice(-2);
+  const room = ctx - tighter - answerRoom(ctx) - est(system, []) - 2 * MSG_OVERHEAD;
+  const reply = [REPLY[replyLang(lastUser?.content || '', lang)], voice ? VOICE[lang] : ''].filter(Boolean).join(' ');
+  // Characters for that room, then what they really take: a page of addresses has fewer characters a token than prose.
+  let chars = Math.min(9000, Math.floor(room * CHARS_PER_TOKEN));
+  for (let k = 0; k < 4 && chars > 0; k++) {
+    const content = composeMessage({ lang, today: dayLines(lastUser?.content), reply, question: lastUser?.content || '', before, results, chars });
+    if (!content) return null;
+    const took = est('', [{ content }]);
+    if (took <= room) return [{ role: 'user', content }];
+    chars = Math.floor(chars * Math.min(0.9, room / took));
+  }
+  return null;
 }
 
 // An engine whose step did not let go after a stall: asked to stop; if it still holds on, it is let go and loaded
@@ -3423,7 +3555,14 @@ async function runTurn(li, mine, ctl, reason) {
     let nudged = false;
     let repeatNudged = false;
     let answerAsked = false;         // the last step asked for one more web call: told to answer, one step more
-    for (let step = 0; step < MAX_STEPS + (answerAsked ? 1 : 0); step++) {
+    // The turn's last step, when the web brought something and the model is not going to answer by itself (the results do
+    // not fit with the whole prompt, it asked again for what it has, it is out of steps or of time): it only writes the
+    // answer, from the results (composeFrom). The sentence and the links are what is left if that brings nothing either.
+    let composing = false;
+    const searched = new Set();      // the searches of this turn that brought results, by what they ask (searchKey)
+    let refits = 0;                  // times the Central said this step does not fit
+    const lastStep = () => MAX_STEPS + (answerAsked ? 1 : 0) + (composing ? 1 : 0);
+    for (let step = 0; step < lastStep(); step++) {
       if (step > 0) {
         li = appendBot();
         msg = { role: 'assistant', content: '', thinking: '' };
@@ -3432,7 +3571,7 @@ async function runTurn(li, mine, ctl, reason) {
       paintBot(li, msg, { thinkingLive: true });
       scrollEnd();
       if (step === 0 && !mt) {
-        mt = await untilStopped(memoryTurn(mine), ctl.signal);
+        mt = await untilStopped(memoryTurn(mine, where), ctl.signal);
         setMemDown(!!mt?.block.unavailable);
         memPrompt = memory.promptPieces(lang);
       }
@@ -3447,31 +3586,38 @@ async function runTurn(li, mine, ctl, reason) {
         if (appTurn === null || !anchor || !turnCtx.has(anchor)) {
           const now = await untilStopped(liveContext(), ctl.signal);
           if (appTurn === null) appTurn = needsAppTools(userText, { open: now.open, names: (now.apps || []).map((a) => a.name) }).apps;
-          const text = `${CONTEXT_LABEL[lang]}\n${contextBlock(lang, { ...now, memory: mt?.block.text || '', today: memory.today(lang), voice: !!voiceTurn, reply: replyLang(userText, lang), read: asksForText(userText) && hasReadText(mine) })}`;
+          const text = `${CONTEXT_LABEL[lang]}\n${contextBlock(lang, { ...now, memory: mt?.block.text || '', today: dayLines(userText), voice: !!voiceTurn, reply: replyLang(userText, lang), read: asksForText(userText) && hasReadText(mine) })}`;
           if (anchor && !turnCtx.has(anchor)) turnCtx.set(anchor, text);
           if (!anchor) looseCtx = text;
         }
         const hist = modelHistory(mine, liveResults);
         const full = anchor ? hist : withContext(hist, looseCtx.replace(/^[^\n]*\n/, ''), CONTEXT_LABEL[lang]);
-        const system = systemPrompt(lang, memPrompt, { web: !mirror, media: mediaTurn, apps: appTurn });
+        // Where this step runs says how long its context is and how its tokens are counted (contextOf).
+        const inCentral = where === 'central';
+        const ctxLen = contextOf(where), est = inCentral ? estCentral : estTokens;
+        const small = inCentral && ctxLen < SMALL_CTX;
+        const system = composing ? composePrompt(lang) : systemPrompt(lang, memPrompt, { web: !mirror, media: mediaTurn, apps: appTurn, small });
         // A thinking budget: the first step has to choose (answer, search, a tool); the later ones already have the
         // results in front of them. Without it a greeting thought over a thousand tokens before its first word.
         // The budget is a time, not a number of tokens: what the last turn measured it writes in a second, times 4 s
         // (1.5 s in a voice turn), within the old caps; under 32 tokens it does not reason at all (0 would be «no limit»).
-        const think = reason === false ? 0 : thinkBudget(step, !!voiceTurn);
+        const think = reason === false || composing || small ? 0 : thinkBudget(step, !!voiceTurn);
         // What a reasoning step holds back for itself: its thinking budget and room for an answer, not the registry's
         // 4,000 (the thinking stops at `pensar` anyway). On a phone (8,192 tokens) the 4,000 left a follow-up 4,192
         // for the whole conversation, and every turn had to shorten earlier ones, which costs the reuse. An app is one
         // long HTML answer: it keeps the full budget.
         const reasonRoom = appTurn ? (model()?.presupuesto || 4000) : Math.max(1024, think + REASON_ANSWER_ROOM);
         // Measured against the model's real context before the engine sees it (fitTurn).
-        let fit = fitTurn(full, system, think < 32 ? false : reason, { reasonRoom });
-        if (fit.steps.length) console.info('[chat] context:', fit.steps.join(' → '), fit.over ? '(does not fit: closing)' : '');
-        if (fit.over && webSources.length) {
-          msg.content = webClose(webSources, true);
-          finished = true;
-          break;
-        }
+        const room = { ctx: ctxLen, est, reasonRoom };
+        let fit;
+        if (composing) {
+          const one = composeFrom(mine, lastUser, { ctx: ctxLen, system, tighter: refits * 64, est, voice: !!voiceTurn });
+          if (!one) { msg.content = webClose(webSources, true); finished = true; break; }
+          fit = { history: one, reason: false, over: false, steps: ['answer'] };
+        } else fit = fitTurn(full, system, think < 32 ? false : reason, { ...room, tighter: refits * 32 });
+        if (fit.steps.length) console.info('[chat] context:', fit.steps.join(' → '), fit.over ? '(does not fit)' : '');
+        // The bubble of a step that wrote nothing goes, and the loop makes the next one's.
+        if (fit.over && webSources.length) { composing = true; finished = true; if (step > 0) li.remove(); continue; }
         let queued = false;
         const paint = () => {
           queued = false;
@@ -3528,7 +3674,7 @@ async function runTurn(li, mine, ctl, reason) {
             throw e;
           }).finally(() => { clearInterval(dog); quietLine()?.remove(); ctl.signal.removeEventListener('abort', relay); });
         };
-        let result, closed = false, tighter = 0, centralLost = null;
+        let result, closed = false, tighter = 0, centralLost = null, refit = false;
         let history = fit.history;
         stepReason = fit.reason;
         let sampling = stepReason === false
@@ -3541,17 +3687,21 @@ async function runTurn(li, mine, ctl, reason) {
           } catch (e) {
             if (e?.code === 'central-lost') { centralLost = e.cause; break; }
             if (e?.name !== 'ContextFull' || attempt >= 3) throw e;
-            const room = e.contextTokens - e.promptTokens;
+            const left = e.contextTokens - e.promptTokens;
             console.info(`[chat] context full: ${e.promptTokens} of ${e.contextTokens} tokens, ${e.answerTokens} wanted for the answer`);
-            if (room >= ANSWER_ROOM) {
+            // The Central's numbers are exact and it had not said them: the step is measured again with them (its
+            // instructions too, they may have to be the short ones).
+            if (inCentral && refits < 3) { learnCentral(e, system, history); refits++; refit = true; break; }
+            if (left >= answerRoom(e.contextTokens)) {
               // It fits, only the answer's room is short: this step answers without reasoning, within the room left.
               stepReason = false;
-              sampling = { razonar: false, pensar: 0, maxTokens: room - 8 };
+              sampling = { razonar: false, pensar: 0, maxTokens: left - 8 };
               continue;
             }
-            tighter += e.promptTokens - (e.contextTokens - ANSWER_ROOM) + 32;
-            fit = fitTurn(full, system, false, { tighter, reasonRoom });
-            console.info('[chat] context:', fit.steps.join(' → '), fit.over ? '(does not fit: closing)' : '');
+            if (composing) { closed = true; break; }
+            tighter += e.promptTokens - (e.contextTokens - answerRoom(e.contextTokens)) + 32;
+            fit = fitTurn(full, system, false, { ...room, tighter });
+            console.info('[chat] context:', fit.steps.join(' → '), fit.over ? '(does not fit)' : '');
             if (fit.over && webSources.length) { closed = true; break; }
             history = fit.history;
             stepReason = false;
@@ -3582,6 +3732,7 @@ async function runTurn(li, mine, ctl, reason) {
           // The Central's own computer has no model of its own (FR-086): what the Central said stays, and the turn ends.
           if (seat.local) { msg = null; break; }
           where = 'local';
+          refits = 0;
           paintWhere();
           if (modelState !== 'ready') {
             if (modelState === 'missing') { stage = 'gate'; voice?.attention(); await gate(li, ctl.signal); }
@@ -3605,10 +3756,21 @@ async function runTurn(li, mine, ctl, reason) {
           step--;
           continue;
         }
-        if (closed) {
-          msg.content = webClose(webSources, true);
+        // The same step again, measured with the Central's numbers: its bubble is the one it has.
+        if (refit) {
           finished = true;
-          break;
+          if (step > 0) li.remove();
+          else { msg = { role: 'assistant', content: '', thinking: '' }; raw = ''; finished = false; }
+          step--;
+          continue;
+        }
+        refits = 0;
+        if (closed) {
+          finished = true;
+          if (composing) { msg.content = webClose(webSources, true); break; }
+          composing = true;
+          if (step > 0) li.remove();
+          continue;
         }
         finished = true;
         // only with a Central: without one the saved messages are as before (a computer loads the frame just to look)
@@ -3624,6 +3786,12 @@ async function runTurn(li, mine, ctl, reason) {
         msg.thinking = raw.includes('</think>') ? p.thinking : (result ? '' : p.thinking);
         msg.content = stripEcho(String(result || '').trim());
         call = msg.content ? parseToolCall(msg.content) : null;
+        if (composing) {
+          // Asked only to answer: a call here is not run. What it wrote before it is the answer if it says something.
+          const wt = call || writingTool(msg.content) ? msg.content.split(/```|<function|<tool_call>|\{\s*"tool"/i)[0].trim() : msg.content;
+          msg.content = wt.length >= (wt === msg.content ? 1 : 80) ? wt : webClose(webSources, true);
+          break;
+        }
         if (call && onlyAttach) {
           // Only a picture was sent: no tool runs. Measured with LFM3: it still writes a call; told once that none is
           // needed, it answers in words. After that, the words before the call, or what the picture shows.
@@ -3683,6 +3851,11 @@ async function runTurn(li, mine, ctl, reason) {
       // image.generate with the picture for it gets the right tool, with the same picture.
       if (call.tool === 'image.generate' && call.args?.image && cutoutAsked(lastUser?.content || '')) call = { ...call, tool: 'image.cutout', args: { image: call.args.image } };
       const sig = call.tool + ':' + JSON.stringify(call.args || {});
+      // A search for what one of this turn already brought, in other words, is the same search.
+      const asks = call.tool === 'web.search' ? searchKey(call.args?.query ?? call.args?.q ?? call.args?.text ?? '') : null;
+      const again = done.includes(sig) || (asks !== null && searched.has(asks));
+      // The next step only writes the answer (composing, above); the one that asked for this call is not shown.
+      const compose = () => { composing = true; li.remove(); };
       if (sig === forcedSig && !call.forced && !nudged) {
         // The model asks for the page the chat already read for it: it is told so once, and answers from it.
         nudged = true;
@@ -3698,21 +3871,22 @@ async function runTurn(li, mine, ctl, reason) {
       // step for it (measured: a fifth search, then the turn closed on a list of links instead of an answer). If it
       // still calls a tool, the turn closes with what it found.
       if (call.tool.startsWith('web.') && webSources.length && step >= MAX_STEPS - 1) {
-        if (answerAsked) { msg.content = webClose(webSources, true); break; }
+        if (answerAsked) { compose(); continue; }
         answerAsked = true;
         mine.messages.push(unshownCall(msg));
         mine.messages.push({ role: 'user', content: `[result ${call.tool}]\n${t('answerNow')}`, meta: 'result' });
         li.remove();
         continue;
       }
-      if (done.includes(sig) && call.tool.startsWith('web.') && !repeatNudged && step < MAX_STEPS - 1) {
+      if (again && call.tool.startsWith('web.') && !repeatNudged && step < MAX_STEPS - 1) {
         repeatNudged = true;
         mine.messages.push(unshownCall(msg));
         mine.messages.push({ role: 'user', content: `[result ${call.tool}]\n${t('alreadyAbove')}`, meta: 'result' });
         li.remove();
         continue;
       }
-      if (done.includes(sig)) {          // the same call again: close with what the last one said
+      if (again && call.tool.startsWith('web.') && webSources.length) { compose(); continue; }
+      if (again) {                       // the same call again: close with what the last one said
         msg.content = lastText && !lastText.startsWith('ERROR') ? lastText : t('anythingElse');
         markClosedOn(msg, lastTool, lastText);
         break;
@@ -3720,8 +3894,8 @@ async function runTurn(li, mine, ctl, reason) {
       done.push(sig);
       // Past the turn's time, no new web call: what was found so far is the answer.
       if (call.tool.startsWith('web.') && webSources.length && clock.ms() > TURN_MS()) {
-        msg.content = webClose(webSources, true);
-        break;
+        compose();
+        continue;
       }
 
       msg.call = callSummary(call);
@@ -3738,8 +3912,10 @@ async function runTurn(li, mine, ctl, reason) {
         ask: (scope, detail) => untilStopped(requirePerm(scope, detail, li, ctl.signal), ctl.signal),
         askMemory: (c) => untilStopped(askMemory(li, c, ctl.signal), ctl.signal),
       };
-      // In a conversation with answers from the Central, a tool runs only with the user's yes, call by call (§9.2).
+      // In a conversation with answers from the Central, a tool runs only with the user's yes: this once, or always for
+      // that Central and that kind of tool (askRemoteTool).
       const allowed = !linkTaint.isTainted(mine) || await untilStopped(askRemoteTool(li, mine, call, ctl.signal), ctl.signal);
+      if (typeof allowed === 'string') msg.auto = allowed;
       const res = allowed ? await untilStopped(boundedTool(call, ctx), ctl.signal)
         : { result: { ...msg.call, error: t('toolDenied') }, text: linkTaint.deniedResult(lang) };
       delete msg.webLive;
@@ -3757,6 +3933,7 @@ async function runTurn(li, mine, ctl, reason) {
         const found = res.result?.items?.length ? res.result.items : res.result?.url ? [{ title: res.result.title || res.result.url, url: res.result.url }] : [];
         for (const it of found) if (it?.url && !webSources.some((x) => x.url === it.url)) webSources.push({ title: String(it.title || it.url), url: it.url });
         lastText = webClose(webSources);
+        if (asks !== null && res.result?.items?.length) searched.add(asks);
       }
       paintBot(li, msg);
       scrollEnd();
@@ -3769,7 +3946,8 @@ async function runTurn(li, mine, ctl, reason) {
       mine.updated = Date.now();
       await store.put(mine);
       if (res.end) { msg = null; break; }
-      if (step === MAX_STEPS - 1 + (answerAsked ? 1 : 0)) {
+      if (step === lastStep() - 1 && webSources.length && lastTool.startsWith('web.')) { composing = true; continue; }
+      if (step === lastStep() - 1) {
         li = appendBot();
         msg = { role: 'assistant', content: lastText && !lastText.startsWith('ERROR') ? lastText : t('anythingElse'), thinking: '' };
         markClosedOn(msg, lastTool, lastText);
@@ -3853,15 +4031,17 @@ async function runTurn(li, mine, ctl, reason) {
   if (mt && msg && !failed && !msg.stopped && !msg.call && msg.content && chat === mine) await afterTurn(li, msg, mt, mine).catch(() => {});
 }
 
-async function memoryTurn(mine) {
+async function memoryTurn(mine, where = 'local') {
   if (!(await memory.load())) return null;
   if (!mine.memConv) { mine.memConv = memory.newConv(); await store.put(mine); }
   const entry = MODELS[device.id];
+  const central = where === 'central' ? centralKey() : '';
   return memory.beginTurn({
     messages: mine.messages, conv: mine.memConv, incognito: !!mine.incognito,
     // On the processor the engine keeps a shorter context than the registry's (its cache is f32, in the same tab as
     // the weights): the memory must pack for that one.
-    model: { id: device.id, ctx: (device.cpu && engine?.contextoEfectivo?.()) || (Number.isFinite(entry?.ctx) ? entry.ctx : null) },
+    // On the Central, for the Central's.
+    model: central ? { id: central, ctx: contextOf('central') } : { id: device.id, ctx: (device.cpu && engine?.contextoEfectivo?.()) || (Number.isFinite(entry?.ctx) ? entry.ctx : null) },
   });
 }
 
@@ -4277,6 +4457,11 @@ function wire() {
     skip: () => !!recording || voice?.mode === 'conversation',
     onSet: () => { pasted = !!ui.input.value; autosize(); },
   });
+  // On a phone, a press on Send or «+» leaves the focus in the box until the click arrives. Taking it away gave the bar its
+  // lower padding back (chat.css, .dock) between the press and the release: the bar went up, the release fell under the
+  // button and nothing was sent (Kiko, 2026-12-28, iPhone). Once sent, the keyboard goes, as before.
+  const touch = matchMedia('(hover: none) and (pointer: coarse)');
+  for (const b of [ui.send, $('att-btn')]) b?.addEventListener('mousedown', (e) => { if (touch.matches) e.preventDefault(); });
   ui.form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = ui.input.value.trim();
@@ -4287,6 +4472,7 @@ function wire() {
       return;
     }
     if (!canSend() || turn) return;
+    if (touch.matches && e.submitter === ui.send) ui.input.blur();
     const typed = !pasted;
     const attach = pending.filter((p) => p.rec).map((p) => p.rec);
     pending.length = 0;
