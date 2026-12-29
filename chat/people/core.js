@@ -64,6 +64,12 @@ const OUT_MS = 8 * DAY;
 /** How many earlier sessions with a device are kept to read with, and how often a new one is started unasked. */
 const KEEP_SESSIONS = 4;
 const HEAL_MS = 3600_000;
+/**
+ * After a device of theirs starts a new session over one we had, how long a message of mine sent before it may still
+ * be told as arrived before it shows «No entregado». Two who start at the same moment read each other (prev) and say so
+ * within seconds; a session that had broken lost what went into it.
+ */
+const LOST_MS = 30_000;
 
 export class PeopleError extends Error {
   constructor(code, message) {
@@ -940,7 +946,9 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     }
     const ops = [];
     let newOpk = null;
+    let reset = false; // they started over a session we had: what went into the old one may be lost
     if (route === 'new') {
+      reset = held.length > 0;
       const opkId = parsed.init.opk_id;
       const opk = opkId == null ? null : (await store.get(`opk:${opkId}`)) ?? null;
       if (opkId != null && !opk) return false;
@@ -1010,7 +1018,8 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
         for (const { key, value } of await store.list(`msg:${pid}:`)) {
           if (!value.mine || value.seq > upto || (value.seq < upto && !(content.body.read && value.status === 'delivered'))) continue;
           const next = content.body.read || value.status === 'read' ? 'read' : 'delivered';
-          if (next !== value.status) ops.push({ put: [key, { ...value, status: next }] });
+          const { content: _arrived, ...told } = value; // it arrived: nothing to send again
+          if (next !== value.status) ops.push({ put: [key, { ...told, status: next }] });
         }
       }
     } else if (content.kind === 'card.update' && content.chat_id === c.chatId) {
@@ -1024,9 +1033,11 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
         log('card', e); // an older one than the one held, or not theirs: only the ratchet moves
       }
     }
-    if (shown || carded) ops.push({ put: [`contact:${pid}`, c2] });
+    if (reset) c2.resetAt = now();
+    if (shown || carded || reset) ops.push({ put: [`contact:${pid}`, c2] });
     await store.batch(ops);
-    contacts.set(pid, shown || carded ? c2 : c);
+    contacts.set(pid, shown || carded || reset ? c2 : c);
+    if (reset) setTimeout(() => emit('message', { personId: pid }), LOST_MS + 500).unref?.(); // what was lost shows then
     if (newOpk) topUpOpk(newOpk).catch((e) => log('opk', e));
     if (fetchMedia) download(fetchMedia).catch((e) => { log('download', e); retryDownloads(); });
     if (shown && content.kind === 'timer') emit('message', { personId: pid, timer: content.body.ttl });
@@ -1334,7 +1345,10 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     const { content: sent, ...kept } = m;
     // message.js: the sender keeps a disappearing message ttl after it is sent
     const expiry = sent?.ttl ? { expiresAt: now() + sent.ttl * 1000 } : {};
-    await store.batch([{ put: [key, { ...kept, ...expiry, status: 'sent', undelivered: failed }] }, { del: `outbox:${m.msgId}` }]);
+    // Its content stays until it is told as arrived: «Reintentar» sends that very message again. Not a view-once file,
+    // which must never come twice (the other may have opened it and had it erased).
+    const again = retryable(m) ? { content: sent } : {};
+    await store.batch([{ put: [key, { ...kept, ...again, ...expiry, status: 'sent', sentTs: now(), undelivered: failed }] }, { del: `outbox:${m.msgId}` }]);
     emit('message', { personId: m.personId });
     tell(m.personId);
   }
@@ -1366,9 +1380,30 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
 
   async function messages(pid) {
     if (!store) return [];
-    const all = (await store.list(`msg:${pid}:`)).map((x) => x.value);
+    const c = contacts.get(pid);
+    const all = (await store.list(`msg:${pid}:`)).map(({ value: { content, ...m } }) => (isLost(c, m) ? { ...m, lost: true, canRetry: !!content } : m));
     return all.sort((a, b) => a.ts - b.ts || (a.seq ?? 0) - (b.seq ?? 0));
   }
+
+  const retryable = (m) => (m.kind === 'text' || m.kind === 'attach') && !m.media?.once;
+  /**
+   * A message of mine that did not arrive: one my Central gave up on (`lost`), or one that went into a session they had
+   * lost, sent before they started a new one and still not told as arrived LOST_MS after. Only those sent since the
+   * sender keeps `sentTs` count for the second (older ones were never told this way).
+   */
+  const isLost = (c, m) => !!(m.mine && (m.kind === 'text' || m.kind === 'attach') && (m.status === 'lost'
+    || (m.status === 'sent' && m.sentTs && c?.resetAt && m.sentTs < c.resetAt && now() - c.resetAt >= LOST_MS)));
+
+  /** «Reintentar»: that very message again, with its id, so whoever already has it keeps just one. */
+  const retryMessage = (pid, msgId) => serial(async () => {
+    const c = writable(pid);
+    const key = `msg:${pid}:${msgId}`;
+    const m = await store.get(key);
+    if (!m?.content || !isLost(c, m)) throw new PeopleError('state', 'nothing to send again');
+    await store.batch([{ put: [key, { ...m, status: 'queued' }] }, { put: [`outbox:${msgId}`, { key, personId: pid }] }]);
+    emit('message', { personId: pid });
+    await flush(key);
+  });
 
   const reading = new Set(); // asked again at every paint until it is done
   async function markRead(pid) {
@@ -1503,7 +1538,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   // defineProperties, not assign: assign would copy each getter's value once instead of the getter
   return Object.defineProperties(ev, Object.getOwnPropertyDescriptors({
     load, refresh, createMe, setMyName, invite, cancelInvite, readInvitation, acceptInvitation, forgetPending,
-    send, sendAttach, media, messages, markRead, setTimer, openedOnce, sweep, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush, useCentral, linked, withdraw, met,
+    send, sendAttach, retry: retryMessage, media, messages, markRead, setTimer, openedOnce, sweep, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush, useCentral, linked, withdraw, met,
     get pushOn() { return !!device?.push; },
     get state() { return state; },
     get online() { return online || !!home; },

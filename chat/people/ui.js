@@ -57,7 +57,7 @@ const T = {
     blockedP: (n) => `You blocked ${n}.`, typeHere: 'Message', send: 'Send',
     today: 'Today', yesterday: 'Yesterday', you: 'You: ',
     sendTo: (n) => `Send to ${n}`, literal: 'What you wrote', change: 'Change', sendNow: 'Send',
-    lost: 'Not delivered', byCentrals: 'Your messages go from your Central to theirs', joined: 'You can write to each other now',
+    lost: 'Not delivered', retry: 'Retry', byCentrals: 'Your messages go from your Central to theirs', joined: 'You can write to each other now',
     meetSub: (c) => `Their Central, "${c}", is connected with yours`, meetH: 'Connected with your Central', meetNote: 'Your messages will go from your Central to theirs, sealed end to end.', forCentral: (c) => `For whoever invited you to "${c}"`,
     noOne: (n) => `You have nobody called ${n}.`, inviteName: (n) => `Invite ${n}`, otherPerson: 'It is someone else',
     mention: 'Your people', inviteNew: 'Invite someone new', inviteNewSub: 'With a link or a QR code',
@@ -121,7 +121,7 @@ const T = {
     blockedP: (n) => `Has bloqueado a ${n}.`, typeHere: 'Mensaje', send: 'Enviar',
     today: 'Hoy', yesterday: 'Ayer', you: 'Tú: ',
     sendTo: (n) => `Enviar a ${n}`, literal: 'Lo que escribiste', change: 'Cambiar', sendNow: 'Enviar',
-    lost: 'No se ha entregado', byCentrals: 'Vuestros mensajes van de tu Central a la suya', joined: 'Ya podéis escribiros',
+    lost: 'No se ha entregado', retry: 'Reintentar', byCentrals: 'Vuestros mensajes van de tu Central a la suya', joined: 'Ya podéis escribiros',
     meetSub: (c) => `Su Central, "${c}", está conectada con la tuya`, meetH: 'Conectadas con tu Central', meetNote: 'Vuestros mensajes irán de tu Central a la suya, sellados de punta a punta.', forCentral: (c) => `Para quien te invitó a "${c}"`,
     noOne: (n) => `No tienes a nadie llamado ${n}.`, inviteName: (n) => `Invitar a ${n}`, otherPerson: 'Es otra persona',
     mention: 'Tus personas', inviteNew: 'Invitar a alguien nuevo', inviteNewSub: 'Con un enlace o un código QR',
@@ -205,6 +205,27 @@ const colorOf = (key) => {
 const initial = (name) => ([...String(name || '?').trim()][0] || '?').toUpperCase();
 const av = (name, key, size = '') => h('span', { class: `ppl-av ${size}`.trim(), 'data-c': colorOf(key || name), 'aria-hidden': 'true' }, initial(name));
 const shown = (c) => c?.localName || c?.name || '';
+
+/**
+ * A chat stays at its end while one is there. A photo or a video that loads after the paint, or the keyboard taking
+ * room, grows what is below without any scroll, and measuring at each paint then said «not at the end»: the newest
+ * messages stayed out of sight from the first photo on, on the iPhone and in Chrome alike (2026-12-29). So it is let go
+ * only when the person goes up, and taken again near the end. Not measured otherwise: a scroll event comes a frame
+ * late, when what is below may already have grown.
+ */
+export function stickToEnd(feed) {
+  feed.dataset.stick = '1';
+  let top = 0;
+  feed.addEventListener('scroll', () => {
+    if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80) feed.dataset.stick = '1';
+    else if (feed.scrollTop < top - 2) feed.dataset.stick = ''; // up, by the person's hand
+    top = feed.scrollTop;
+  }, { passive: true });
+  const toEnd = () => { if (feed.dataset.stick) feed.scrollTop = feed.scrollHeight; };
+  feed.addEventListener('load', toEnd, true); // pictures; load does not bubble, so caught on the way down
+  feed.addEventListener('loadedmetadata', toEnd, true); // videos and round notes
+  if (globalThis.ResizeObserver) new ResizeObserver(toEnd).observe(feed); // the keyboard, a turned phone
+}
 
 export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null, form = null, unread = () => {}, clear = () => {}, mbBase } = {}) {
   const t = () => T[langOf() === 'es' ? 'es' : 'en'];
@@ -572,6 +593,19 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
 
   // ---------------------------------------------------------------- a chat with a person
   function tick(m) {
+    // It did not arrive: said in words, and «Reintentar» sends that very message again (not a view-once file)
+    if (m.lost) {
+      return h('span', { class: 'ppl-lost', 'data-ppl': 'lost' }, t().lost, m.canRetry ? h('button', { class: 'ppl-retry', type: 'button', 'data-ppl': 'retry', onclick: (e) => {
+        e.stopPropagation();
+        e.currentTarget.disabled = true;
+        core.retry(m.personId, m.msgId).catch((x) => {
+          console.warn('[people] retry', x);
+          const s = dialog.querySelector('[data-ppl="dock-status"]');
+          if (s) s.textContent = t().down;
+          paint();
+        });
+      } }, t().retry) : null);
+    }
     if (m.status === 'queued') return h('span', { 'aria-label': t().queued }, icon('clock', 'ic ppl-tick'));
     if (m.status === 'sent') return h('span', { 'aria-label': t().sentMark }, icon('check', 'ic ppl-tick'));
     if (m.status === 'delivered') return h('span', { 'aria-label': t().delivered }, icon('check2', 'ic ppl-tick'));
@@ -810,20 +844,6 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     });
   }
 
-  /**
-   * A chat stays at its end while one is there. Measured only when the person scrolls: a photo or a video that loads
-   * after the paint, or the keyboard taking room, grows what is below without any scroll, and measuring then said «not
-   * at the end». The newest messages stayed out of sight from the first photo on, on the iPhone and in Chrome alike
-   * (2026-12-29).
-   */
-  function stickToEnd(feed) {
-    feed.dataset.stick = '1';
-    feed.addEventListener('scroll', () => { feed.dataset.stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80 ? '1' : ''; }, { passive: true });
-    const toEnd = () => { if (feed.dataset.stick) feed.scrollTop = feed.scrollHeight; };
-    feed.addEventListener('load', toEnd, true); // pictures; load does not bubble, so caught on the way down
-    feed.addEventListener('loadedmetadata', toEnd, true); // videos and round notes
-    if (globalThis.ResizeObserver) new ResizeObserver(toEnd).observe(feed); // the keyboard, a turned phone
-  }
 
   function paintFeed(feed, c, msgs) {
     const atEnd = feed.dataset.stick != null ? !!feed.dataset.stick : feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;

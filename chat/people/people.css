@@ -148,7 +148,11 @@ button.ppl-row:hover { background: color-mix(in srgb, var(--ef-board) 60%, trans
 .ppl-meta { float: right; display: inline-flex; gap: 3px; align-items: center; margin: 8px -2px -3px 10px; font-size: 0.72rem; line-height: 1; color: var(--ef-graphite); white-space: nowrap; }
 .ppl-meta .ppl-tick { width: 16px; height: 16px; stroke-width: 2; }
 .ppl-tick.read { color: var(--ppl-accent); }
-.ppl-lost { color: var(--ef-err); font-weight: 620; }
+.ppl-lost { color: var(--ef-err); font-weight: 620; display: inline-flex; align-items: center; gap: 2px; }
+/* «Reintentar»: small to the eye, a finger's room to the touch */
+.ppl-retry { margin: -10px -6px -10px 2px; padding: 10px 6px; border: 0; background: none; color: var(--ppl-accent); font: inherit; font-weight: 650; cursor: pointer; }
+.ppl-retry::before { content: '· '; color: var(--ef-graphite); font-weight: 400; }
+.ppl-retry:disabled { opacity: 0.5; cursor: default; }
 .ppl-m.queued .ppl-meta { opacity: 0.7; }
 .ppl-dock { flex: none; padding: 6px 10px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ppl-line); }
 .ppl-composer { display: flex; align-items: flex-end; gap: 6px; }
