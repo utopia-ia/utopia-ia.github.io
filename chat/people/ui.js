@@ -589,6 +589,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     const sub = !core.online ? t().connecting : c.verified ? t().verified : null;
     const head = bar({ title: shown(c), sub, face: av(shown(c), c.personId, 'sm'), onTitle: () => go('person', pid) });
     const feed = h('div', { class: 'ppl-feed', 'data-ppl': 'feed', 'aria-live': 'polite' });
+    stickToEnd(feed);
     const dock = h('div', { class: 'ppl-dock' });
     if (c.state === 'pending') {
       dock.append(h('div', { class: 'ppl-held' }, h('p', { class: 'ink', text: t().pendingP(c.name, c.askedFor || c.localName) }), h('div', { class: 'ppl-btns center' },
@@ -809,8 +810,23 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     });
   }
 
+  /**
+   * A chat stays at its end while one is there. Measured only when the person scrolls: a photo or a video that loads
+   * after the paint, or the keyboard taking room, grows what is below without any scroll, and measuring then said «not
+   * at the end». The newest messages stayed out of sight from the first photo on, on the iPhone and in Chrome alike
+   * (2026-12-29).
+   */
+  function stickToEnd(feed) {
+    feed.dataset.stick = '1';
+    feed.addEventListener('scroll', () => { feed.dataset.stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80 ? '1' : ''; }, { passive: true });
+    const toEnd = () => { if (feed.dataset.stick) feed.scrollTop = feed.scrollHeight; };
+    feed.addEventListener('load', toEnd, true); // pictures; load does not bubble, so caught on the way down
+    feed.addEventListener('loadedmetadata', toEnd, true); // videos and round notes
+    if (globalThis.ResizeObserver) new ResizeObserver(toEnd).observe(feed); // the keyboard, a turned phone
+  }
+
   function paintFeed(feed, c, msgs) {
-    const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+    const atEnd = feed.dataset.stick != null ? !!feed.dataset.stick : feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
     const out = [];
     if (!c.verified && c.state === 'ok') out.push(h('p', { class: 'ppl-sys' }, t().verifyCard + ' ', h('button', { type: 'button', onclick: () => go('words', c.personId) }, t().verifyGo)));
     let day = null;
