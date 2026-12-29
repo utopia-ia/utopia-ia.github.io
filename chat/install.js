@@ -22,7 +22,7 @@ const T = {
   en: {
     title: 'Install Elffuss as an app',
     why: 'The browser keeps the model saved instead of clearing it after a few days without use, and the chat opens in its own window.',
-    // One sentence (Kiko, 2026-12-19: the empty chat had «un montón de texto»): the gate before the download says the rest.
+    // One sentence (the owner, 2026-12-19: the empty chat had «un montón de texto»): the gate before the download says the rest.
     whyApart: 'The model then downloads once and stays saved, even after days without use.',
     install: 'Install',
     ios: 'Tap Share, then «Add to Home Screen».',

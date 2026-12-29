@@ -177,7 +177,7 @@ export const KINDS = Object.freeze([
 ]);
 
 /**
- * Disappearing messages (Kiko, 2026-12-28: «configurar los mensajes 24 h y que se elimine para siempre de verdad»): a
+ * Disappearing messages (owner, 2026-12-28: «configurar los mensajes 24 h y que se elimine para siempre de verdad»): a
  * message may carry `ttl`, the seconds every device keeps it after it arrives (the sender's, after it is sent); then
  * each device erases it and its file for good. A chat's setting travels as a `timer` message, which every member's
  * device shows as a line («… activó los mensajes temporales: 24 horas») and applies to what it sends next. Only these

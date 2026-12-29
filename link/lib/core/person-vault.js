@@ -23,7 +23,7 @@ import { LinkError, concat, isBytes, wipe } from './bytes.js';
 import { EC_PUB, KEM_PUB } from './hseal.js';
 import { MLKEM768 } from './mlkem.js';
 import { L, Reader, Writer, bad, hexOf, i16, sameBytes, u32 } from './person-common.js';
-import { openUnlockKey, openVaultKey, typeCode, typeName, wrapVaultKey, EC_W_MAX, EC_W_MIN } from './person-unlock.js';
+import { openUnlockKey, openVaultKey, typeCode, typeName, wrapVaultKey, EC_W_MAX, EC_W_MIN, PRF_SALT } from './person-unlock.js';
 import { AES_KEY_ALG, HMAC_KEY_ALG, aeadDecrypt, aeadEncrypt, getSubtle, hkdf, hkdfToKey, importAesKey, randomBytes, sha256 } from './primitives.js';
 
 export const KINDS = Object.freeze(['owner', 'adult', 'child']);
@@ -66,6 +66,16 @@ function readEcW(x, t) {
   return t === 'parent' ? x.lv(0) : x.lv(EC_W_MAX, EC_W_MIN);
 }
 
+/** A prf entry's salt (C-23, v2.3): 32 bytes right after ec_w, for a prf entry only. */
+function readSalt(x, t, into) {
+  if (t === 'prf') into.salt = x.raw(PRF_SALT);
+  return into;
+}
+
+function writeSalt(x, k) {
+  if (k.t === 'prf') x.raw(k.salt, PRF_SALT);
+}
+
 function readBool(x) {
   const b = x.u8();
   if (b > 1) throw bad('flag');
@@ -90,7 +100,9 @@ const viaName = (c) => {
 };
 
 function writeUnlockKey(x, k) {
-  x.u8(typeCode(k.t)).lv(k.id, LIMITS.credId).raw(k.ec_pub, EC_PUB).raw(k.ek, KEM_PUB).lv(k.ec_w, EC_W_MAX).u32(k.made_day);
+  x.u8(typeCode(k.t)).lv(k.id, LIMITS.credId).raw(k.ec_pub, EC_PUB).raw(k.ek, KEM_PUB).lv(k.ec_w, EC_W_MAX);
+  writeSalt(x, k);
+  x.u32(k.made_day);
   x.opt(k.list, (y, v) => y.u8(v));
   x.opt(k.transports ?? null, (y, v) => y.u8(v)); // bitmask of the transports seen, for display (P-04)
   x.opt(k.added ?? null, (y, a) => y.raw(a.by, 32).u8(viaCode(a.via)));
@@ -98,7 +110,8 @@ function writeUnlockKey(x, k) {
 
 function readUnlockKey(x) {
   const t = typeName(x.u8());
-  const k = { t, id: x.lv(LIMITS.credId, 1), ec_pub: x.raw(EC_PUB), ek: x.raw(KEM_PUB), ec_w: readEcW(x, t), made_day: x.u32() };
+  const k = readSalt(x, t, { t, id: x.lv(LIMITS.credId, 1), ec_pub: x.raw(EC_PUB), ek: x.raw(KEM_PUB), ec_w: readEcW(x, t) });
+  k.made_day = x.u32();
   k.list = x.opt((y) => y.u8());
   k.transports = x.opt((y) => y.u8());
   k.added = x.opt((y) => ({ by: y.raw(32), via: viaName(y.u8()) }));
@@ -110,7 +123,11 @@ function writeOuter(o) {
   w.raw(MAGIC).raw(o.personId, 16).raw(o.lineageId, 16).u8(kindCode(o.kind)).u32(o.ver).u32(o.g).raw(o.sigPub, 65);
   w.opt(o.sigPrev, (x, v) => x.raw(v, 64));
   w.raw(o.prevH, 32);
-  w.list(o.unlock, LIMITS.unlock, (x, u) => x.u8(typeCode(u.t)).lv(u.id, LIMITS.credId).lv(u.ec_w, EC_W_MAX).raw(u.w, W_LEN));
+  w.list(o.unlock, LIMITS.unlock, (x, u) => {
+    x.u8(typeCode(u.t)).lv(u.id, LIMITS.credId).lv(u.ec_w, EC_W_MAX);
+    writeSalt(x, u);
+    x.raw(u.w, W_LEN);
+  });
   w.raw(o.sealPub.eid, 8).raw(o.sealPub.ec, EC_PUB).raw(o.sealPub.kem, KEM_PUB);
   w.list(o.credsPub, LIMITS.creds, (x, c) => x.lv(c.id, LIMITS.credId).i16(c.alg).lv(c.spki, LIMITS.spki));
   w.u32(o.madeDay);
@@ -126,7 +143,9 @@ function readOuter(b) {
   o.prevH = r.raw(32);
   o.unlock = r.list(LIMITS.unlock, (x) => {
     const t = typeName(x.u8());
-    return { t, id: x.lv(LIMITS.credId, 1), ec_w: readEcW(x, t), w: x.raw(W_LEN) };
+    const u = readSalt(x, t, { t, id: x.lv(LIMITS.credId, 1), ec_w: readEcW(x, t) });
+    u.w = x.raw(W_LEN);
+    return u;
   });
   o.sealPub = { eid: r.raw(8), ec: r.raw(EC_PUB), kem: r.raw(KEM_PUB) };
   o.credsPub = r.list(LIMITS.creds, (x) => ({ id: x.lv(LIMITS.credId, 1), alg: x.i16(), spki: x.lv(LIMITS.spki, 1) }));
@@ -329,7 +348,7 @@ export async function buildVault(ring, vk, prev = null) {
   checkRing(ring);
   const ids = { personId: ring.personId, lineageId: ring.lineageId, g: ring.g };
   const unlock = [];
-  for (const k of ring.unlockKeys) unlock.push({ t: k.t, id: k.id, ec_w: k.ec_w, w: await wrapVaultKey(k, vk, ids) });
+  for (const k of ring.unlockKeys) unlock.push({ t: k.t, id: k.id, ec_w: k.ec_w, ...(k.t === 'prf' ? { salt: k.salt } : {}), w: await wrapVaultKey(k, vk, ids) });
   const sigPub = await sigPubOf(ring.sigPriv);
   let sigPrev = null;
   if (prev && prev.ring.g !== ring.g) {
@@ -405,12 +424,27 @@ export async function openRing(parsed, vk) {
   const o = parsed.outer;
   if (!sameBytes(ring.personId, o.personId) || !sameBytes(ring.lineageId, o.lineageId) || ring.kind !== o.kind || ring.ver !== o.ver || ring.g !== o.g || ring.madeDay !== o.madeDay) throw bad('ring and outer disagree');
   if (!sameBytes(await sigPubOf(ring.sigPriv), o.sigPub)) throw bad('signing key does not match the ring');
-  if (ring.unlockKeys.length !== o.unlock.length || ring.unlockKeys.some((k, i) => k.t !== o.unlock[i].t || !sameBytes(k.id, o.unlock[i].id) || !sameBytes(k.ec_w, o.unlock[i].ec_w))) throw bad('unlock entries do not match the ring');
+  if (ring.unlockKeys.length !== o.unlock.length || ring.unlockKeys.some((k, i) => k.t !== o.unlock[i].t || !sameBytes(k.id, o.unlock[i].id) || !sameBytes(k.ec_w, o.unlock[i].ec_w) || (k.t === 'prf' && !sameBytes(k.salt, o.unlock[i].salt)))) throw bad('unlock entries do not match the ring');
   const sp = await sealPubOf(ring.epochs[ring.epochs.length - 1]);
   if (!sameBytes(sp.eid, o.sealPub.eid) || !sameBytes(sp.ec, o.sealPub.ec) || !sameBytes(sp.kem, o.sealPub.kem)) throw bad('seal_pub does not match the ring');
   if (ring.creds.length !== o.credsPub.length || ring.creds.some((c, i) => !sameBytes(c.id, o.credsPub[i].id) || c.alg !== o.credsPub[i].alg || !sameBytes(c.spki, o.credsPub[i].spki))) throw bad('creds do not match the ring');
   checkRing(ring);
   return ring;
+}
+
+/**
+ * Is `next` signed by the key a reader last saw (`sigPub` at generation `g`), or by the next generation that key
+ * signed? For a reader that kept only that key, not the previous version's bytes: a Central that lost its copy and
+ * heals from a device (D-16, 78's review of S3a). It checks no prev_h chain; a jump of more than one generation is
+ * refused, because nothing the reader holds can check it.
+ */
+export async function verifyKeyChain(sigPub, g, next) {
+  const b = next.outer;
+  // the same generation: the first version of a generation after 1 carries its sig_prev, and is still the pinned key's
+  // own (a reader re-reading the vault its pin came from, S3d); at generation 1 a sig_prev can only be forged
+  if (b.g === g) return sameBytes(sigPub, b.sigPub) && (!b.sigPrev || b.g > 1) && (await verifySignature(next));
+  if (b.g === g + 1) return !!b.sigPrev && (await sigVerify(sigPub, b.sigPrev, genData(b.sigPub, b.g))) && (await verifySignature(next));
+  return false;
 }
 
 /**
@@ -488,6 +522,7 @@ function checkKeys(kind, keys) {
   for (const k of keys) {
     const wrapped = isBytes(k.ec_w) ? k.ec_w.length : -1;
     if (k.t === 'parent' ? wrapped !== 0 : wrapped < EC_W_MIN || wrapped > EC_W_MAX) throw bad('ec_w');
+    if (k.t === 'prf' ? !isBytes(k.salt) || k.salt.length !== PRF_SALT : k.salt !== undefined && k.salt !== null) throw bad('PRF salt');
     if (seen.has(keyRef(k))) throw bad('duplicate unlock key');
     seen.add(keyRef(k));
     if (k.t !== 'prf') continue;

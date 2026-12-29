@@ -21,6 +21,14 @@
 //   messages     X3DH from the bundle the cap takes (take), then the Double Ratchet (session.js); every change a
 //                message makes (the ratchet, the message, a spent one-time prekey, the state counter) goes in one
 //                store batch. Receipts: «delivered» when it is stored here, «read» when the chat is opened.
+//   the Central  (elffuss-link, 002 contracts/central-home.md) somebody whose device is in a Central has the same inbox
+//                there too: same secret, same caps, no one-time prekeys. It is used with the people whose Central is
+//                connected with this one, which both owners decide with their passkeys (`contact.central`, set by the
+//                invitation that came of it: `linked` on one side, the 'meet' event on the other). To them, and to no
+//                one else, the card says which this one is (`card.update`, sealed as any message), and the messages go
+//                from Central to Central, where they wait while the other phone is off. mb stays for everything else:
+//                everybody else, invitations, the push that wakes a phone, and a Central that is off. The Central is as
+//                blind as mb: it holds sealed envelopes, and learns no name and no word.
 //
 // One tab at a time runs it (a Web Lock): two tabs watching one inbox would each advance the ratchet. Another tab sees
 // the same people and messages from the store and says the people are open elsewhere.
@@ -28,11 +36,12 @@
 //   const people = createPeople({ store, dir, mb, now })
 //   await people.load()            → 'none' (no identity yet) | 'ready'
 //   people.addEventListener('change', …)
+//   people.useCentral(c)           link/people/transport-central.js createCentral(link.people), or null: no Central here
 import { concat, wipe } from '../link/core/bytes.js';
 import { canonicalBytes, parseCanonical } from '../link/core/canon.js';
 import { MLKEM768 } from '../link/core/mlkem.js';
 import { CipherState, Handshake, NKpsk0, hybridSuite, importPsk } from '../link/core/noise.js';
-import { P256, randomBytes } from '../link/core/primitives.js';
+import { P256, randomBytes, sha256 } from '../link/core/primitives.js';
 import { SUITE_PQ, checkDisplayName, dec, enc, equalCT, nfcTrim } from '../link/people/common.js';
 import * as envelope from '../link/people/envelope.js';
 import * as id from '../link/people/identity.js';
@@ -42,13 +51,19 @@ import * as ses from '../link/people/session.js';
 import * as sig from '../link/people/sig.js';
 import * as x3dh from '../link/people/x3dh.js';
 import { attachCiphertextLength, decryptAttachment, encryptAttachment } from '../link/people/attach.js';
-import { createMb, makePrekeys, publishPrekeys } from '../link/people/transport-mb.js';
+import { cardMbInbox, createMb, makePrekeys, publishPrekeys } from '../link/people/transport-mb.js';
 
 export const SUITE = SUITE_PQ;
-const FEATURES = Object.freeze({ proto: 1, suites: [1, 2], kinds: ['text', 'receipt'] });
+const FEATURES = Object.freeze({ proto: 1, suites: [1, 2], kinds: ['text', 'receipt', 'card.update'] });
 const OPK_POOL = 20;
 const MAX_NAME = id.MAX_PERSON_NAME;
-const pad13 = (n) => String(n).padStart(13, '0');
+const DAY = 86_400_000;
+/** An envelope that comes by both ways is opened once (kept as long as a home keeps envelopes), and what my Central took to deliver may still come back as lost (it tries 7 days). */
+const SEEN_MS = 31 * DAY;
+const OUT_MS = 8 * DAY;
+/** How many earlier sessions with a device are kept to read with, and how often a new one is started unasked. */
+const KEEP_SESSIONS = 4;
+const HEAL_MS = 3600_000;
 
 export class PeopleError extends Error {
   constructor(code, message) {
@@ -127,6 +142,10 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   let retry = 0;
   let retryTimer = null;
   let kemCache = null;        // the device's ML-KEM prekey, unwrapped once per page
+  let central;                // transport-central.js createCentral(); null: this device has no Central; undefined: not known yet
+  let offCentral = null;
+  let home = null;            // the owner of this device's inbox at its Central, while connected
+  const meets = new Map();    // people whose Central is now connected with mine, and their invitation: id → { link, name, central, hid }
 
   const emit = (what, detail = {}) => ev.dispatchEvent(Object.assign(new Event('change'), { what, ...detail }));
   /** One thing at a time: receiving and sending both move the ratchet. */
@@ -151,11 +170,11 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     store = await openStore(pid);
     await readAll();
     const got = await lead();
-    // what has expired goes before anything shows, with or without a network (Kiko: «para siempre de verdad»)
+    // what has expired goes before anything shows, with or without a network (the owner: «para siempre de verdad»)
     if (got) { await sweep().catch((e) => log('sweep', e)); startSweeper(); }
     state = got ? 'ready' : 'elsewhere';
     emit('state');
-    if (got) connect().catch((e) => log('connect', e));
+    if (got) goOnline();
     return state;
   }
 
@@ -179,12 +198,18 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
         startSweeper();
         state = 'ready';
         emit('state');
-        connect().catch((e) => log('connect', e));
+        goOnline();
         return new Promise(() => {});
       }).catch((e) => log('leader', e));
       setTimeout(() => { if (!answered) { answered = true; resolve(false); } }, 300);
     });
     return leading;
+  }
+
+  function goOnline() {
+    connect().catch((e) => log('connect', e));
+    homeUp();
+    for (const [id, m] of meets) emit('meet', { id, ...m });
   }
 
   async function readAll() {
@@ -243,6 +268,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     state = 'ready';
     emit('state');
     await watchAll();
+    homeUp();
     return { name: me.name, personId: me64() };
   }
 
@@ -251,6 +277,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     me = { ...me, name: clean };
     await store.put('me', me);
     emit('me');
+    if (running) tellAll();
   }
 
   // ---------------------------------------------------------------- the mailbox
@@ -280,7 +307,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
       await ensureConn();
       const r = await owner.open(device.tok);
       if (r.created) await reRegister();
-      else if (r.stateCtr > device.stateCtr) await restored();
+      else await serial(() => restored('mb', r.stateCtr));
       await watchAll();
       retry = 0;
     } catch (e) {
@@ -303,8 +330,10 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     online = true;
     emit('online');
     await serial(() => backlog());
+    await forward();
     await drainOutbox();
     pendingDownloads().catch((e) => log('download', e));
+    tellAll();
   }
 
   /** Everything that came while this page was closed, oldest first. */
@@ -312,17 +341,30 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     for (const i of [...invites.values()].filter((x) => x.state === 'open')) {
       for (const it of await owner.fetch(i.tokIb)) await onDeposit({ inboxId: i.ib, seq: it.seq, envelope: it.envelope });
     }
-    for (;;) {
-      const items = await owner.fetch(device.tok);
-      if (!items.length) break;
-      for (const it of items) await onDeposit({ inboxId: device.inboxId, seq: it.seq, envelope: it.envelope }, { noAck: true });
-      await owner.ack(device.tok, items.at(-1).seq, device.stateCtr);
-      if (items.length < 200) break;
+    await drain('mb');
+  }
+
+  /** What waits in this device's inbox, at mb or at its Central. */
+  async function drain(at) {
+    const o = at === 'mb' ? owner : home;
+    for (let after = 0; ;) {
+      const items = await o.fetch(device.tok, after);
+      if (!items.length) return;
+      for (const it of items) await onDeposit({ inboxId: device.inboxId, seq: it.seq, envelope: it.envelope }, { noAck: true, at });
+      after = items.at(-1).seq;
+      await o.ack(device.tok, after, device.stateCtr);
     }
+  }
+
+  /** A home made this inbox anew: its count starts again at 1, so what was handled before says nothing now. */
+  function fromZero(at) {
+    for (const k of [...handled]) if (k.startsWith(`${at}:${enc(device.inboxId)}:`)) handled.delete(k);
+    device = at === 'mb' ? { ...device, lastSeq: 0 } : { ...device, home: { ...device.home, lastSeq: 0, caps: {} } };
   }
 
   /** mb lost this inbox (wiped): open it again with its caps and prekeys. */
   async function reRegister() {
+    fromZero('mb');
     for (const c of contacts.values()) if (c.capFrom && c.state !== 'blocked') await owner.capsAdd(device.tok, c.capFrom);
     for (const p of pending.values()) await owner.capsAdd(device.tok, p.capFor);
     if (device.push) await owner.pushSet(device.tok, device.push).catch((e) => log('push', e));
@@ -333,12 +375,290 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     const ops = [{ put: ['device', device] }];
     for (const [k, v] of pk.secret.opk) ops.push({ put: [`opk:${k}`, v] });
     await store.batch(ops);
+    if (home) await home.spkPut(device.tok, await signedPrekeys());
   }
 
-  /** This store is older than what mb saw (a restored backup): the sessions are stale; new ones start on the next message. */
-  async function restored() {
-    const ops = (await store.list('session:')).map(({ key }) => ({ del: key }));
+  /**
+   * This store is older than what a home saw (a restored backup): the sessions are stale; new ones start on the next
+   * message. Said once per count, not at every load. My Central's word is only about the people it carries: what comes by
+   * mb is not its to stop.
+   */
+  async function restored(at, ctr) {
+    const known = at === 'mb' ? device.mbCtr : device.home.ctr;
+    if (ctr <= Math.max(device.stateCtr, known ?? 0)) return;
+    device = at === 'mb' ? { ...device, mbCtr: ctr } : { ...device, home: { ...device.home, ctr } };
+    const ops = [{ put: ['device', device] }];
+    for (const c of contacts.values()) {
+      if (at === 'mb' || c.central) for (const { key } of await store.list(`session:${c.personId}:`)) ops.push({ del: key });
+    }
     await store.batch(ops);
+  }
+
+  // ---------------------------------------------------------------- my Central
+
+  /** The chat's way to its Central; null when this device has none (it left it, or never had one). */
+  function useCentral(c) {
+    if (central === c) return;
+    offCentral?.();
+    offCentral = null;
+    central = c;
+    const was = home;
+    home = null;
+    was?.disconnect();
+    if (c) offCentral = c.on(onCentral);
+    if (running) homeUp();
+  }
+
+  function onCentral(e) {
+    if (e.type === 'can' && e.can) homeUp();
+    else if (e.type === 'lost') serial(() => onLost(e)).catch((x) => log('lost', x));
+    else if (e.type === 'meet') {
+      const m = { link: e.link, name: e.name, central: e.central, hid: e.hid };
+      meets.set(e.id, m);
+      if (running || state === 'none') emit('meet', { id: e.id, ...m });
+    }
+  }
+
+  let rising = null;
+  let homeRetry = 0;
+  let homeTimer = null;
+  function homeUp() {
+    if (!me || !running) return;
+    if (central === null) return void leftCentral().catch((e) => log('central', e));
+    if (!central?.can || home || rising) return;
+    clearTimeout(homeTimer);
+    const c = central;
+    rising = rise(c).then(() => { homeRetry = 0; }, (e) => {
+      if (c !== central) return;
+      log('central', e);
+      home?.disconnect();
+      home = null;
+      if (running) homeTimer = setTimeout(homeUp, Math.min(60_000, 2000 * 2 ** Math.min(homeRetry++, 5)));
+    }).finally(() => {
+      rising = null;
+      if (c !== central) homeUp(); // it changed meanwhile
+    });
+  }
+
+  /** This device's inbox at its Central: opened with the same secret, its caps put, watched, and what waited read. */
+  async function rise(mine) {
+    const at = await mine.home();
+    const o = await mine.owner();
+    let gone = false;
+    const over = () => gone || !running || mine !== central;
+    o.ondeposit = (d) => serial(() => onDeposit(d, { at: 'home' })).catch((e) => log('deposit', e));
+    o.onclose = () => {
+      gone = true;
+      if (home !== o) return;
+      home = null;
+      emit('online');
+    };
+    const r = await o.open(device.tok);
+    await serial(async () => {
+      if (over()) return;
+      const same = device.home?.hid === at.hid;
+      if (same && !r.created) return restored('home', r.stateCtr);
+      if (device.home && !same) await forgetCentrals();
+      device = { ...device, home: { hid: at.hid, static: at.static, kem: at.kem, fwd: device.home?.fwd ?? randomBytes(16) } };
+      fromZero('home');
+      await store.put('device', device);
+    });
+    await o.spkPut(device.tok, await signedPrekeys());
+    await syncCaps(o);
+    await o.watch(device.tok);
+    if (over()) return void o.disconnect();
+    home = o;
+    emit('online');
+    await serial(() => drain('home'));
+    await forward();
+    await drainOutbox();
+    tellAll();
+    await dropOldIds();
+  }
+
+  /** The prekeys that are not used up (the signed one and the ML-KEM one), for a home that gives no one-time ones. */
+  async function signedPrekeys() {
+    const { deviceId, spk, kemPub, kemId } = device;
+    return {
+      suite: SUITE, spk_id: 1, spk_pub: spk.publicKey, spk_sig: await x3dh.signSpk(me.ik, deviceId, 1, spk.publicKey),
+      kem_id: kemId, kem_pub: kemPub, kem_sig: await x3dh.signKem(me.ik, deviceId, kemId, kemPub),
+    };
+  }
+
+  /** My Central wakes this phone through mb: with a cap of its own there, for this inbox and no other. */
+  async function forward() {
+    if (!home || !online) return;
+    await owner.capsAdd(device.tok, device.home.fwd, { forward: true });
+    await central.forward(device.inboxId, device.home.fwd);
+  }
+
+  /** The caps at my Central, as at mb: one per person who may write here; a blocked one's swallows what it brings. */
+  let capsRun = Promise.resolve();
+  function syncCaps(o = home) {
+    const run = capsRun.then(() => (o && device?.home ? putCaps(o, device.home) : null));
+    capsRun = run.catch(() => {});
+    return run;
+  }
+  async function putCaps(o, { hid, caps }) {
+    const want = new Map();
+    for (const c of contacts.values()) if (c.capFrom) want.set(enc(c.capFrom), c.state === 'blocked' ? 'hole' : 'on');
+    const now64 = { ...caps };
+    for (const [k, how] of want) {
+      if (now64[k] === how) continue;
+      if (how === 'on') await o.capsAdd(device.tok, dec(k, 16)); else await o.capsDel(device.tok, dec(k, 16), 'blackhole');
+      now64[k] = how;
+    }
+    for (const k of Object.keys(now64)) if (!want.has(k)) { await o.capsDel(device.tok, dec(k, 16)); delete now64[k]; }
+    if (JSON.stringify(now64) === JSON.stringify(caps)) return;
+    await serial(async () => {
+      if (device.home?.hid !== hid) return;
+      device = { ...device, home: { ...device.home, caps: now64 } };
+      await store.put('device', device);
+    });
+  }
+  /** Someone came, was blocked or went: my Central's caps follow. */
+  const capsChanged = () => { if (home) syncCaps().catch((e) => log('caps', e)); };
+
+  /**
+   * Another Central, or none: who is connected with whom was the last one's. Nobody hears of the new one until its owner
+   * and theirs connect the two.
+   */
+  async function forgetCentrals() {
+    const ops = [];
+    const clear = (map, kind) => {
+      for (const [k, x] of map) {
+        if (!x.central && !x.claimed) continue;
+        const { claimed: _c, ...rest } = { ...x, central: null };
+        map.set(k, rest);
+        ops.push({ put: [`${kind}:${k}`, rest] });
+      }
+    };
+    clear(contacts, 'contact');
+    clear(invites, 'invite');
+    clear(pending, 'pend');
+    if (ops.length) await store.batch(ops);
+  }
+
+  /** This device is in no Central any more: its people are told, and what they write comes by mb as before. */
+  async function leftCentral() {
+    if (!device.home) return;
+    const { fwd } = device.home;
+    await serial(async () => {
+      const { home: _left, ...rest } = device;
+      device = rest;
+      await store.put('device', device);
+      await forgetCentrals();
+    });
+    tellAll();
+    if (online) await owner.capsDel(device.tok, fwd);
+  }
+
+  /** Their Central, as their card says it: only if it is the one connected with mine. */
+  function homeOf(c) {
+    const h = c?.central && c.card?.body.card.body.home?.centrals[0];
+    return h && h.hid === c.central ? h : null;
+  }
+
+  /**
+   * Both owners have connected their Centrals (link-client.js `contact.linked`): whoever takes, or has taken, this
+   * invitation of mine is at that one. `name`: what that Central is called.
+   */
+  async function linked({ link, hid, central: name = null }) {
+    need();
+    const ib64 = enc(payloadOf(link).ib);
+    const i = invites.get(ib64);
+    if (i) {
+      const i2 = { ...i, central: hid, centralName: name };
+      invites.set(ib64, i2);
+      await store.put(`invite:${ib64}`, i2);
+      return;
+    }
+    const c = [...contacts.values()].find((x) => x.ib === ib64);
+    if (!c) return;
+    await serial(() => atCentral(c.personId, hid));
+    tell(c.personId);
+  }
+
+  async function atCentral(pid, hid) {
+    const c = contacts.get(pid);
+    if (!c || (c.central ?? null) === hid) return;
+    const c2 = { ...c, central: hid };
+    contacts.set(pid, c2);
+    await store.put(`contact:${pid}`, c2);
+    emit('contacts', { personId: pid });
+  }
+
+  // What each of my people was told last: my Central, if theirs is connected with it, and my name.
+  const asIAm = (c) => `${home && c.central ? device.home.hid : ''}|${me.name}`;
+  const owesCard = (c) => (c.told ?? `|${me.name}`) !== asIAm(c);
+  const cardHome = (c) => ({
+    v: 1,
+    centrals: home && c.central ? [{ hid: device.home.hid, static: device.home.static, kem: device.home.kem }] : [],
+    mb: { host: mb.host, inbox: enc(device.inboxId) },
+  });
+  let telling = Promise.resolve();
+  /**
+   * My card to somebody who does not have it as it is now. The inviter speaks first (`greet`), and the other answers
+   * over that session: two sessions started at once would each lose the other's first message.
+   */
+  function tell(pid, { greet = false } = {}) {
+    telling = telling.then(() => tellNow(pid, greet)).catch((e) => log('tell', e));
+    return telling;
+  }
+  function tellAll() { for (const c of contacts.values()) tell(c.personId); }
+  async function tellNow(pid, greet) {
+    const c = contacts.get(pid);
+    if (!running || !(online || home) || c?.state !== 'ok') return;
+    if (!greet) {
+      if (c.central && device.home && !home) return; // my Central is not connected: when it is back
+      if (!owesCard(c)) return;
+      if (!(await hasSession(c))) return;
+    }
+    if (home) await syncCaps(); // before anybody hears of my Central, it lets them in
+    const told = asIAm(c);
+    const card = await msg.makePersonCard(me.ik, { ikPub: me.ikPub, name: me.name, roster: me.roster, suite: SUITE, home: cardHome(c) });
+    await serial(async () => {
+      const at = contacts.get(pid);
+      if (at?.state !== 'ok') return;
+      const ct = content(at, 'card.update', { card });
+      await store.put('device', device);
+      const failed = await deliver(at, ct);
+      if (failed.length === at.devices.length) return;
+      const cur = contacts.get(pid);
+      if (!cur) return; // removed meanwhile
+      const c2 = { ...cur, told };
+      contacts.set(pid, c2);
+      await store.put(`contact:${pid}`, c2);
+    });
+  }
+  async function hasSession(c) {
+    for (const d of c.devices) if ((await store.get(`session:${c.personId}:${enc(d.deviceId)}`))?.state) return true;
+    return false;
+  }
+
+  /** One my Central took and could not hand over in the end: that message will not arrive. */
+  async function onLost({ id: env }) {
+    const s = await store.get(`out:${env}`);
+    if (!s) return;
+    const ops = [{ del: `out:${env}` }];
+    const m = await store.get(s.key);
+    const devices = contacts.get(s.personId)?.devices ?? [];
+    if (m?.status === 'sent') {
+      const undelivered = [...new Set([...(m.undelivered ?? []), s.deviceId])];
+      ops.push({ put: [s.key, { ...m, undelivered, status: devices.every((d) => undelivered.includes(enc(d.deviceId))) ? 'lost' : 'sent' }] });
+    }
+    await store.batch(ops);
+    emit('message', { personId: s.personId });
+  }
+
+  /** Once a page: the ids of envelopes that can no longer come again, and of messages that can no longer come back. */
+  let swept = false;
+  async function dropOldIds() {
+    if (swept) return;
+    swept = true;
+    const old = [];
+    for (const [pre, ms] of [['env:', SEEN_MS], ['out:', OUT_MS]]) for (const { key, value } of await store.list(pre)) if (value.t < now() - ms) old.push({ del: key });
+    if (old.length) await store.batch(old);
   }
 
   // ---------------------------------------------------------------- invitations (inviter)
@@ -373,6 +693,11 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     if (!i) return;
     try { await owner?.close(i.tokIb); } catch { /* gone already */ }
     await dropInvite(i, 'cancelled');
+  }
+
+  /** The same, by its link: an invitation made for somebody's Central that in the end was not needed. */
+  async function withdraw(link) {
+    await cancelInvite(enc(payloadOf(link).ib));
   }
 
   async function dropInvite(i, why) {
@@ -410,7 +735,8 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
       name: acceptor.name, localName: old?.localName || i.forName || acceptor.name,
       verified: old?.verified ?? false, state: old?.state === 'blocked' ? 'blocked' : matches ? 'ok' : 'pending', askedFor: i.forName,
       capsTo: Object.fromEntries(acceptor.caps.map((x) => [enc(x.deviceId), x.cap])), capFrom,
-      from: 'invite', created: old?.created ?? now(), lastTs: old?.lastTs ?? now(), lastText: old?.lastText ?? '', unread: old?.unread ?? 0,
+      from: 'invite', created: old?.created ?? now(), lastTs: old?.lastTs ?? now(), lastText: old?.lastText ?? '', unread: old?.unread ?? 0, told: null,
+      ib: i.ib64, central: i.central ?? old?.central ?? null,
       chatId: enc(await msg.dmChatId(me.personId, acceptor.personId)),
     };
     // The invitation's keys go at the first valid msg1 (plan §Invitations); the invite inbox closes.
@@ -419,17 +745,22 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     await store.batch([{ put: [`contact:${pid}`, contact] }, { del: `invite:${i.ib64}` }]);
     try { await owner.close(i.tokIb); } catch { /* mb deletes it at exp anyway */ }
     emit('contacts', { personId: pid, joined: true, invite: i.ib64 });
+    capsChanged();
+    tell(pid, { greet: true });
   }
 
   // ---------------------------------------------------------------- invitations (acceptor)
 
-  /** What an invitation says, before accepting: { firstName, name, photo, exp, own, known }. */
-  async function readInvitation(text) {
-    let payload;
-    // the official link, this copy's own link (linkBase), or the bare payload
+  /** An invitation as it is written: the official link, this copy's own link (linkBase), or the bare payload. */
+  function payloadOf(text) {
     let t = String(text ?? '').trim();
     if (t.startsWith(linkBase)) t = t.slice(linkBase.length);
-    try { payload = inv.parseInvitation(t); } catch { throw new PeopleError('invalid', 'not an Elffuss invitation'); }
+    try { return inv.parseInvitation(t); } catch { throw new PeopleError('invalid', 'not an Elffuss invitation'); }
+  }
+
+  /** What an invitation says, before accepting: { firstName, name, photo, exp, own, known }. */
+  async function readInvitation(text) {
+    const payload = payloadOf(text);
     if (inv.isExpired(payload, nowS())) throw new PeopleError('expired', 'the invitation has expired');
     await ensureConn();
     let cardCt;
@@ -439,10 +770,18 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     return { text: String(text).trim(), payload, cardCt, card, personId: pid, name: card.name, photo: card.photo, exp: payload.exp, own: !!me && equalCT(card.personId, me.personId), known: contacts.has(pid) && contacts.get(pid).state !== 'gone' };
   }
 
-  async function acceptInvitation(preview) {
+  /**
+   * `central`: the Central of whoever made it, when it is connected with mine (the 'meet' event's `hid`). That Central
+   * handed the link over, and it could be anybody's: it counts once the signed card of whoever made it names it too, and
+   * only then do they hear of mine. `expected`: who that was to be, when nobody here has looked at the invitation.
+   */
+  async function acceptInvitation(preview, { central = null, expected = '' } = {}) {
     need();
     if (preview.own) throw new PeopleError('own', 'this is your own invitation');
     const { payload, cardCt, card } = preview;
+    // taken already, and waiting for the answer: a second handshake would lose the first one's
+    const waiting = pending.get(enc(payload.ib));
+    if (waiting) return { id: waiting.ib64, name: waiting.name };
     if (inv.isExpired(payload, nowS())) throw new PeopleError('expired', 'the invitation has expired');
     await ensureConn();
     const capFor = randomBytes(16);
@@ -451,7 +790,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     const sealed = await envelope.seal({ suite: payload.suite, inboxId: payload.ib, dkPub: card.iePub, inner: msg1 });
     const ib64 = enc(payload.ib);
     // Kept BEFORE the drop: once the drop spends the cap, only this record can still read msg2.
-    const rec = { ib64, payload, cardCt, card, snap: await freezeHs(hs, device.kw, kem), suite: payload.suite, capFor, created: now(), exp: payload.exp, name: card.name };
+    const rec = { ib64, payload, cardCt, card, snap: await freezeHs(hs, device.kw, kem), suite: payload.suite, capFor, created: now(), exp: payload.exp, name: card.name, central, expected };
     await store.put(`pend:${ib64}`, rec);
     pending.set(ib64, rec);
     try {
@@ -474,19 +813,22 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     const got = await inv.readMsg2({ hs, card: p.card, msg2: dec(frame.m, Math.floor((frame.m.length * 3) / 4), 'msg2') });
     const pid = enc(p.card.personId);
     const old = contacts.get(pid);
+    const matches = !p.expected || inv.nameMatches(p.expected, p.card.name);
     const contact = {
       ...(old ?? {}),
       personId: pid, ikPub: p.card.ikPub, roster: got.roster, devices: got.devices, removed: [],
-      name: p.card.name, localName: old?.localName || p.card.name,
-      verified: old?.verified ?? false, state: old?.state === 'blocked' ? 'blocked' : 'ok',
+      name: p.card.name, localName: old?.localName || (matches ? p.card.name : p.expected),
+      verified: old?.verified ?? false, state: old?.state === 'blocked' ? 'blocked' : matches || old?.state === 'ok' ? 'ok' : 'pending', askedFor: p.expected ?? '',
       capsTo: Object.fromEntries(got.caps.map((x) => [enc(x.deviceId), x.cap])), capFrom: p.capFor,
-      from: 'invite', created: old?.created ?? now(), lastTs: old?.lastTs ?? now(), lastText: old?.lastText ?? '', unread: old?.unread ?? 0,
+      from: 'invite', created: old?.created ?? now(), lastTs: old?.lastTs ?? now(), lastText: old?.lastText ?? '', unread: old?.unread ?? 0, told: null,
+      ib: null, central: old?.central ?? null, claimed: p.central ?? null,
       chatId: enc(await msg.dmChatId(me.personId, p.card.personId)),
     };
     contacts.set(pid, contact);
     pending.delete(p.ib64);
     await store.batch([{ put: [`contact:${pid}`, contact] }, { del: `pend:${p.ib64}` }]);
     emit('contacts', { personId: pid, joined: true });
+    capsChanged();
   }
 
   async function forgetPending(ib64) {
@@ -498,19 +840,49 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     emit('pending');
   }
 
+  // ---------------------------------------------------------------- sessions
+
+  /**
+   * The sessions with one device: the one to write with first, then the earlier ones, only to read with. Two people who
+   * write to each other for the first time at the same moment start one each, and each took the other's in place of its
+   * own: from then on neither could read the other, ever, and nothing said so (2026-12-29). With both kept, whatever
+   * comes finds its session, and the one that opened something is the one to write with.
+   */
+  const sessionsOf = (rec) => {
+    const { prev = [], healed, ...cur } = rec ?? {};
+    return [...(cur.state ? [cur] : []), ...prev];
+  };
+  const withPrev = (cur, others, rec) => ({ ...cur, prev: others.slice(0, KEEP_SESSIONS), ...(rec?.healed ? { healed: rec.healed } : {}) });
+
+  /**
+   * Something came from a device of theirs that no session opens: that end writes with one I do not have (it broke
+   * before the earlier ones were kept, or a store went back). A new one starts with my next message, and one goes now,
+   * my card, so that they stop writing into the void. At most once an hour for a device: anybody who knows their
+   * certificate and my address could leave rubbish here.
+   */
+  async function heal(c, sKey, rec) {
+    if (now() - (rec?.healed ?? 0) < HEAL_MS) return;
+    await store.put(sKey, { prev: sessionsOf(rec).slice(0, KEEP_SESSIONS), healed: now() });
+    log('session', new PeopleError('session', 'nothing opens it; a new one starts'));
+    tell(c.personId, { greet: true });
+  }
+
   // ---------------------------------------------------------------- receiving
 
-  // Deposits already handled in this page, by inbox and seq: one that comes live while the backlog is fetched comes
-  // twice (watch, then fetch), and a second pass would only fail at the ratchet.
+  // Deposits already handled in this page, by home, inbox and seq: one that comes live while the backlog is fetched
+  // comes twice (watch, then fetch), and a second pass would only fail at the ratchet.
   const handled = new Set();
+  // Each home counts on its own.
+  const lastOf = (at) => (at === 'mb' ? device.lastSeq : device.home?.lastSeq) ?? 0;
+  const upTo = (dev, seq, at) => (at === 'mb' ? { ...dev, lastSeq: Math.max(seq, dev.lastSeq ?? 0) } : dev.home ? { ...dev, home: { ...dev.home, lastSeq: Math.max(seq, dev.home.lastSeq ?? 0) } } : dev);
 
-  async function onDeposit(d, { noAck = false } = {}) {
+  async function onDeposit(d, { noAck = false, at = 'mb' } = {}) {
     if (!running) return;
     const ib64 = enc(d.inboxId);
-    const once = `${ib64}:${d.seq}`;
+    const once = `${at}:${ib64}:${d.seq}`;
     if (handled.has(once)) return;
     handled.add(once);
-    const i = invites.get(ib64);
+    const i = at === 'mb' ? invites.get(ib64) : null;
     if (i) {
       try { await onMsg1(i, d.envelope); } catch (e) { log('msg1', e); }
       return;
@@ -518,24 +890,28 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     if (!equalCT(d.inboxId, device.inboxId)) return;
     // Already handled by an earlier page that closed before its ack: the ratchet moved then, in the same batch as
     // `lastSeq`, so a second pass would only fail.
-    if (d.seq <= (device.lastSeq ?? 0)) return;
+    if (d.seq <= lastOf(at)) return;
     let changed = false;
     try {
-      changed = await onEnvelope(d.envelope, d.seq);
+      changed = await onEnvelope(d.envelope, d.seq, at);
     } catch (e) {
       log('envelope', e);
     }
-    if (d.seq > (device.lastSeq ?? 0)) {
-      device = { ...device, lastSeq: d.seq };
+    if (d.seq > lastOf(at)) {
+      device = upTo(device, d.seq, at);
       await store.put('device', device);
     }
-    if (!noAck && running && !owner.conn.closed) {
-      try { await owner.ack(device.tok, d.seq, device.stateCtr); } catch (e) { log('ack', e); }
+    const o = at === 'mb' ? owner : home;
+    if (!noAck && running && o && !o.conn.closed) {
+      try { await o.ack(device.tok, d.seq, device.stateCtr); } catch (e) { log('ack', e); }
     }
     return changed;
   }
 
-  async function onEnvelope(env, seq = 0) {
+  async function onEnvelope(env, seq = 0, at = 'mb') {
+    // With a Central the same envelope may come by both ways (it goes to mb too, to wake the phone): opened once.
+    const envKey = device.home ? `env:${enc((await sha256(env)).slice(0, 16))}` : null;
+    if (envKey && (await store.get(envKey))) return false;
     const { suite, inner } = await envelope.open({ dk: device.dk, dkPub: device.dkPub, inboxId: device.inboxId, envelope: env });
     if (inner[0] === 0x7b) {
       const f = parseCanonical(inner, { maxLength: 64 * 1024 });
@@ -550,32 +926,56 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     if (!c || c.state === 'blocked') return false;
     const from = await ses.verifySender(c.ikPub, parsed, { devices: c.devices, removed: c.removed ?? [] });
     const sKey = `session:${pid}:${enc(from.deviceId)}`;
-    let s = (await store.get(sKey)) ?? null;
+    const rec = (await store.get(sKey)) ?? null;
+    let held = sessionsOf(rec);
     const seenKey = parsed.init ? `seen:${x3dh.initReplayKey(parsed.init)}` : null;
     const seen = new Set();
     if (seenKey && (await store.get(seenKey))) seen.add(x3dh.initReplayKey(parsed.init));
-    const route = ses.routeInbound({ session: s, init: parsed.init, seen });
-    if (route === 'drop') return false;
+    // an `init` names its session; without one, any of them may be it
+    const its = parsed.init ? held.find((x) => ses.routeInbound({ session: x, init: parsed.init }) === 'use') : held[0];
+    const route = ses.routeInbound({ session: its ?? null, init: parsed.init, seen });
+    if (route === 'drop') {
+      await heal(c, sKey, rec);
+      return false;
+    }
     const ops = [];
     let newOpk = null;
     if (route === 'new') {
       const opkId = parsed.init.opk_id;
       const opk = opkId == null ? null : (await store.get(`opk:${opkId}`)) ?? null;
       if (opkId != null && !opk) return false;
-      s = await ses.acceptSession({ me: meFor(), sender: from, init: parsed.init, spkPair: device.spk, opk, kemPriv: await devKem(), kemId: device.kemId, kem });
+      const s = await ses.acceptSession({ me: meFor(), sender: from, init: parsed.init, spkPair: device.spk, opk, kemPriv: await devKem(), kemId: device.kemId, kem });
       ops.push({ put: [seenKey, { t: now() }] });
       if (opkId != null) {
         ops.push({ del: `opk:${opkId}` });
         newOpk = await P256.generate();
       }
+      held = [s, ...held];
     }
-    const r = await ses.receiveMessage({ session: s, sender: from, inner: parsed, now: nowS() });
-    device = { ...device, stateCtr: device.stateCtr + 1, lastSeq: Math.max(seq, device.lastSeq ?? 0) };
-    ops.push({ put: [sKey, r.session] }, { put: ['device', device] });
+    let r = null;
+    let failed = null;
+    for (const s of route === 'new' ? [held[0]] : parsed.init ? [its] : held) {
+      try {
+        r = await ses.receiveMessage({ session: s, sender: from, inner: parsed, now: nowS() });
+        held = held.filter((x) => x !== s);
+        break;
+      } catch (e) {
+        failed ??= e;
+      }
+    }
+    if (!r) {
+      if (route !== 'new') await heal(c, sKey, rec);
+      throw failed;
+    }
+    device = upTo({ ...device, stateCtr: device.stateCtr + 1 }, seq, at);
+    ops.push({ put: [sKey, withPrev(r.session, held, rec)] }, { put: ['device', device] });
+    if (envKey) ops.push({ put: [envKey, { t: now() }] });
     const c2 = { ...c };
     const content = r.content;
     let shown = false;
+    let carded = false;
     let fetchMedia = null;
+    let owe = null;
     if ((content.kind === 'text' || content.kind === 'attach') && content.chat_id === c.chatId) {
       const key = `msg:${pid}:${content.msg_id}`;
       if (!(await store.get(key))) {
@@ -585,7 +985,9 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
         // a disappearing message: gone ttl after it arrives here, on this device as on every other
         if (content.ttl) m.expiresAt = m.ts + content.ttl * 1000;
         if (m.kind === 'attach') fetchMedia = m;
-        ops.push({ put: [key, m] });
+        // kept with the message until it has gone: only this receipt says that this message arrived
+        owe = [`owe:${pid}:${m.fromDevice}:${m.seq}`, { personId: pid, deviceId: m.fromDevice, seq: m.seq }];
+        ops.push({ put: [key, m] }, { put: owe });
         c2.lastTs = m.ts;
         c2.lastText = m.text;
         c2.lastMedia = m.kind === 'attach' ? mediaTag(m.media) : null;
@@ -603,23 +1005,37 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     } else if (content.kind === 'receipt') {
       const upto = content.body.upto?.[enc(device.deviceId)];
       if (Number.isInteger(upto)) {
+        // There are two ways and one may be ahead of the other: a receipt says that very message arrived, and one of
+        // reading, that the ones that had arrived before it are read too. Nothing about one that is still on its way.
         for (const { key, value } of await store.list(`msg:${pid}:`)) {
-          if (!value.mine || value.seq > upto) continue;
-          const next = content.body.read ? 'read' : value.status === 'read' ? 'read' : 'delivered';
+          if (!value.mine || value.seq > upto || (value.seq < upto && !(content.body.read && value.status === 'delivered'))) continue;
+          const next = content.body.read || value.status === 'read' ? 'read' : 'delivered';
           if (next !== value.status) ops.push({ put: [key, { ...value, status: next }] });
         }
       }
+    } else if (content.kind === 'card.update' && content.chat_id === c.chatId) {
+      // their name as they write it now, and where their messages are left (homeOf)
+      try {
+        const card = await msg.checkCardUpdate({ from: c.personId, content }, { held: c.card ?? null });
+        Object.assign(c2, { card: content, name: card.name, localName: c.localName === c.name ? card.name : c.localName });
+        if (c.claimed && content.body.card.body.home?.centrals[0]?.hid === c.claimed) Object.assign(c2, { central: c.claimed, claimed: null });
+        carded = true;
+      } catch (e) {
+        log('card', e); // an older one than the one held, or not theirs: only the ratchet moves
+      }
     }
-    if (shown) ops.push({ put: [`contact:${pid}`, c2] });
+    if (shown || carded) ops.push({ put: [`contact:${pid}`, c2] });
     await store.batch(ops);
-    contacts.set(pid, shown ? c2 : c);
+    contacts.set(pid, shown || carded ? c2 : c);
     if (newOpk) topUpOpk(newOpk).catch((e) => log('opk', e));
     if (fetchMedia) download(fetchMedia).catch((e) => { log('download', e); retryDownloads(); });
     if (shown && content.kind === 'timer') emit('message', { personId: pid, timer: content.body.ttl });
     else if (shown) {
       emit('message', { personId: pid, incoming: true, text: content.kind === 'attach' ? (content.body.once ? '' : content.body.caption ?? '') : content.body.text, media: content.kind === 'attach' ? mediaTag(mediaOf(content.body)) : null });
-      sendReceipt(pid, from.deviceId, content.seq, false).catch((e) => log('receipt', e));
+      payReceipt(...owe).catch((e) => log('receipt', e));
     } else if (content.kind === 'receipt') emit('message', { personId: pid });
+    else if (carded) emit('contacts', { personId: pid });
+    if (owesCard(contacts.get(pid))) tell(pid); // there is a session now: my card, if they do not have it as it is
     return true;
   }
 
@@ -634,29 +1050,65 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
 
   async function sessionFor(c, d) {
     const key = `session:${c.personId}:${enc(d.deviceId)}`;
-    let s = await store.get(key);
-    if (s) return { key, s };
+    const rec = await store.get(key);
+    if (rec?.state) return { key, s: rec };
     const cap = c.capsTo?.[enc(d.deviceId)];
     if (!cap) throw new PeopleError('nocap', 'no way to write to that device');
-    const bundle = await sender.take(d.inboxId, cap, d.deviceId);
+    // from mb, which gives a one-time prekey; from their Central when mb cannot
+    const bundle = await toMb().take(d.inboxId, cap, d.deviceId).catch((e) => {
+      const theirs = home ? homeOf(c) : null;
+      if (!theirs) throw e;
+      return central.take(theirs, d.inboxId, cap, d.deviceId);
+    });
     await x3dh.verifyBundle(c.ikPub, d, bundle);
-    s = await ses.startSession({ me: meFor(), them: d, bundle, kem });
-    return { key, s };
+    const s = await ses.startSession({ me: meFor(), them: d, bundle, kem });
+    return { key, s: withPrev(s, sessionsOf(rec), rec) }; // sendMessage carries what it does not know along
   }
 
-  /** Seal one content to every device of the contact; returns the drops that failed. */
+  /** mb, to leave something there; a rejection when it is out of reach. */
+  const toMb = () => {
+    const no = async () => { throw new PeopleError('down', 'mb is not connected'); };
+    return sender && !sender.conn.closed ? sender : { take: no, drop: no };
+  };
+
+  /**
+   * Seal one content to every device of the contact; returns the drops that failed. When our Centrals are connected it
+   * goes to mine, which hands it to theirs (or to their inbox at mb if theirs is off) even with this page closed.
+   */
   async function deliver(c, content) {
     const failed = [];
     for (const d of c.devices) {
-      if ((c.removed ?? []).includes(enc(d.deviceId))) continue;
+      const dev = enc(d.deviceId);
+      if ((c.removed ?? []).includes(dev)) continue;
+      const theirs = home ? homeOf(c) : null;
+      if (!theirs && !online) { failed.push(dev); continue; } // no way out now: the ratchet does not move for nothing
       try {
         const { key, s } = await sessionFor(c, d);
         const r = await ses.sendMessage({ session: s, myCert: device.cert, them: d, content });
-        await store.put(key, r.session);
-        await sender.drop(d.inboxId, c.capsTo[enc(d.deviceId)], r.envelope, { notify: msg.VISIBLE.includes(content.kind) });
+        const ops = [{ put: [key, r.session] }];
+        const notify = msg.VISIBLE.includes(content.kind);
+        if (theirs && notify) ops.push({ put: [`out:${enc((await sha256(r.envelope)).slice(0, 16))}`, { key: `msg:${c.personId}:${content.msg_id}`, personId: c.personId, deviceId: dev, t: now() }] });
+        await store.batch(ops);
+        const cap = c.capsTo[dev];
+        let kept = false;
+        if (theirs) {
+          const there = c.card ? cardMbInbox({ home: c.card.body.card.body.home }, mb) : null;
+          try {
+            await central.drop(theirs, d.inboxId, cap, r.envelope, { notify, mb: !!there && equalCT(there, d.inboxId) });
+            kept = true;
+          } catch (e) {
+            log('through the Central', e);
+            // the owner has disconnected them: by mb from now on, and they are told
+            if (e.code === 'denied') {
+              await atCentral(c.personId, null);
+              tell(c.personId); // after this one: it takes its turn
+            }
+          }
+        }
+        if (!kept) await toMb().drop(d.inboxId, cap, r.envelope, { notify });
       } catch (e) {
         log('deliver', e);
-        failed.push(enc(d.deviceId));
+        failed.push(dev);
       }
     }
     return failed;
@@ -720,6 +1172,18 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     if (failed) retryDownloads(30_000);
   }
 
+  /**
+   * One of my people whom I may write to. Asked when the person presses, to tell them at once, and again in its turn of
+   * `serial`: what is written over the contact must be the contact as it is then.
+   */
+  function writable(pid) {
+    const c = contacts.get(pid);
+    if (!c) throw new PeopleError('unknown', 'not one of your people');
+    if (c.state === 'blocked') throw new PeopleError('blocked', 'unblock first');
+    if (c.state === 'pending') throw new PeopleError('pending', 'confirm who it is first');
+    return c;
+  }
+
   /** The bytes of an attachment of this chat (sent or received), or null while they are not here. */
   const media = (pid, msgId) => store.getBytes(`media:${pid}:${msgId}`);
 
@@ -730,14 +1194,12 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
    */
   async function sendAttach(pid, file) {
     need();
-    const c = contacts.get(pid);
-    if (!c) throw new PeopleError('unknown', 'not one of your people');
-    if (c.state === 'blocked') throw new PeopleError('blocked', 'unblock first');
-    if (c.state === 'pending') throw new PeopleError('pending', 'confirm who it is first');
+    writable(pid);
     if (!online) throw new PeopleError('down', 'a file goes only while connected');
     if (!(file?.bytes instanceof Uint8Array) || !file.bytes.length) throw new PeopleError('empty', 'nothing to send');
     if (file.bytes.length > msg.MAX_ATTACH) throw new PeopleError('big', 'too big');
     return serial(async () => {
+      const c = writable(pid);
       const sealed = await encryptAttachment(file.bytes);
       const d0 = c.devices.find((d) => !(c.removed ?? []).includes(enc(d.deviceId)));
       // a view-once file is read once by each of the person's devices, then mb forgets it
@@ -771,10 +1233,10 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   /** The chat's disappearing setting: 0 (off), or one of message.js TTLS. Both sides see a line and apply it. */
   async function setTimer(pid, ttl) {
     need();
-    const c = contacts.get(pid);
-    if (!c) throw new PeopleError('unknown', 'not one of your people');
     if (ttl !== 0 && !msg.TTLS.includes(ttl)) throw new PeopleError('schema', 'that length is not offered');
     return serial(async () => {
+      const c = contacts.get(pid);
+      if (!c) throw new PeopleError('unknown', 'not one of your people');
       const ct = content(c, 'timer', { ttl });
       msg.checkContent(ct);
       const key = `msg:${pid}:${ct.msg_id}`;
@@ -783,7 +1245,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
       contacts.set(pid, c2);
       await store.batch([{ put: [key, m] }, { put: ['device', device] }, { put: [`contact:${pid}`, c2] }, { put: [`outbox:${ct.msg_id}`, { key, personId: pid }] }]);
       emit('message', { personId: pid, timer: ttl });
-      if (online) await flush(key);
+      if (online || home) await flush(key);
     });
   }
 
@@ -841,14 +1303,12 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
 
   async function send(pid, text) {
     need();
-    const c = contacts.get(pid);
-    if (!c) throw new PeopleError('unknown', 'not one of your people');
-    if (c.state === 'blocked') throw new PeopleError('blocked', 'unblock first');
-    if (c.state === 'pending') throw new PeopleError('pending', 'confirm who it is first');
+    writable(pid);
     const t = String(text ?? '');
     if (!t.trim()) throw new PeopleError('empty', 'nothing to send');
     if (t.length > msg.MAX_TEXT) throw new PeopleError('long', 'too long');
     return serial(async () => {
+      const c = writable(pid);
       const ct = content(c, 'text', { text: t });
       msg.checkContent(ct);
       const key = `msg:${pid}:${ct.msg_id}`;
@@ -858,7 +1318,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
       contacts.set(pid, c2);
       await store.batch([{ put: [key, m] }, { put: ['device', device] }, { put: [`contact:${pid}`, c2] }, { put: [`outbox:${ct.msg_id}`, { key, personId: pid }] }]);
       emit('message', { personId: pid });
-      if (online) await flush(key);
+      if (online || home) await flush(key);
       return { msgId: ct.msg_id };
     });
   }
@@ -876,20 +1336,30 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     const expiry = sent?.ttl ? { expiresAt: now() + sent.ttl * 1000 } : {};
     await store.batch([{ put: [key, { ...kept, ...expiry, status: 'sent', undelivered: failed }] }, { del: `outbox:${m.msgId}` }]);
     emit('message', { personId: m.personId });
+    tell(m.personId);
   }
 
   async function drainOutbox() {
     for (const { value } of await store.list('outbox:')) await serial(() => flush(value.key)).catch((e) => log('outbox', e));
+    await payReceipts().catch((e) => log('receipt', e));
   }
 
-  async function sendReceipt(pid, deviceId, seq, read) {
-    const c = contacts.get(pid);
-    if (!c || c.state !== 'ok') return;
-    await serial(async () => {
-      const ct = content(c, 'receipt', { upto: { [enc(deviceId)]: seq }, read });
-      await store.put('device', device);
-      await deliver({ ...c, devices: c.devices.filter((d) => equalCT(d.deviceId, deviceId)) }, ct);
-    });
+  /** In its turn of `serial`. Whether it went. */
+  async function sendReceipt(c, dev, seq, read) {
+    const ct = content(c, 'receipt', { upto: { [dev]: seq }, read });
+    await store.put('device', device);
+    return !(await deliver({ ...c, devices: c.devices.filter((d) => enc(d.deviceId) === dev) }, ct)).length;
+  }
+
+  /** «It arrived», owed since that message was kept. */
+  const payReceipt = (key, { personId, deviceId, seq }) => serial(async () => {
+    if (!(await store.get(key))) return;
+    const c = contacts.get(personId);
+    if (c?.state === 'pending') return; // once it is confirmed who they are
+    if (c?.state !== 'ok' || (await sendReceipt(c, deviceId, seq, false))) await store.del(key);
+  });
+  async function payReceipts() {
+    for (const { key, value } of await store.list('owe:')) await payReceipt(key, value);
   }
 
   // ---------------------------------------------------------------- reading and managing
@@ -900,47 +1370,63 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     return all.sort((a, b) => a.ts - b.ts || (a.seq ?? 0) - (b.seq ?? 0));
   }
 
+  const reading = new Set(); // asked again at every paint until it is done
   async function markRead(pid) {
-    const c = contacts.get(pid);
-    if (!c || !c.unread) return;
-    const c2 = { ...c, unread: 0 };
-    contacts.set(pid, c2);
-    await store.put(`contact:${pid}`, c2);
-    emit('contacts', { personId: pid });
-    if (!running || !online) return;
-    const last = (await messages(pid)).filter((m) => !m.mine).at(-1);
-    if (last) {
-      const d = c.devices.find((x) => enc(x.deviceId) === last.fromDevice);
-      if (d) sendReceipt(pid, d.deviceId, last.seq, true).catch((e) => log('read', e));
+    if (!contacts.get(pid)?.unread || reading.has(pid)) return;
+    reading.add(pid);
+    await update(pid, { unread: 0 }).finally(() => reading.delete(pid));
+    if (!running || !(online || home)) return;
+    await payReceipts(); // being read is said of messages that had arrived
+    const last = new Map(); // the latest of each of their devices, whatever way and in whatever order they came
+    for (const m of await messages(pid)) if (!m.mine && m.fromDevice) last.set(m.fromDevice, Math.max(m.seq, last.get(m.fromDevice) ?? 0));
+    for (const [dev, seq] of last) {
+      serial(async () => {
+        const c = contacts.get(pid);
+        if (c?.state === 'ok') await sendReceipt(c, dev, seq, true);
+      }).catch((e) => log('read', e));
     }
   }
 
-  async function update(pid, patch, what = 'contacts') {
+  /** Something the person decided about one of their people. In its turn: a message being taken in would write over it. */
+  const update = (pid, patch) => serial(async () => {
     const c = contacts.get(pid);
     if (!c) throw new PeopleError('unknown', 'not one of your people');
-    const c2 = { ...c, ...patch };
+    const c2 = { ...c, ...(typeof patch === 'function' ? patch(c) : patch) };
     contacts.set(pid, c2);
     await store.put(`contact:${pid}`, c2);
-    emit(what, { personId: pid });
+    emit('contacts', { personId: pid });
     return c2;
-  }
+  });
 
   const rename = (pid, localName) => update(pid, { localName: checkDisplayName(nfcTrim(String(localName ?? '')), MAX_NAME, 'name') });
-  const confirm = (pid) => update(pid, { state: 'ok' });
+  async function confirm(pid) {
+    const c = await update(pid, { state: 'ok' });
+    if (!running) return c;
+    tell(pid, { greet: !!c.ib }); // the inviter speaks first
+    payReceipts().catch((e) => log('receipt', e));
+    return c;
+  }
   const setVerified = (pid, verified) => update(pid, { verified: !!verified });
 
+  const pressed = new Map(); // the last of the two, for each: unblocking waits for mb, and blocking may come meanwhile
   async function block(pid) {
-    const c = contacts.get(pid);
-    if (!c) return;
+    if (!contacts.get(pid)) return;
+    pressed.set(pid, 'block');
+    // here first: whatever comes from now on is not heard, reached mb or not
+    const c = await update(pid, (x) => (x.state === 'blocked' ? {} : { state: 'blocked', before: x.state }));
+    capsChanged();
     if (running) await owner.capsDel(device.tok, c.capFrom, 'blackhole');
-    await update(pid, { state: 'blocked', before: c.state });
   }
 
   async function unblock(pid) {
     const c = contacts.get(pid);
     if (!c || c.state !== 'blocked') return;
+    pressed.set(pid, 'unblock');
     if (running) await owner.capsAdd(device.tok, c.capFrom);
-    await update(pid, { state: c.before === 'pending' ? 'pending' : 'ok' });
+    if (pressed.get(pid) !== 'unblock') return;
+    await update(pid, (x) => (x.state === 'blocked' ? { state: x.before === 'pending' ? 'pending' : 'ok' } : {}));
+    capsChanged();
+    tell(pid);
   }
 
   /** Out of one's people: the cap goes, the sessions and the conversation too. Another invitation to talk again. */
@@ -948,8 +1434,13 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     const c = contacts.get(pid);
     if (!c) return;
     if (running && c.capFrom) { try { await owner.capsDel(device.tok, c.capFrom, 'forget'); } catch { /* — */ } }
+    await serial(() => removeNow(pid));
+    capsChanged();
+    emit('contacts', { personId: pid, removed: true });
+  }
+  async function removeNow(pid) {
     const ops = [{ del: `contact:${pid}` }];
-    for (const pre of [`session:${pid}:`]) for (const { key } of await store.list(pre)) ops.push({ del: key });
+    for (const pre of [`session:${pid}:`, `owe:${pid}:`]) for (const { key } of await store.list(pre)) ops.push({ del: key });
     // the conversation goes for good: each message and its file overwritten, then deleted
     for (const { key, value } of await store.list(`msg:${pid}:`)) {
       if (value.kind === 'attach') await store.shred(`media:${pid}:${value.msgId}`);
@@ -957,7 +1448,6 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     }
     await store.batch(ops);
     contacts.delete(pid);
-    emit('contacts', { personId: pid, removed: true });
   }
 
   /**
@@ -985,15 +1475,26 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     if (!running) throw new PeopleError('elsewhere', 'open in another tab');
   }
 
+  /** The contact invitation of somebody with a Central of their own was taken, or put away: my Central forgets it. */
+  function met(id) {
+    if (!meets.delete(id)) return;
+    central?.met(id);
+    emit('meets');
+  }
+
   /** Stop: sockets closed, timers cleared (tests, and the page going away). */
   async function close() {
     running = false;
     clearTimeout(retryTimer);
+    clearTimeout(homeTimer);
     retryTimer = null;
     clearTimeout(retryTimer2);
     retryTimer2 = null;
     clearInterval(sweeper);
     sweeper = null;
+    offCentral?.();
+    home?.disconnect();
+    home = null;
     // what is being handled finishes and is kept first: another page may open this store right after
     await chain;
     await Promise.all([owner?.disconnect(), sender?.disconnect()]);
@@ -1002,15 +1503,18 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   // defineProperties, not assign: assign would copy each getter's value once instead of the getter
   return Object.defineProperties(ev, Object.getOwnPropertyDescriptors({
     load, refresh, createMe, setMyName, invite, cancelInvite, readInvitation, acceptInvitation, forgetPending,
-    send, sendAttach, media, messages, markRead, setTimer, openedOnce, sweep, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush,
+    send, sendAttach, media, messages, markRead, setTimer, openedOnce, sweep, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush, useCentral, linked, withdraw, met,
     get pushOn() { return !!device?.push; },
     get state() { return state; },
-    get online() { return online; },
+    get online() { return online || !!home; },
+    /** Do the messages with this person go from my Central to theirs, now? */
+    byCentrals: (pid) => !!(home && homeOf(contacts.get(pid))),
     get running() { return running; },
     get me() { return me ? { name: me.name, personId: me64() } : null; },
     get contacts() { return [...contacts.values()].sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0)); },
     contact: (pid) => contacts.get(pid) ?? null,
-    get invites() { return [...invites.values()].filter((i) => i.exp > nowS()).map((i) => ({ id: i.ib64, forName: i.forName, exp: i.exp, link: i.link })); },
+    get invites() { return [...invites.values()].filter((i) => i.exp > nowS()).map((i) => ({ id: i.ib64, forName: i.forName, exp: i.exp, link: i.link, central: i.centralName ?? null })); },
+    get meets() { return [...meets].map(([id, m]) => ({ id, ...m })); },
     get pending() { return [...pending.values()].map((p) => ({ id: p.ib64, name: p.name, exp: p.exp, created: p.created })); },
   }));
 }

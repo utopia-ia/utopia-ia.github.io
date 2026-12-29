@@ -21,12 +21,20 @@
 // apart passes `who: true`; only then may the frame link this computer to the
 // Central open in the same browser. Then 'who' events say who is seated, and the
 // product reloads into that person's stores (contracts/who.md).
+//
+// `contact`: a product with people's messages passes {name(), make({name}), drop(link), linked({link, hid, central})}.
+// Somebody invited to a Central who has one of their own may connect the two instead of entering: the frame asks for
+// their name here and for a contact invitation (https://elffuss.com/i#…), which goes to whoever invited them (spec 001
+// contracts/invite.md). `linked`: both owners said yes, so whoever takes that invitation is at the Central `hid`.
 
 const DEFAULT_FRAME = 'https://link.elffuss.com/frame';
 const WHO_STATES = ['ask', 'in', 'out', 'closed'];
 const WHO_KINDS = ['owner', 'adult', 'child'];
 const WHO_OUT = ['left', 'idle', 'gone', 'changed', 'taken'];
 const HERE_EVERY = 60_000; // who.here at most once a minute (contracts/who.md)
+
+/** The id of a Central (32 bytes, base64url), or null. */
+const hidOf = (v) => (typeof v === 'string' && /^[\w-]{43}$/.test(v) ? v : null);
 
 /** The frame's {t:'who'} message as the product may trust it, or null. Exported for tests. */
 export function whoFrom(m) {
@@ -43,7 +51,7 @@ export function whoFrom(m) {
   return { state: 'in', profile: { id: p.id, kind: p.kind, name: String(p.name ?? '').slice(0, 32), avatar: typeof p.avatar === 'string' ? p.avatar.slice(0, 32) : null }, ...(people ? { people } : {}) };
 }
 
-export function createLink({ installed, lang = 'es', mount = document.body, frame: frameUrl = DEFAULT_FRAME, who: knowsWho = false, kidsApp = false } = {}) {
+export function createLink({ installed, lang = 'es', mount = document.body, frame: frameUrl = DEFAULT_FRAME, who: knowsWho = false, kidsApp = false, contact = null } = {}) {
   const src = new URL(frameUrl, location.href);
   if (src.protocol !== 'https:' && src.hostname !== 'localhost' && src.hostname !== '127.0.0.1') throw new Error('the Link frame must be served over https');
   const LINK = src.origin; // the frame's origin: every message is checked against it, both ways
@@ -95,11 +103,12 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
         const first = status.status === 'loading';
         const was = status.status;
         status = { status: String(m.status), hub: m.hub && typeof m.hub === 'object' ? m.hub : null, tomb: !!m.tomb };
+        peopleCan(m.people === true && status.status === 'online');
         if (status.status !== 'online') okPings = 0;
         if (first) {
           isReady = true;
           ready();
-          send({ t: 'init', installed: !!installed(), lang, ...(knowsWho ? { who: true } : {}), ...(knowsWho && kidsApp ? { kidsApp: true } : {}) });
+          send({ t: 'init', installed: !!installed(), lang, ...(knowsWho ? { who: true } : {}), ...(knowsWho && kidsApp ? { kidsApp: true } : {}), ...(contact ? { contact: true } : {}) });
           if (wantView) send({ t: 'view', view: wantView });
         }
         void was;
@@ -149,6 +158,20 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
       case 'attention':
         box.classList.add('shown');
         return emit({ type: 'attention', why: String(m.why || '') });
+      // This person's messages at their Central (people/transport-central.js): sealed frames, both ways.
+      case 'people.re': {
+        const c = calls.get(m.rid);
+        calls.delete(m.rid);
+        return m.ok === true ? c?.resolve(m) : c?.reject(Object.assign(new Error(String(m.code)), { code: String(m.code) }));
+      }
+      case 'contact':
+        return void contactFor(m);
+      case 'people.ev':
+        return m.b instanceof Uint8Array ? peopleTell({ type: 'ev', b: m.b }) : undefined;
+      case 'people.lost':
+        return peopleTell({ type: 'lost', id: String(m.id), how: m.how === 'expired' ? 'expired' : 'refused' });
+      case 'people.meet':
+        return peopleTell({ type: 'meet', id: String(m.id), link: String(m.link), name: String(m.name).slice(0, 32), central: String(m.central).slice(0, 40), hid: hidOf(m.hid) });
       case 'task.progress':
         return calls.get(m.rid)?.onProgress?.({ step: m.step | 0, steps: m.steps | 0 });
       case 'task.end': {
@@ -168,7 +191,57 @@ export function createLink({ installed, lang = 'es', mount = document.body, fram
   });
   let kids = { on: false, unknown: true };
 
+  /** The frame asks for the person's name in this product, or for a contact invitation of theirs. */
+  async function contactFor(m) {
+    const answer = (x) => send({ t: 'contact.re', rid: m.rid, ...x });
+    try {
+      if (m.op === 'name') return answer({ ok: true, name: String((await contact.name()) ?? '') });
+      if (m.op === 'make') return answer({ ok: true, link: String(await contact.make({ name: String(m.name ?? '').slice(0, 32) })) });
+      if (m.op === 'drop') return await contact.drop(String(m.link ?? '')), answer({ ok: true });
+      if (m.op === 'linked' && hidOf(m.hid)) return await contact.linked?.({ link: String(m.link ?? ''), hid: m.hid, central: String(m.central ?? '').slice(0, 40) }), answer({ ok: true });
+      return answer({ ok: false });
+    } catch {
+      return answer({ ok: false });
+    }
+  }
+
+  // This person's messages at their Central: `can` while it offers them and is connected; the calls of
+  // people/transport-central.js createCentral().
+  const peopleFns = new Set();
+  let peopleOn = false;
+  const peopleTell = (e) => {
+    for (const fn of [...peopleFns]) fn(e);
+  };
+  function peopleCan(on) {
+    if (on === peopleOn) return;
+    peopleOn = on;
+    if (!on) for (const [id, c] of calls) if (c.people) (calls.delete(id), c.reject(Object.assign(new Error('the Central is not connected'), { code: 'hub-gone' })));
+    peopleTell({ type: 'can', can: on });
+  }
+  const peopleCall = (op, x = {}) =>
+    new Promise((resolve, reject) => {
+      const id = rid++;
+      calls.set(id, { people: true, resolve, reject });
+      send({ t: 'people', rid: id, op, ...x });
+    });
+  const people = {
+    get can() {
+      return peopleOn;
+    },
+    on(fn) {
+      peopleFns.add(fn);
+      return () => peopleFns.delete(fn);
+    },
+    home: async () => (await peopleCall('home')).home,
+    own: async (b) => (await peopleCall('own', { b })).b,
+    ask: async (to, b) => (await peopleCall('ask', { to, b })).b,
+    out: async (to, b, { mb = false } = {}) => void (await peopleCall('out', { to, b, mb })),
+    forward: async (inbox, cap) => void (await peopleCall('forward', { inbox, cap })),
+    met: (id) => void peopleCall('met', { id }).catch(() => {}),
+  };
+
   return {
+    people,
     frame,
     box,
     ready: () => readyP,

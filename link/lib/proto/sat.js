@@ -19,13 +19,16 @@ import { LOCAL_QR_PREFIX, NODE_QR_PREFIX, parseQr } from '../core/qr.js';
 import { generateStatic } from '../core/keys.js';
 import * as ratchet from '../core/ratchet.js';
 import { RV_FRAME, encodeReconnectMsg1, openFrame, pairingInitiator, pairingOutputs, reconnectInitiator, reconnectOutputs, sealFrame } from '../core/session.js';
-import { computeBindDigests, computePc, pcKey, verifyBindDigests } from '../core/schedule.js';
+import { computeBindDigests, computePc, hubFingerprint, pcKey, verifyBindDigests } from '../core/schedule.js';
 import { SecureChannel } from './channel.js';
 import { photoShape } from './photo.js';
 import { MAX_PHOTO, MAX_RESULT, NODE_WORDS, PHOTO_STYLES, PHOTO_TASKS, VIDEO_MOVES } from './schemas.js';
 import { checkCompact } from './sdp.js';
 import { verdict } from './near.js';
-import { APP_VER, PING_MISSES, PING_MS, SUITE, cleanName, dec, enc, fingerprintWords, hubNameAllowed, nowS, utcDayOf, wordsVersion } from './common.js';
+import { APP_VER, PING_MISSES, PING_MS, SUITE, cleanName, dec, enc, fingerprintWords, hubNameAllowed, nowS, samePerson, utcDayOf, wordsVersion } from './common.js';
+import { joinByInvite, readInvite } from './join.js';
+import { House } from './house.js';
+import { People } from './people.js';
 
 const verOf = (v) => (typeof v === 'string' ? v.slice(0, 32) : '');
 
@@ -68,6 +71,8 @@ export class Satellite {
       role, onWord: role === 'node' ? (o.onWord ?? null) : null,
       seatStore: o.seatStore ?? memorySeatStore(),
     });
+    s.house = new House(s); // the owner's phone: who is in the Central, and invitations
+    s.people = new People(s); // this person's messages, at their Central
     s.seat = null; // who sits here now, on a local device: {id, kind, name, avatar}
     s.status = 'none';
     s.session = null;
@@ -78,8 +83,14 @@ export class Satellite {
     s.seatAsks = new Map(); // asks to enter the Central's computer (spec local-profiles FR-132): ask id -> {computer, exp}
     s.fails = 0;
     s.okPings = 0;
+    s.turn = 0; // goes up when the Central in use changes: what was under way with the one before stops
     s.rec = (await s.store.get('hub')) ?? null;
+    // A device may be a guest in other people's Centrals and keep its own (contracts/invite.md): `rec` is the one in use,
+    // `others` the rest. A change cut short may leave one in both places: the one in use counts.
+    s.others = ((await s.store.get('others')) ?? []).filter((r) => r.hub_id !== s.rec?.hub_id);
+    if (s.rec?.guest && !s.rec.use_hub && s.own()) await s.swap(s.own().hub_id);
     s.tomb = (await s.store.get('tombstone')) ?? null;
+    s.gone = (await s.store.get('guest-gone')) ?? null; // {name}: a Central where this device was a guest took it out
     await s.syncWords(s.rec?.hub_app_ver); // a frame that moved to (or back from) WORDS_V2_FROM shows the list it shares with its Central
     s.setStatus(s.rec ? 'idle' : 'none');
     return s;
@@ -92,7 +103,9 @@ export class Satellite {
 
   summary() {
     const r = this.rec;
-    return r ? { hub: { name: r.hub_name, words: r.hub_words, use_hub: r.use_hub, far_ok: r.far_ok, models: (r.caps?.llm ?? []).filter((m) => m.loaded).map((m) => m.key), ...mediaFlags(r.caps?.media), device_id: r.device_id, ...(r.local ? { local: true } : {}) } } : { hub: null };
+    const loaded = (r?.caps?.llm ?? []).filter((m) => m.loaded);
+    // `ctx`: how long each loaded model's context is, so the product measures a step before asking for it
+    return r ? { hub: { name: r.hub_name, words: r.hub_words, use_hub: r.use_hub, far_ok: r.far_ok, models: loaded.map((m) => m.key), ctx: Object.fromEntries(loaded.filter((m) => m.remoteCtx > 0).map((m) => [m.key, m.remoteCtx])), ...mediaFlags(r.caps?.media), device_id: r.device_id, ...(r.local ? { local: true } : {}), ...(r.guest ? { guest: true } : {}) } } : { hub: null };
   }
 
   /**
@@ -106,7 +119,9 @@ export class Satellite {
   async syncWords(hubVer) {
     if (!this.rec?.hub_static_pub) return;
     const hv = verOf(hubVer);
+    const { hub_id } = this.rec;
     const hub_words = (await fingerprintWords(this.rec.hub_static_pub, wordsVersion(this.appVer, hv))).join(' · ');
+    if (this.rec?.hub_id !== hub_id) return; // another Central is in use by now
     if (hub_words === this.rec.hub_words && hv === (this.rec.hub_app_ver ?? '')) return;
     this.rec = { ...this.rec, hub_app_ver: hv, hub_words };
     await this.store.put('hub', this.rec);
@@ -157,6 +172,7 @@ export class Satellite {
     // A phone keeps the default prefix and so refuses a node's code and a local one, and a node refuses a phone's.
     const q = parseQr(text, nowS(this.now()), local ? LOCAL_QR_PREFIX : this.role === 'node' ? NODE_QR_PREFIX : undefined);
     if (!q.ok) throw new LinkError(q.code, q.code === 'qr-expired' ? 'El código ha caducado. Pide uno nuevo en la Central.' : 'Código no válido o caducado');
+    await this.refuseOtherCentral(q.hfp, local);
     const psk = await importPsk(q.psk);
     await this.rvOpen();
     const conv = this.rv.conversation(q.sid);
@@ -210,6 +226,13 @@ export class Satellite {
   /** The XXpsk0 pairing on an open mailbox conversation; `q` = {sid, hfp, exp} from the QR or from the code. */
   async pairOn(conv, q, psk, ui) {
     const local = !!ui.local; // the Central's own computer (spec local-profiles): pairLocal() only
+    try {
+      await this.refuseOtherCentral(q.hfp, local);
+    } catch (e) {
+      conv.close();
+      this.setStatus(this.rec ? 'idle' : 'none', { error: e.code });
+      throw e;
+    }
     const dev = await this.ensureStatic();
     // R2 (SECURITY.md §15.9): a QR whose psk carries the tag comes from a Central that pairs in v2, and then this frame
     // pairs ONLY in XXpsk0+hfs: no v1 on silence, which would hand a recording adversary the classical session back.
@@ -246,6 +269,11 @@ export class Satellite {
       const hubPub = hs.remoteStatic();
       const words = await fingerprintWords(hubPub, wordsVersion(this.appVer, hubVer));
       const waits = { hello: deferred(), approved: deferred() };
+      // pair.for (spec 001 FR-073): the Central sends it right before hello.hub, on the same ordered channel, so by
+      // hello.hub it is here or it is not coming (an older Central, or a frame below PAIR_PERSON_FROM, which the Central
+      // pairs into the owner's profile only). One, and only before hello.hub.
+      let person = null;
+      let helloSeen = false;
       const approvedWord = this.role === 'node' ? 'node.approved' : local ? 'local.approved' : 'pair.approved';
       // `proto` comes right after pair.approved, before attach(): keep it for the session handler.
       const early = [];
@@ -256,7 +284,10 @@ export class Satellite {
       const channel = await SecureChannel.create({
         session, dcs: peer.channels, role: 'S', ownRole: local ? 'local' : this.role,
         onMessage: (ch, m) => {
-          if (m.t === 'hello.hub') waits.hello.resolve(m);
+          if (m.t === 'hello.hub') (helloSeen = true), waits.hello.resolve(m);
+          else if (m.t === 'pair.for') {
+            if (!helloSeen && !person && this.role === 'device' && !local) person = m;
+          }
           else if (m.t === approvedWord || m.t === 'pair.denied') waits.approved.resolve(m);
           else if (this.session?.channel === channel) this.sessionHandler(ch, m);
           else if (m.t === 'ping') channel.send('ctl', { t: 'pong', n: m.n }).catch(() => {});
@@ -268,7 +299,13 @@ export class Satellite {
           if (this.session?.channel === channel) this.sessionClose(code);
         },
       });
-      const hello = await withTimeout(waits.hello.promise, 15_000);
+      // A refusal can come before hello.hub (a device the Central already knows in another person, a frame too old for
+      // the person chosen): it ends the pairing at once with its own words, not with a timeout 15 s later.
+      const refused = waits.approved.promise.then((m) => {
+        throw new LinkError(m.t === 'pair.denied' ? m.code || 'denied' : 'protocol', m.t === 'pair.denied' ? deniedText(m.code) : 'La Central no responde.');
+      });
+      refused.catch(() => {});
+      const hello = await Promise.race([withTimeout(waits.hello.promise, 15_000), refused]);
       const certs = await peer.certs();
       if (!(await verifyBindDigests(out.kBind, out.hh, certs.own, certs.remote, b64urlDecode(hello.bind, 32)))) {
         channel.shut('bind');
@@ -282,7 +319,10 @@ export class Satellite {
       // device shows them while it waits; the Central computes them from our static key with the same list (hub.js).
       const deviceByCode = !!ui.byCode && this.role !== 'node' && !local;
       const ownWords = deviceByCode ? await fingerprintWords(dev.publicKey, wordsVersion(this.appVer, hubVer)) : null;
-      if (!local) ui.onSas?.({ sas: out.sas, hubName, hubWords: words, byCode: !!ui.byCode, ...(deviceByCode ? { ownWords } : {}) });
+      // Every pairing names its person (spec 001 FR-073): shown before the holder's consent. It only informs the
+      // screen; pair.approved decides, and must name the same person (below).
+      const personShown = person ? { kind: person.kind, name: cleanName(person.name, ''), by: cleanName(person.by, '') } : null;
+      if (!local) ui.onSas?.({ sas: out.sas, hubName, hubWords: words, byCode: !!ui.byCode, person: personShown, ...(deviceByCode ? { ownWords } : {}) });
       // Confirmed here by itself: the local channel's code (spec local-profiles), and a node by typed code (FR-054),
       // whose person already typed the Central's code; the Central still asks its owner for this node's 6 digits and the
       // passkey (owner, 2026-12-19). A device by code says «Vincular» itself (FR-054d), and the Central allows it by its words.
@@ -319,25 +359,14 @@ export class Satellite {
         const notAllowed = deviceByCode && ap.code !== 'cancelled';
         throw new LinkError(notAllowed ? 'not-allowed' : ap.code, notAllowed ? 'La Central no lo ha permitido.' : deniedText(ap.code));
       }
-      const now = this.now();
-      const hubId = b64url(await sha256(hubPub));
-      // Pairing again with the same Central never takes this device back to v1 (review of dd10b0b): keep the lock
-      // and the v2 ids, which the Central keeps listening on (hub.js approve()). Until `proto` arrives, a locked
-      // record without v2 ids knocks nowhere rather than in v1.
-      const prev = this.rec?.hub_id === hubId && this.rec?.device_id === ap.device_id ? this.rec : null;
-      this.rec = {
-        hub_static_pub: hubPub, hub_id: hubId, hub_name: cleanName(ap.hub_name, hubName), hub_words: words.join(' · '), hub_app_ver: hubVer,
-        device_id: ap.device_id, gen: 0, psk: out.psk0, rv_ids: ap.rv_ids, from_day: ap.from_day, expires_at: ap.expires_at,
-        paired_at: now, home_net: null, use_hub: !!local, far_ok: !local, tools_auto: false,
-        // a node has no profile and no caps: it works for the Central and asks it for nothing; a local device has no
-        // profile either (whoever sits decides) and hears the caps once someone sits
-        ...(this.role === 'node' ? { profile: null, caps: null, role: 'node' } : local ? { profile: null, caps: null, local: true } : { profile: ap.profile, caps: ap.caps }),
-        ...((prev?.min_ver ?? 1) >= 2 ? { min_ver: prev.min_ver } : {}),
-        ...(prev?.v2 ? { v2: prev.v2 } : {}),
-      };
-      await this.store.put('hub', this.rec);
-      await this.store.delete('tombstone');
-      this.tomb = null;
+      // The person the holder consented to is the one this device enters as (FR-073): pair.for's, or the owner's when
+      // the Central named nobody. Anything else is refused here, before a record is kept: a child's phone must never
+      // enter as the owner, nor a phone shown «como Ana» as anyone else.
+      if (this.role === 'device' && !local && !samePerson(ap.profile, person)) {
+        channel.shut('person');
+        throw new LinkError('person-mismatch', 'La Central ha intentado vincular este aparato a otra persona. Se ha cancelado: vuelve a probar desde la Central.');
+      }
+      await this.keepHub({ hubPub, hubName, hubVer, words, ap, psk0: out.psk0, local });
       this.attach(channel, peer, null);
       for (const [ch, m] of early.splice(0)) this.sessionHandler(ch, m);
       return this.rec;
@@ -352,11 +381,129 @@ export class Satellite {
     }
   }
 
-  /** «Usar esta Central» after comparing the fingerprint (§5.8). Starts false. */
+  /**
+   * What this device keeps of its Central once the Central said yes: after a pairing (pairOn) and after an invitation
+   * (proto/join.js). `ap`: the approval word. `guest`: the key this device shows there, when it has a Central already and
+   * enters this one as a guest: kept beside it, and the one in use stays in use.
+   */
+  async keepHub({ hubPub, hubName, hubVer, words, ap, psk0, local = false, guest = null }) {
+    const now = this.now();
+    const hubId = b64url(await sha256(hubPub));
+    // Pairing again with the same Central never takes this device back to v1 (review of dd10b0b): keep the lock
+    // and the v2 ids, which the Central keeps listening on (hub.js approve()). Until `proto` arrives, a locked
+    // record without v2 ids knocks nowhere rather than in v1.
+    const prev = this.rec?.hub_id === hubId && this.rec?.device_id === ap.device_id ? this.rec : null;
+    const rec = {
+      hub_static_pub: hubPub, hub_id: hubId, hub_name: cleanName(ap.hub_name, hubName), hub_words: words.join(' · '), hub_app_ver: hubVer,
+      device_id: ap.device_id, gen: 0, psk: psk0, rv_ids: ap.rv_ids, from_day: ap.from_day, expires_at: ap.expires_at,
+      paired_at: now, home_net: null, use_hub: !!local, far_ok: !local, tools_auto: false,
+      // a node has no profile and no caps: it works for the Central and asks it for nothing; a local device has no
+      // profile either (whoever sits decides) and hears the caps once someone sits
+      ...(this.role === 'node' ? { profile: null, caps: null, role: 'node' } : local ? { profile: null, caps: null, local: true } : { profile: ap.profile, caps: ap.caps }),
+      ...((prev?.min_ver ?? 1) >= 2 ? { min_ver: prev.min_ver } : {}),
+      ...(prev?.v2 ? { v2: prev.v2 } : {}),
+      ...(guest ? { guest: true, dev: guest } : {}),
+    };
+    if (this.others.some((r) => r.hub_id === hubId) || guest) {
+      this.others = [...this.others.filter((r) => r.hub_id !== hubId), ...(guest ? [rec] : [])];
+      await this.store.put('others', this.others);
+    }
+    if (guest) return rec;
+    this.rec = rec;
+    await this.store.put('hub', this.rec);
+    await this.store.delete('tombstone');
+    this.tomb = null;
+    return this.rec;
+  }
+
+  // ------------------------------------------------------------------ its own Central, and others where it is a guest
+
+  /** This device's own Central when it is not the one in use. */
+  own() {
+    return this.others.find((r) => !r.guest) ?? null;
+  }
+
+  /** Every Central this device is in, the one in use first. */
+  centrals() {
+    return [...(this.rec ? [this.rec] : []), ...this.others].map((r) => ({ id: r.hub_id, name: r.hub_name, words: r.hub_words, guest: !!r.guest, used: r === this.rec }));
+  }
+
+  /** «Usar esta»: the person's choice, never made by itself. The other one stays as it was. */
+  async use(hubId) {
+    if (this.rec?.hub_id !== hubId) await this.swap(hubId);
+    await this.setUseHub(true);
+  }
+
+  /** The Central in use is `hubId` from now on. Written so that a page closed halfway loses neither. */
+  async swap(hubId) {
+    const next = this.others.find((r) => r.hub_id === hubId);
+    if (!next) throw new LinkError('not-found', 'Esa Central ya no está en este aparato.');
+    this.leaveSession('switch');
+    this.others = [...this.others.filter((r) => r !== next), ...(this.rec ? [this.rec] : [])];
+    this.rec = next;
+    await this.store.put('others', [...this.others, next]);
+    await this.store.put('hub', this.rec);
+    await this.store.put('others', this.others);
+    this.setStatus('idle');
+  }
+
+  /** Nothing of the Central in use goes on: neither its session nor a connection half made. */
+  leaveSession(why) {
+    this.turn += 1;
+    this.connecting = null;
+    this.fails = 0;
+    this.session?.channel.shut(why);
+  }
+
+  /** Something that a guest record was still to hear (proto/join.js). */
+  async patchOther(hubId, x) {
+    this.others = this.others.map((r) => (r.hub_id === hubId ? { ...r, ...x } : r));
+    await this.store.put('others', this.others);
+  }
+
+  /** «Olvidar» one that is not in use. */
+  async forget(hubId) {
+    if (this.rec?.hub_id === hubId) return this.wipe('forget');
+    this.others = this.others.filter((r) => r.hub_id !== hubId);
+    await this.store.put('others', this.others);
+  }
+
+  /** «“Casa de Ana” ya no te tiene como invitado» was read. */
+  async goneSeen() {
+    this.gone = null;
+    await this.store.delete('guest-gone');
+  }
+
+  /** What an invitation says before anything is sent, and entering with it (proto/join.js). */
+  async readInvite(text, o) {
+    const { exp, q, other } = await readInvite(this, text, o);
+    q.psk.fill(0); // only looked at: joinInvite reads it again
+    return { exp, other };
+  }
+
+  joinInvite(text, ui) {
+    return joinByInvite(this, text, ui);
+  }
+
+  /**
+   * A device that already has a Central never pairs with another one in passing (spec 001 FR-073, invitations I-03):
+   * leaving is its own step, «Olvidar esta Central». Pairing again with the same Central stays as it was (a record the
+   * Central lost). Checked with the QR's or the code's hub fingerprint before any handshake frame. A node and the
+   * Central's own computer keep their own rules.
+   */
+  async refuseOtherCentral(hfp, local) {
+    if (this.role !== 'device' || local || !this.rec?.hub_static_pub || this.rec.local) return;
+    const mine = await hubFingerprint(this.rec.hub_static_pub);
+    if (hfp && b64url(mine) === b64url(hfp)) return;
+    throw new LinkError('has-central', `Este aparato ya está en la Central "${this.rec.hub_name}". Para vincularlo con otra, primero pulsa «Olvidar esta Central».`);
+  }
+
+  /** «Usar esta Central» after comparing the fingerprint (§5.8). Starts false. Where this device is a guest, no means its own again. */
   async setUseHub(on) {
     if (!this.rec) return;
     this.rec.use_hub = !!on;
     await this.store.put('hub', this.rec);
+    if (!on && this.rec.guest && this.own()) return this.swap(this.own().hub_id);
     this.setStatus(this.status);
   }
 
@@ -387,8 +534,8 @@ export class Satellite {
   /** Knock today's id. Resolves when a session is committed; rejects with a code otherwise. */
   connect() {
     if (this.connecting) return this.connecting;
-    this.connecting = this.doConnect().finally(() => (this.connecting = null));
-    return this.connecting;
+    const run = this.doConnect().finally(() => this.connecting === run && (this.connecting = null));
+    return (this.connecting = run);
   }
 
   async doConnect() {
@@ -402,7 +549,13 @@ export class Satellite {
       throw new LinkError('ids-expired', `Hace mucho que no conectas con "${this.rec.hub_name}": vuelve a escanear su código.`);
     }
     const rec = this.rec;
-    const dev = await this.ensureStatic();
+    const { turn } = this;
+    // the person chose another Central meanwhile: nothing of this one is written on the other's record
+    const still = () => {
+      if (this.turn !== turn) throw new LinkError('switched', 'another Central is in use');
+    };
+    const dev = rec.dev ?? (await this.ensureStatic());
+    still();
     this.setStatus('connecting');
     let peer = null;
     let conv = null;
@@ -418,6 +571,7 @@ export class Satellite {
       conv = this.rv.conversation(rvId);
       conv.send(await hs.writeMessage(encodeReconnectMsg1({ app_ver: this.appVer, gen: rec.gen, path, pc, ts: nowS(this.now()) }), { padTo: RV_FRAME }));
       const f2 = await conv.next(8000);
+      still();
       let p2;
       try {
         p2 = dec(await hs.readMessage(f2, { padTo: RV_FRAME }));
@@ -443,12 +597,15 @@ export class Satellite {
       await peer.opened(12_000);
       const waits = { hello: deferred() };
       let early = [];
-      const channel = await SecureChannel.create({
+      // By this very channel: with another Central in use meanwhile, neither its words nor its end are that one's.
+      let channel = null;
+      const live = () => !!channel && this.session?.channel === channel;
+      channel = await SecureChannel.create({
         session, dcs: peer.channels, role: 'S', ownRole: this.chanRole,
-        onMessage: (ch, m) => (m.t === 'hello.hub' ? waits.hello.resolve(m) : this.sessionHandler ? this.sessionHandler(ch, m) : early.push([ch, m])),
+        onMessage: (ch, m) => (m.t === 'hello.hub' ? waits.hello.resolve(m) : live() ? this.sessionHandler(ch, m) : early.push([ch, m])),
         onClose: (code) => {
           waits.hello.reject(new LinkError('hub-gone', 'closed'));
-          this.sessionClose?.(code);
+          if (live()) this.sessionClose(code);
         },
       });
       const hello = await withTimeout(waits.hello.promise, 10_000);
@@ -457,7 +614,9 @@ export class Satellite {
         channel.shut('bind');
         throw new LinkError('bind-mismatch', 'posible intermediario');
       }
+      still();
       await this.syncWords(hello.app_ver);
+      still();
       if (version > (this.rec.min_ver ?? 1)) {
         // Key confirmation passed on a v2 session: from now on this hub only ever gets v2 from us (§15.4).
         this.rec = { ...this.rec, min_ver: version };
@@ -465,6 +624,7 @@ export class Satellite {
       }
       const sel = await peer.selected();
       await channel.send('ctl', { t: 'hello', bind: b64url(await computeBindDigests(out.kBind, out.hh, certs.own, certs.remote)), near: verdict(sel), app_ver: this.appVer, installed: !!this.device.installed, rtt: Math.round((sel?.rtt ?? 0) * 1000) });
+      still();
       this.attach(channel, peer, out.x);
       for (const [ch, m] of early) this.sessionHandler(ch, m);
       early = [];
@@ -473,7 +633,7 @@ export class Satellite {
       hs?.fail(); // e.g. no msg2 within 8 s: the ML-KEM seed and dk go now, not at GC (§15.1)
       conv?.close();
       peer?.close();
-      if (!this.session) this.setStatus(this.status === 'suspended' ? 'suspended' : e.code === 'ids-expired' ? 'ids-expired' : e.code === 'link-fail' ? 'link-fail' : 'away', { error: e.code });
+      if (!this.session && this.turn === turn) this.setStatus(this.status === 'suspended' ? 'suspended' : e.code === 'ids-expired' ? 'ids-expired' : e.code === 'link-fail' ? 'link-fail' : 'away', { error: e.code });
       throw e instanceof LinkError ? e : new LinkError(e?.code === 'away' || e?.code === 'timeout' || e?.code === 'rv-down' ? 'away' : 'hub-gone', e?.message ?? String(e));
     }
   }
@@ -536,6 +696,7 @@ export class Satellite {
           // Persist the new generation BEFORE acknowledging (§6.4 step 2).
           if (!sess.x) return sess.channel.shut('protocol');
           const { rec, ack } = await ratchet.satApplyCommit({ gen: this.rec.gen, psk: this.rec.psk }, m.gen, sess.x);
+          if (this.session !== sess) return; // not acknowledged: the Central still takes the keys of before
           sess.x.fill(0);
           sess.x = null;
           this.rec = { ...this.rec, gen: rec.gen, psk: rec.psk };
@@ -566,6 +727,8 @@ export class Satellite {
           this.setStatus('suspended');
           return sess.channel.shut('suspended');
         case 'profile.offer':
+          // where this device is a guest it is never a child's (childHere): that Central hears no, and nobody is asked
+          if (this.rec?.guest && m.profile.kind === 'child') return sess.channel.send('ctl', { t: 'profile.answer', offer: m.offer, ok: false });
           // §21.2: the frame shows whose this device would be; only the holder's tap answers (answerOffer).
           this.offers.set(m.offer, m.profile);
           return this.onEvent({ type: 'profile-offer', offer: m.offer, profile: { name: m.profile.name, kind: m.profile.kind } });
@@ -601,6 +764,7 @@ export class Satellite {
     if (ch === 'rpc') {
       // work.* carry `wid`, not a call of ours: the node handles them
       if (this.onWord && NODE_WORDS.rpc.includes(m.t)) return this.onWord(ch, m);
+      if (this.role === 'device' && (this.house.heard(m) || this.people.heard(m))) return;
       const call = m.cid ? this.pending.get(m.cid) : this.jobs.get(m.job ?? m.tid);
       if (!call) return;
       switch (m.t) {
@@ -697,11 +861,24 @@ export class Satellite {
   }
 
   /**
+   * Whether this device was made a child's by somebody holding it: paired or invited as a child's, a «Sí» to the offer of
+   * a child's profile here, or a child seated at the shared computer. A Central's rules for children are asked for and
+   * taken only then (the frame): one where this device is a guest, or an adult's, says nothing about it, or its owner
+   * could lock somebody else's phone with an exit code of theirs (review of 2026-12-28).
+   */
+  childHere() {
+    if (this.rec?.local) return this.seat?.kind === 'child';
+    if (!this.rec || this.rec.guest) return false;
+    return this.rec.child ?? this.rec.profile?.kind === 'child';
+  }
+
+  /**
    * Child devices (§27.2): the signed policy and the Central's policy_pub, for core/policy-verify.js, and what the
    * kids screens show (child: {name, avatar, age_band}, family: [{label, avatar}]), which are not rules.
    */
   async kidsPolicy() {
-    const r = await this.rpcCall({ t: 'policy.get' });
+    // answered at once by a Central that has this session; never a wait without end
+    const r = await withTimeout(this.rpcCall({ t: 'policy.get' }), 15_000);
     return { policy: r.policy, sig: r.sig, pub: r.pub, child: r.child, family: r.family };
   }
 
@@ -735,9 +912,15 @@ export class Satellite {
   /** The holder's answer to a profile offer (§21.2). Only offers this session received; each answered once. */
   async answerOffer(offer, ok) {
     const sess = this.session;
-    if (!this.offers.has(offer)) throw new LinkError('not-found', 'Esa propuesta ya no está.');
+    const whose = this.offers.get(offer);
+    if (!whose) throw new LinkError('not-found', 'Esa propuesta ya no está.');
     this.offers.delete(offer);
     if (!sess) throw new LinkError('hub-gone', 'Tu Central no está conectada.');
+    if (ok) {
+      // written before the answer goes: the rules may arrive as soon as the Central hears it
+      this.rec = { ...this.rec, child: whose.kind === 'child' };
+      await this.store.put('hub', this.rec);
+    }
     await sess.channel.send('ctl', { t: 'profile.answer', offer, ok: !!ok });
   }
 
@@ -855,14 +1038,27 @@ export class Satellite {
 
   /** Phone «Desvincular» (§6.8): tell the hub if reachable (F1: no message), always wipe. */
   async wipe(why = 'forget') {
-    this.session?.channel.shut('forget');
-    this.rec = null;
-    await this.store.delete('hub');
-    if (why === 'revoked') {
+    this.leaveSession('forget');
+    const was = this.rec;
+    const own = was?.guest ? this.own() : null;
+    if (own) {
+      // a guest no more: its own Central is the one in use again. Never the reverse: without its own, the person chooses
+      this.others = this.others.filter((r) => r !== own);
+      this.rec = own;
+      await this.store.put('hub', this.rec);
+      await this.store.put('others', this.others);
+    } else {
+      this.rec = null;
+      await this.store.delete('hub');
+    }
+    if (why === 'revoked' && own) {
+      this.gone = { name: was.hub_name };
+      await this.store.put('guest-gone', this.gone);
+    } else if (why === 'revoked') {
       this.tomb = { at: this.now(), why };
       await this.store.put('tombstone', this.tomb);
     }
-    this.setStatus('none', { why });
+    this.setStatus(own ? 'idle' : 'none', { why });
   }
 
   close() {
@@ -910,6 +1106,14 @@ export function pngShape(b) {
 function deniedText(code) {
   return (
     {
+      // spec 001 FR-073: this frame is older than what the Central needs to pair this person
+      update: 'Esta Central necesita una versión más nueva de Elffuss en este aparato. Cierra Elffuss del todo, vuelve a abrirlo y prueba otra vez.',
+      // spec 001 FR-073: the person chosen at the Central is gone or changed since the window opened
+      'no-person': 'La persona elegida en la Central ya no está. Vuelve a empezar desde la Central.',
+      // a child's profile, from an app that is not for children (Claw, Code)
+      'kids-app': 'Esta app no es para niños. Vincula el aparato desde Elffuss.',
+      // a device the Central already has, in another person
+      'known-device': 'Este aparato ya está en esta Central.',
       'sas-mismatch': 'El código no coincide. Pide uno nuevo en la Central.',
       // Only a Central page opened before the any-network release still sends it.
       'not-near': 'Tu Central lleva una versión antigua que solo vincula en la misma wifi. Recarga la Central en el ordenador y vuelve a probar.',

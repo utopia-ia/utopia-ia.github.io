@@ -4,7 +4,7 @@
 // in one sheet with two tabs, opened from the menu, the phone's Apps sheet and the card of what was just made.
 //
 //   Galería           the photos, videos and audio: the person's own (attached, uploaded) and what Elffuss made, newest
-//                     first, by day; a filter by kind when there is more than one (Kiko, 19-dic: «he subido fotos que
+//                     first, by day; a filter by kind when there is more than one (the owner, 19-dic: «he subido fotos que
 //                     salen en documentos pero no en galería»: a gallery is where one's photos are, as a phone's Photos)
 //   Documentos        the documents: attached, uploaded here, or written by Elffuss; voice notes are messages, not files
 //
@@ -398,7 +398,7 @@ export function createLibrary(hooks) {
     meta.textContent = [rec.kind === 'doc' ? when(rec.created) : '', origin, size, rec.size ? sizeOf(rec.size, hooks.lang()) : ''].filter(Boolean).join(' · ');
     const chatLine = el('p', 'lib-chat');
     if (rec.chat) hooks.chatTitle(rec.chat).then((t) => { if (t) chatLine.textContent = w.inChat(t); }).catch(() => {});
-    // What it shows, in sight but folded (Kiko: «no veo la descripción, pero no debería salir entera tampoco»): what it
+    // What it shows, in sight but folded (the owner: «no veo la descripción, pero no debería salir entera tampoco»): what it
     // was made from, or what was read in a photo once it was looked at; two lines, and «Ver descripción» for the rest.
     const said = rec.source === 'made' ? rec.meta?.prompt
       : rec.described ? [rec.described.caption, rec.described.text && `«${rec.described.text}»`].filter(Boolean).join(' ') : '';

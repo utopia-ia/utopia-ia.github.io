@@ -2,7 +2,7 @@
 // Copyright (c) 2026 UtopiaIA
 // A turn that searched the web ends in an answer, not in a list of links.
 //
-// Kiko, on elffuss.com with his Central (28-dic-2026), asking for the weather in Málaga: «busca dos veces y solo
+// The owner, on elffuss.com with his Central (28-dic-2026), asking for the weather: «busca dos veces y solo
 // devuelve los resultados de búsqueda, sin haberlos analizado». Two causes, both here:
 //   · when the results did not fit with the whole system prompt, when the model asked again for what it already had, or
 //     when it ran out of steps, the chat closed the turn with one sentence and the links. Now that step is written by

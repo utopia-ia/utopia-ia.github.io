@@ -2,18 +2,17 @@
   "schema": "elffuss-home/link-pin@1",
   "note": "Written by link-sync.mjs. Every file is a byte copy of elffuss-link at that commit (git show), and frame/ is what its deploy/product-frame.mjs builds at that commit, served at /link/; node link-sync.mjs --check verifies them.",
   "repo": "elffuss-link",
-  "commit": "ee93f62fab7c6237438ad77d4e74de11fc6c1b7d",
-  "people_commit": "02df001a7c3b3ad3bf5b608dc7c1b3230a6ed306",
+  "commit": "7609e8489d6c2682be875e85423a01c31986ff4b",
   "files": [
     {
       "from": "client/link-client.js",
       "to": "link-client.js",
-      "sha256": "3291fec1540d8c198a8d15cc242b910a7172aa5f40b1cdf514542cbee458d1fb"
+      "sha256": "54f902f9782a0162abb37689c3c7b30e48b57fc2197ebe28c386b1b9084ba550"
     },
     {
       "from": "client/provider-remote.js",
       "to": "provider-remote.js",
-      "sha256": "68bd5571785ac34f9fae67d4227ac369eea4f65bb4da7a5f7f58f8de2b76675d"
+      "sha256": "3dd0a711e995af473e2053a04723427a7fcbc4dbd4f20c30c5f8b288881585e2"
     },
     {
       "from": "client/where.js",
@@ -108,7 +107,7 @@
     {
       "from": "people/message.js",
       "to": "people/message.js",
-      "sha256": "8cda8e6247f43e8589d45a92849a004c463d53c0aa2463088a36e33e265c5fdd"
+      "sha256": "73b70f97931a67cc9bb96b2f55eb3748d583e7597aaeccb3afe7548e5e915cb6"
     },
     {
       "from": "people/ratchet-dr.js",
@@ -124,6 +123,11 @@
       "from": "people/sig.js",
       "to": "people/sig.js",
       "sha256": "30dab1bdd29b55fd5ae0b4b086d2b679b9bec47bfbe40b04824e92e2ae313435"
+    },
+    {
+      "from": "people/transport-central.js",
+      "to": "people/transport-central.js",
+      "sha256": "4eb512e46057e949ae0638835f653afda21835ffc3edebc1b0e0a7fea9ffabfc"
     },
     {
       "from": "people/transport-mb.js",
@@ -168,7 +172,7 @@
     {
       "from": "core/schedule.js",
       "to": "core/schedule.js",
-      "sha256": "152f3f2122d25cf4d765a253734db645f1d32bebb034a28551f82ba5233e49bc"
+      "sha256": "ccd922fba265bbc334223dd51c18686c28a3c60fd9cb4c4cce31392011e7fde4"
     },
     {
       "from": "core/seal.js",
@@ -237,23 +241,35 @@
     "files": [
       {
         "to": "LINK-FRAME.json",
-        "sha256": "87ba1ae8ba7a2aee1052e6039d8b317e3e339489edee339c40bfe3aa738d3524"
+        "sha256": "830ee70e2783b0a06611f4c2752e2a7bd43180e9a851433adff82ff0039040e0"
       },
       {
         "to": "frame.css",
-        "sha256": "61425aab2a4c2b1873e48e99cb4bf5a9ce58b4b43a714fc4a94fbb6698110493"
+        "sha256": "b48ddade9f91aab9d7b9eb067c9c7f7717811a1631cb6f8da72dc050e56d9a2b"
       },
       {
         "to": "frame.html",
-        "sha256": "2f050003f8b5ec83db4503231bfc1c8e7e84899f102863a1ba857772d4ee3d93"
+        "sha256": "a7db250f1637b6272adae8defde127943e67a29533e4419e482c0eee683206c0"
       },
       {
         "to": "frame.js",
-        "sha256": "ae084b250bb60e89ada821332129eb411a5244c893b7405074f6781b914908b7"
+        "sha256": "ee6967ff74b6740bd91cf5f88b6f825c71136b98791049e0cc8dfdb2456394a7"
+      },
+      {
+        "to": "i.html",
+        "sha256": "1d4da42a3b3453d263016c63648b6f116f274c2a56634f8d58204ef9db5ab719"
+      },
+      {
+        "to": "i.js",
+        "sha256": "5e19d427deade829ec806f86665d54cac8db7468c509b7b34f665ecd5874fac3"
+      },
+      {
+        "to": "join.js",
+        "sha256": "f189b423d876f5be8289d6e3277636724aafe85c18bd6a3369d14aa71df3b2fc"
       },
       {
         "to": "lib/core/assertion.js",
-        "sha256": "53c6aad5e4496c8140e39047c22bc95606858077e3f68ad06f0084d6a3cffe24"
+        "sha256": "078f6cfb2fb00e636391d090f89f7b2ce3c791e5797756a9c1cdf39d9d772b70"
       },
       {
         "to": "lib/core/bytes.js",
@@ -280,8 +296,12 @@
         "sha256": "35b928792efee7568745021f6d3f9a7b5ad92ed6af8e7c7c68714616c6aa0b3e"
       },
       {
+        "to": "lib/core/invite.js",
+        "sha256": "cef09308140aebb86ceb7cf14770ab9d399d7bd667a9da365ccbf4eacbb411b3"
+      },
+      {
         "to": "lib/core/keys.js",
-        "sha256": "e96d4b2d365e52b7ed63610ee95e0ab360a896710bc27648ca8c0f07a4e4d91b"
+        "sha256": "e9835fc1871d44e3081514102cb09bcc5cd49362944ef6545145aa1d5f6bdbe7"
       },
       {
         "to": "lib/core/kids-clock.js",
@@ -333,15 +353,15 @@
       },
       {
         "to": "lib/core/person-store.js",
-        "sha256": "f4342518a0143b3a51ae94a477cae7f75c6d1cd01fcb893bccd8c89d0521fe9d"
+        "sha256": "133a3b4aca0258c9dcca4d72fbb00dd2743ce14186d39fbcfd7d3bf0086f6f11"
       },
       {
         "to": "lib/core/person-unlock.js",
-        "sha256": "05a5e81109cb117536450c7edded36885ba35255d7b16d0e98cc83cd628fdedb"
+        "sha256": "303734d453f40acdaa6c942586f1e92f70841f2897093550c83564671e4aad08"
       },
       {
         "to": "lib/core/person-vault.js",
-        "sha256": "cf985b1f3685affc59dbe69c34102c16156803aebf87017db8ca67f8da84a93c"
+        "sha256": "aacc8ec5859187b1efd9b773601afd587b343d30f89f23f40e802d469e430880"
       },
       {
         "to": "lib/core/policy-verify.js",
@@ -357,11 +377,11 @@
       },
       {
         "to": "lib/core/profile-keys.js",
-        "sha256": "4db9a7634450c29112eb7503d4286483e5e0e579a38deba5dcd25b0c86a30032"
+        "sha256": "9e1daff849a41107b8004fa3d0365cf8d4a7691e673668a071a272f4d5b51b58"
       },
       {
         "to": "lib/core/qr.js",
-        "sha256": "cfeb814710b3fb9538dc04f8e6e2464f83f88aee98733f8e0e4dfa16241dd2ad"
+        "sha256": "be4a9b6a9a38a5db810739e9d8f78adaad58657f1ffeca054e5ec371016cd91f"
       },
       {
         "to": "lib/core/ratchet.js",
@@ -377,7 +397,7 @@
       },
       {
         "to": "lib/core/schedule.js",
-        "sha256": "152f3f2122d25cf4d765a253734db645f1d32bebb034a28551f82ba5233e49bc"
+        "sha256": "ccd922fba265bbc334223dd51c18686c28a3c60fd9cb4c4cce31392011e7fde4"
       },
       {
         "to": "lib/core/seal.js",
@@ -385,7 +405,15 @@
       },
       {
         "to": "lib/core/session.js",
-        "sha256": "121cc775c856d33a44f47c9f6e20a5f3ae4f3bced2350e076bd780101216a3e4"
+        "sha256": "5b3ce70e27461bd67a03f994d70bd0fac76b02ca7710782639d0a1ea0f56de11"
+      },
+      {
+        "to": "lib/core/vault-copy.js",
+        "sha256": "a0e1502aa7f059f4c0d67f6fb59b97e008fb4b1c51147e16ee43fa47ec867968"
+      },
+      {
+        "to": "lib/core/vault-session.js",
+        "sha256": "39725c689e567b21864f97fd5f306d9412323b2d2c133c9a055f327d233c6dff"
       },
       {
         "to": "lib/proto/channel.js",
@@ -393,19 +421,39 @@
       },
       {
         "to": "lib/proto/common.js",
-        "sha256": "3afa1f46e4f291a4bd21d80783733dda98403a9135563fc348a32ecbc902c587"
+        "sha256": "319bac8c97c9654bc8bddc6ac9777bc7c13a3b4ef20e43912b3fda8bafea3bb1"
       },
       {
         "to": "lib/proto/gateway.js",
         "sha256": "4fdeccd100e453604121db296d440cb0a9e3bb26c628a701bb1c1dce14f5ace4"
       },
       {
+        "to": "lib/proto/home-link.js",
+        "sha256": "1e005d38c51f46e7fc4a04b365949169224c7cba54eae3b0dadcacfea4eb48c1"
+      },
+      {
+        "to": "lib/proto/house.js",
+        "sha256": "269d8ca80e9fc2777a2e74e6be061cc3eb3f8412a161f786f5634255c0ade6be"
+      },
+      {
         "to": "lib/proto/hub.js",
-        "sha256": "30419b7d3c5d9fbe53bbb531e2fccf8219b9e344b56204c852c9fd0a33693943"
+        "sha256": "86392488539767bacdfc2f34a82480d6c0f8b070c3683bc4bfd642fa7d9b37ca"
+      },
+      {
+        "to": "lib/proto/inbox.js",
+        "sha256": "1ad0a8a9726b22cbf20cfea513c40145dd9b443c48f5ea83d0f2cada07fe8f1b"
       },
       {
         "to": "lib/proto/intro.js",
-        "sha256": "b3021829b4f0b8d0f77bb4ee0316aacd4094c724c01fec3f8ca4aabbbf6ccaad"
+        "sha256": "cb9acd313c7e2b96c48dd4c4c9854b1fe19487353359da6a1a1f519366dfd0b3"
+      },
+      {
+        "to": "lib/proto/invites.js",
+        "sha256": "ff72e81301369542c34f17be5182dccbe5096706d37f7c1e3a256e2f2d84c629"
+      },
+      {
+        "to": "lib/proto/join.js",
+        "sha256": "cf882046eaf99d13babf701dbf310bdc43af2e9250130c532f9954b586224156"
       },
       {
         "to": "lib/proto/kids-data/filter-es-dibujo.starter.txt",
@@ -421,7 +469,7 @@
       },
       {
         "to": "lib/proto/kids-log.js",
-        "sha256": "9cd259ea117cf6fa9012780bea4ce9ddf317061cb824fcc3d57e42b9a00efb85"
+        "sha256": "a2b41cd983344e3d5941126500bf36699017adc23a6e3c3540202e1478fd16d7"
       },
       {
         "to": "lib/proto/kids-prompts.js",
@@ -448,12 +496,20 @@
         "sha256": "27c578fdb24a95002b29a78c91dd82ce641d6f95d5fa07c86d39371b8ccf05f3"
       },
       {
+        "to": "lib/proto/people-home.js",
+        "sha256": "9eaf5fbb752708cfc0b2678f3da642d735b6345466e62ff93a337b6c0637908c"
+      },
+      {
+        "to": "lib/proto/people.js",
+        "sha256": "6acb02f6bd01af33b4abbd5ed828b618e81d7e491f713007507057c2a478a5de"
+      },
+      {
         "to": "lib/proto/photo.js",
         "sha256": "741de4ef9517d96bd180be6dd85377004a915736dd3b97abfaeb33f6f6f01388"
       },
       {
         "to": "lib/proto/sat.js",
-        "sha256": "1e1d8228b3e978835e872a19a8dbd01d4584678e211634c4765b5672d1187c83"
+        "sha256": "bddf4cb6f3aeb12951d04fec6eeed268533aba3b3f4dd6812f491af4e0a612c7"
       },
       {
         "to": "lib/proto/scheduler.js",
@@ -461,7 +517,7 @@
       },
       {
         "to": "lib/proto/schemas.js",
-        "sha256": "9d11a0d2ceafb1320de49bf7ac562af87d82d0d9ea9a2b208fa7210fc8b9f178"
+        "sha256": "f050a0868b523de5e0f0c5c9e44a34bae4150c2ae0048a8aa6928458745b23ac"
       },
       {
         "to": "lib/proto/sdp.js",
@@ -469,7 +525,7 @@
       },
       {
         "to": "lib/proto/seclog.js",
-        "sha256": "6bb094a2a412d45bc6af29b104c75b7bc41596749b88136f42b9b813a4dee978"
+        "sha256": "b0a25427f8a30f55102db0ece16e134399552112c055760ba6da5174f9228e5f"
       },
       {
         "to": "lib/proto/skill-md.js",
@@ -482,6 +538,10 @@
       {
         "to": "lib/proto/skill.js",
         "sha256": "6b692c01d8638516d25f8b022d4339bda53949da2951bbd1dddcda280265a9c5"
+      },
+      {
+        "to": "lib/proto/vaults.js",
+        "sha256": "eb108d166439022b109282d0ea37cc6e14977eba294a12d1b44f456d3a6f66cd"
       },
       {
         "to": "lib/proto/wordlist-es.js",
@@ -582,6 +642,14 @@
       {
         "to": "lib/vendor/noble-post-quantum-0.7.1/utils.js",
         "sha256": "40bc1d105cdbd88065ac658920713ba322c7887f592f9452c176915b245a8282"
+      },
+      {
+        "to": "passkey.js",
+        "sha256": "24e9cd0923b361a80f150b54a9bdfb62d4cfc19df13b0400149d4993d502eb3d"
+      },
+      {
+        "to": "people.js",
+        "sha256": "734a47533bb71ef6b210d5225005c7ef195e089ff7dd48cc95b470ffc1abb290"
       },
       {
         "to": "scan.js",

@@ -36,7 +36,7 @@ body { overflow: hidden; background: var(--ef-wall); }
 /* With the on-screen keyboard up, keyboard.js sets --app-h to what it leaves visible (iOS does not shrink the page). */
 @supports (height: 100dvh) { @media (hover: none) and (pointer: coarse) { .app { height: var(--app-h, 100dvh); } } }
 /* In what the keyboard leaves (keyboard.js marks #app), the install plate gives way and an empty chat keeps only the
-   greeting's title above the box: with all of it there, they piled up on an iPhone (Kiko, 2026-12-07). Both come back
+   greeting's title above the box: with all of it there, they piled up on an iPhone (the owner, 2026-12-07). Both come back
    when the keyboard goes. */
 .app[data-keyboard] .install { display: none; }
 .app[data-keyboard] .main.is-empty .welcome > :not(h1) { display: none; }
@@ -481,7 +481,7 @@ body { overflow: hidden; background: var(--ef-wall); }
 }
 
 /* ---------- The bar at the bottom (phone) ---------- */
-/* Kiko, 2026-12-19: «la opción de apps y algún botón más crítico como cámara, nuevo chat, notificaciones, deberían de
+/* The owner, 2026-12-19: «la opción de apps y algún botón más crítico como cámara, nuevo chat, notificaciones, deberían de
    salir en un menú nuevo abajo del todo para facilitar el uso en móvil». On a phone the chats, the apps, a new chat and
    the camera sit under the thumb, all with the same weight; the top bar keeps the name, the voice and the memory. The
    bar goes while typing (the keyboard takes its place), and it keeps the iPhone's home bar under it, so the box above
@@ -846,7 +846,7 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 .tc-from { display: flex; align-items: center; gap: 6px; color: var(--ef-graphite); font-size: var(--ef-text-xs); }
 .tc-from-img, .tc-from img { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; box-shadow: 0 0 0 1px var(--ef-steel); }
 
-/* The memory button lives in the top bar now, next to the model (Kiko: «no en la barra de escribir, que come mucho»). */
+/* The memory button lives in the top bar now, next to the model (the owner: «no en la barra de escribir, que come mucho»). */
 .top-actions #mem-btn { width: 40px; height: 40px; }
 .top-actions #mem-btn .mem-label { display: none; }
 /* With room, it says what it is: the icon and «Memoria», like a chip next to the model. */
@@ -863,7 +863,7 @@ button.mem-link { border: 0; background: none; font: inherit; font-size: var(--e
 .think-now { display: inline-block; max-width: min(60ch, 70vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; opacity: .7; font-style: italic; }
 /* While it thinks the pill keeps one size: the row's width up to 30rem, one line, and the sentence fills what is left,
    cut with an ellipsis. As wide as each sentence, it grew and shrank with every one, and on a phone a long one broke
-   it into two lines and pushed the conversation down and back (Kiko, 2026-12-19: «se hace más grande y más pequeño»). */
+   it into two lines and pushed the conversation down and back (the owner, 2026-12-19: «se hace más grande y más pequeño»). */
 .think.is-live summary { display: flex; width: min(100%, 30rem); white-space: nowrap; overflow: hidden; }
 .think.is-live .think-now { flex: 1 1 0; min-width: 0; max-width: none; }
 
@@ -1161,7 +1161,7 @@ button.app-link { width: 100%; border: 0; background: none; font: inherit; text-
 .lib-meta, .lib-chat { color: var(--ef-graphite); font-size: var(--ef-text-xs); }
 .lib-chat:empty { display: none; }
 .lib-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ef-s2); padding: var(--ef-s3) var(--ef-s4) 0; }
-/* Under the picture, small: an icon and a word each, spread across, as a phone's Photos (Kiko: «los botones deberían
+/* Under the picture, small: an icon and a word each, spread across, as a phone's Photos (the owner: «los botones deberían
    ser chicos»). Delete in its own colour, last. */
 .lib-acts { display: flex; justify-content: space-around; align-items: stretch; gap: 2px; margin-top: var(--ef-s2); padding: var(--ef-s1) var(--ef-s2) 0; border-top: 1px solid var(--ef-steel); }
 .lib-act {
@@ -1196,7 +1196,7 @@ button.app-link { width: 100%; border: 0; background: none; font: inherit; text-
 }
 @media (prefers-reduced-motion: reduce) { .lib[open] { animation: none; } .lib-tile img, .lib-tile video { transition: none; } }
 
-/* «‹ Volver» to the picture taken into the chat: small, first in the top bar (Kiko: «un volver arriba chiquitito antes
+/* «‹ Volver» to the picture taken into the chat: small, first in the top bar (the owner: «un volver arriba chiquitito antes
    del menú»). On a phone the word «Elffuss» gives it room. */
 .back-to-media {
   display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 32px; padding: 0 10px 0 4px; margin-right: 2px;

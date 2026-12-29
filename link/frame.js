@@ -13,10 +13,13 @@ import { ExitLock } from './lib/core/kids-exit.js';
 import { b64urlDecode, userText } from './lib/core/bytes.js';
 import { foldDigits } from './lib/core/paircode.js';
 import { Satellite } from './lib/proto/sat.js';
-import { SUITE } from './lib/proto/common.js';
+import { INVITE_FROM, SUITE, appVerAtLeast, cleanName } from './lib/proto/common.js';
 import { MAX_PHOTO, PHOTO_STYLES, PHOTO_TASKS, VIDEO_MOVES } from './lib/proto/schemas.js';
 import { RvClient } from './lib/transport/rv-client.js';
 import { browserRtc } from './lib/transport/rtc.js';
+import { createJoin, takeHandoff } from './join.js';
+import { createHouse } from './people.js';
+import * as passkey from './passkey.js';
 import { scanQr } from './scan.js';
 import { $, el } from './shared/dom.js';
 
@@ -46,7 +49,7 @@ if (!PARENT) {
 // product gives this frame a channel id in its address (#ch=…), and every message carries it.
 const CH = /^#ch=([A-Za-z0-9-]{16,64})$/.exec(location.hash)?.[1] ?? null;
 const post = (m) => window.parent.postMessage({ ns: 'lnk', v: 1, ...(CH ? { ch: CH } : {}), ...m }, PARENT);
-const state = { installed: false, view: 'hidden', lang: 'es', retry: 0, retryTimer: null, calls: new Map(), offer: null, exited: false, who: false };
+const state = { installed: false, view: 'hidden', lang: 'es', retry: 0, retryTimer: null, calls: new Map(), offer: null, exited: false, who: false, person: null };
 
 const support = await checkSupport(SUITE);
 if (!support.ok) {
@@ -80,7 +83,12 @@ const kids = { rec: (await kidsStore.get('rec')) ?? null, policy: null, lock: nu
 if (kids.rec) kids.policy = await PolicyStore.open({ store: kidsStore, profileId: kids.rec.profile_id });
 
 let sat = null;
+// A test run may say which frame version this is (a frame at PAIR_PERSON_FROM before the release sets it); a release
+// carries no such line (deploy/build.mjs --release).
+const satVer = {};
+if (globalThis.__LINK_TEST__ === true) satVer.appVer = typeof globalThis.__LINK_APP_VER__ === 'string' ? globalThis.__LINK_APP_VER__ : undefined;
 sat = await Satellite.open({
+  ...satVer,
   store: await openIdbKeyStore('elffuss-link', 'keys'),
   rv: () => new RvClient(RV_URL),
   rtc: browserRtc(),
@@ -94,8 +102,10 @@ sat = await Satellite.open({
 postKids();
       if (state.view !== 'hidden' && !state.busy) render();
       if (ev.status === 'away' || ev.status === 'idle') scheduleRetry();
+      join.changed();
     }
     if (ev.type === 'ping') post({ t: 'pings', okPings: ev.okPings });
+    if (ev.type === 'ping' && ev.okPings === 1) kidsRefresh();
     if (ev.type === 'status' && ev.status === 'online') kidsRefresh();
     // A revocation does NOT take a child's device out of kids mode (security review, 2026-12-07): it keeps its rules
     // and its exit code, and only the parents' exit code («Sacar del modo niños») ends it. Unlinking at the Central,
@@ -109,15 +119,53 @@ postKids();
       if (state.view === 'seat') close();
     }
     if (ev.type === 'who') onWho(ev);
+    // an invitation made on this phone (people.js): somebody waits to be let in, or it ended
+    if (ev.type === 'invite-ask' && mayRunHouse()) house.ask(ev);
+    if (ev.type === 'invite-ended' && mayRunHouse()) house.ended(ev);
+    // this person's messages, at their Central (contracts/central-home.md): the frame carries them, sealed as they came
+    if (ev.type === 'people-ev' && mayPeople()) post({ t: 'people.ev', b: ev.b });
+    if (ev.type === 'people-lost' && mayPeople()) post({ t: 'people.lost', id: ev.id, how: ev.how });
+    if (ev.type === 'people-meet' && mayPeople()) post({ t: 'people.meet', id: ev.id, link: ev.link, name: ev.name, central: ev.central, hid: ev.hid });
     if (ev.type === 'status' && sat?.rec?.local) localStatus();
   },
 });
 if (sat.rec?.local) kidsStore = new MemoryKeyStore();
+// Invitations by link (contracts/invite.md): entering a Central with one (join.js), and, on the owner's phone, inviting
+// and letting in (people.js). Only once this frame says a version that has them, as the Central answers no older one.
+const invitesKnown = () => appVerAtLeast(sat.appVer, INVITE_FROM);
+const mayRunHouse = () => invitesKnown() && !kids.rec && !sat.rec?.local;
+const mayPeople = () => !kids.rec && !sat.rec?.local && sat.people.can;
+// What the chat around this frame does for somebody who connects their Central with that of whoever invited them
+// (join.js): their name in it, and a contact invitation. Asked over the same channel as everything else; the answer is
+// only a name or that link. `linked`: that contact's messages may go from Central to Central.
+const contact = {
+  asked: new Map(),
+  n: 1,
+  can: () => state.contact === true && !kids.rec && !sat.rec?.local,
+  ask(op, x = {}) {
+    return new Promise((resolve, reject) => {
+      const rid = contact.n++;
+      const timer = setTimeout(() => (contact.asked.delete(rid), reject(new Error('timeout'))), 30_000);
+      contact.asked.set(rid, (m) => (clearTimeout(timer), contact.asked.delete(rid), m.ok === true ? resolve(m) : reject(new Error('contact'))));
+      post({ t: 'contact', rid, op, ...x });
+    });
+  },
+  name: async () => cleanName((await contact.ask('name')).name, '').slice(0, 32),
+  async make({ name }) {
+    const { link } = await contact.ask('make', { name });
+    if (typeof link !== 'string' || link.length > 128) throw new Error('contact');
+    return link;
+  },
+  drop: (link) => void contact.ask('drop', { link }).catch(() => {}),
+  linked: ({ link, hid, central }) => void contact.ask('linked', { link, hid, central }).catch(() => {}),
+};
+const join = createJoin({ sat, frame, state, defaultName: DEFAULT_NAME, start: render, close, done: afterJoined, contact, passkey, use: useCentral });
+const house = createHouse({ sat, frame, state, post, panel: () => ((state.view = 'scan'), render()), hide: close });
 navigator.storage?.persist?.().catch(() => {});
 
 function postStatus() {
   const s = sat.summary();
-  post({ t: 'status', status: sat.status, hub: s.hub, tomb: !!sat.tomb });
+  post({ t: 'status', status: sat.status, hub: s.hub, tomb: !!sat.tomb, people: mayPeople() });
 }
 
 // ------------------------------------------------------------------ connection (§12.2: only when use_hub, at open and on foreground)
@@ -170,6 +218,7 @@ window.addEventListener('message', (e) => {
       state.lang = m.lang === 'en' ? 'en' : 'es';
       // this chat knows «¿Quién eres?» (spec local-profiles FR-003): only then may this frame link locally
       state.who = m.who === true;
+      state.contact = m.contact === true; // this chat makes contact invitations (join.js)
       state.kidsApp = m.kidsApp === true; // the Elffuss Kids app: the picker shows the children first
       postStatus();
       knock();
@@ -240,6 +289,10 @@ window.addEventListener('message', (e) => {
     }
     case 'task.abort':
       return state.calls.get(m.rid)?.abort();
+    case 'people':
+      return void peopleCall(m);
+    case 'contact.re':
+      return contact.asked.get(m.rid)?.(m);
     case 'kids.get':
       return postKids();
     case 'kids.resume':
@@ -253,6 +306,28 @@ window.addEventListener('message', (e) => {
       return renderExit();
   }
 });
+
+// ------------------------------------------------------------------ this person's messages at their Central
+
+/** One request of the chat (people/transport-central.js), checked here and again at the Central. */
+async function peopleCall(m) {
+  if (!Number.isSafeInteger(m.rid)) return;
+  const answer = (x) => post({ t: 'people.re', rid: m.rid, ...x });
+  const bytes = (v, max) => v instanceof Uint8Array && v.length > 0 && v.length <= max;
+  const to = m.to && ['hid', 'static', 'kem'].every((k) => typeof m.to[k] === 'string' && m.to[k].length <= 1600) ? { hid: m.to.hid, static: m.to.static, kem: m.to.kem } : null;
+  if (!mayPeople()) return answer({ ok: false, code: 'hub-gone' });
+  try {
+    if (m.op === 'home') return answer({ ok: true, home: await sat.people.home() });
+    if (m.op === 'own' && bytes(m.b, 16 * 1024)) return answer({ ok: true, b: await sat.people.own(m.b) });
+    if (m.op === 'ask' && to && bytes(m.b, 64)) return answer({ ok: true, b: await sat.people.ask(to, m.b) });
+    if (m.op === 'out' && to && bytes(m.b, 140 * 1024)) return (await sat.people.out(to, m.b, { mb: m.mb === true }), answer({ ok: true }));
+    if (m.op === 'forward' && bytes(m.inbox, 16) && bytes(m.cap, 16)) return (await sat.people.forward(m.inbox, m.cap), answer({ ok: true }));
+    if (m.op === 'met' && typeof m.id === 'string' && m.id.length === 22) return (sat.people.met(m.id), answer({ ok: true }));
+    return answer({ ok: false, code: 'protocol' });
+  } catch (e) {
+    return answer({ ok: false, code: String(e?.code ?? 'hub-gone') });
+  }
+}
 
 // ------------------------------------------------------------------ kids (§27): the signed rules on this device, the parents' exit
 //
@@ -278,7 +353,12 @@ function kidsRefresh() {
   return kidsBusy;
 }
 async function kidsRefreshNow() {
-  if (sat.status !== 'online') return;
+  // Only this device's own Central has a say, and only over a child's device: one that is here already, or one that
+  // somebody made a child's with it in their hand (sat.childHere). Where it is a guest, neither rules nor «it left».
+  if (sat.rec?.guest || !(kids.rec || sat.childHere())) return;
+  // asked once the Central pings this session (it has taken it as a device's): right after a pairing the Central is
+  // still finishing it, and a question then went unanswered, leaving every later refresh waiting on it
+  if (sat.status !== 'online' || !(sat.okPings > 0)) return;
   let r;
   try {
     r = await sat.kidsPolicy();
@@ -326,7 +406,7 @@ async function exitLock() {
 async function kidsReportFails() {
   const l = await exitLock();
   const n = l.pendingFailures();
-  if (!n || sat.status !== 'online') return;
+  if (!n || sat.status !== 'online' || sat.rec?.guest) return; // the lock is its own Central's to lift
   try {
     const r = await sat.kidsUsage({ days: [], exit_fails: n });
     await l.ackFailures(n);
@@ -457,6 +537,7 @@ function showSeatAsk(ev) {
 
 function close() {
   state.view = 'hidden';
+  state.gone = null;
   post({ t: 'view-closed' });
 }
 
@@ -470,6 +551,12 @@ function render() {
   if (state.view === 'seat' && state.seatAsk) return showSeatAsk(state.seatAsk);
   if (state.view === 'salir') return renderExit();
   if (sat.rec?.local && state.view === 'who') return; // the local page draws itself
+  if (sat.rec && mayRunHouse() && house.resume()) return; // somebody is waiting to be let in
+  // elffuss.com/link/i.html left an invitation in this tab: the installed app goes straight to it
+  if (invitesKnown() && !kids.rec && !sat.rec?.local && state.installed) {
+    const text = takeHandoff();
+    if (text) return join.handed(text);
+  }
   if (sat.rec) return renderPanel();
   if (COMPUTER && !state.other) return renderChoose();
   if (!state.installed) return renderInstall();
@@ -491,6 +578,7 @@ function renderChoose() {
       el('h3', { text: 'Usar la Central de otro ordenador' }),
       el('p', { class: 'muted', text: 'Vincúlalo escaneando el código que sale en esa Central.' }),
       el('button', { class: 'btn', type: 'button', id: 'other-central', text: 'Vincular con otra Central', onclick: () => ((state.other = true), render()) })),
+    invitesKnown() ? el('p', { class: 'muted small' }, '¿Te han invitado? ', el('button', { class: 'link-btn', type: 'button', id: 'invited-btn', text: 'Entra con la invitación', onclick: () => ((state.other = true), state.installed ? join.paste() : render()) })) : null,
     el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Cerrar', onclick: close })),
   );
 }
@@ -504,6 +592,7 @@ function renderInstall() {
       el('li', { text: ios ? 'En Safari, botón Compartir → «Añadir a pantalla de inicio».' : /Android/.test(navigator.userAgent) ? 'Menú ⋮ → «Instalar app» (o el aviso «Instalar»).' : 'En Chrome o Edge, el icono de instalar de la barra de direcciones; en Safari de macOS, Archivo → «Añadir al Dock».' }),
       el('li', { text: 'Abre Elffuss desde su icono → Tu Central → «Escanear código de la Central».' }),
       el('li', { text: 'Escanea el código que sale ahora en la Central.' })),
+    invitesKnown() ? el('p', { id: 'install-invited', text: 'Si te han mandado una invitación, en vez de escanear pulsa «Pegar la invitación». Cópiala antes de instalar.' }) : null,
     el('p', { class: 'muted small', text: 'Vincular solo funciona desde la app instalada: así el código nunca se queda guardado y este aparato no pierde sus datos.' }),
     el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: COMPUTER ? 'Volver' : 'Cerrar', onclick: back })),
   );
@@ -537,10 +626,13 @@ function renderScanStart(error) {
     : el('p', { class: 'muted small' }, '¿Sin cámara? ', el('button', { class: 'link-btn', type: 'button', id: 'code-btn', text: codeText, onclick: named(() => renderCodeEntry()) }));
   frame(
     el('h2', { text: 'Vincular con tu Central' }),
+    goneLine(),
     el('label', { for: 'dev-name', text: 'Nombre de este aparato' }), name,
     error ? el('p', { class: 'error', id: 'scan-error', role: 'alert', text: error }) : null,
     el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: back }), first),
     second,
+    invitesKnown() ? el('p', { class: 'muted small' }, '¿Te han invitado? ', el('button', { class: 'link-btn', type: 'button', id: 'invited-btn', text: 'Pegar la invitación', onclick: (e) => e.isTrusted && join.paste() })) : null,
+    otherCentrals(),
   );
 }
 
@@ -591,7 +683,7 @@ async function pairWithCode(typed) {
     if (e?.code === 'code-wrong' || e?.code === 'code-unknown' || e?.code === 'code-format') return renderCodeEntry(userText(e, 'No se ha podido vincular.'));
     return renderScanStart(userText(e, 'No se ha podido vincular.'));
   }
-  askUseHub(true);
+  afterPaired();
 }
 
 async function startScan() {
@@ -631,11 +723,23 @@ async function pairWith(text) {
     state.busy = false;
     return renderScanStart(userText(e, 'No se ha podido vincular.'));
   }
-  askUseHub(true);
+  afterPaired();
 }
 
-function showSas({ sas, hubName, hubWords, byCode, ownWords }) {
-  if (byCode) return showCodeConsent({ hubName, hubWords, ownWords });
+/**
+ * Who this device will be (spec 001 FR-073), from the Central's pair.for, or the owner's profile when the Central named
+ * nobody (an older one). Neutral words: the Central knows a name, not anyone's gender.
+ */
+function personLine(person, hubName) {
+  // the owner's profile has no name of its own ('Principal'): the words it always had
+  if (!person || person.kind === 'owner') return `Este aparato quedará en el perfil principal de la Central "${hubName}".`;
+  if (person.kind === 'child') return `Este aparato quedará como ${person.name} en la Central "${hubName}", en el modo niños: para salir hará falta el código de los padres.`;
+  return `Este aparato quedará como ${person.name} en la Central "${hubName}".`;
+}
+
+function showSas({ sas, hubName, hubWords, byCode, ownWords, person = null }) {
+  state.person = person;
+  if (byCode) return showCodeConsent({ hubName, hubWords, ownWords, person });
   const code = `${sas.slice(0, 3)} ${sas.slice(3)}`;
   const go = el('button', { class: 'btn primary', type: 'button', id: 'sas-ok', text: 'Vincular', disabled: true });
   setTimeout(() => (go.disabled = false), 1000); // DoubleClickjacking (§5.6)
@@ -649,7 +753,7 @@ function showSas({ sas, hubName, hubWords, byCode, ownWords }) {
     el('p', { class: 'muted', text: 'Escribe este código en la Central:' }),
     el('p', { class: 'sas', id: 'sas', text: code }),
     el('p', {}, 'Solo vincula tu propia Central. Quien lo controle verá lo que escribas cuando lo uses. Vas a vincular ', el('b', { text: `"${hubName}"` }), ' (huella: ', el('span', { class: 'fp', text: hubWords.join(' · ') }), '). Después decidirás si lo usas.'),
-    el('p', { class: 'muted small', text: `Este aparato quedará en el perfil principal de la Central "${hubName}".` }),
+    el('p', { class: person ? 'person' : 'muted small', id: 'pair-person', text: personLine(person, hubName) }),
     el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: () => sat.declineSas() }), go),
   );
 }
@@ -658,7 +762,7 @@ function showSas({ sas, hubName, hubWords, byCode, ownWords }) {
  * FR-054d, after the typed code: the same consent as with the QR, without 6 digits to type back (the code already
  * bound both ends). Then the Central asks its owner, showing this device's words; this screen shows the same ones.
  */
-function showCodeConsent({ hubName, hubWords, ownWords }) {
+function showCodeConsent({ hubName, hubWords, ownWords, person = null }) {
   const go = el('button', { class: 'btn primary', type: 'button', id: 'sas-ok', text: 'Vincular', disabled: true });
   setTimeout(() => (go.disabled = false), 1000); // DoubleClickjacking (§5.6)
   go.addEventListener('click', (e) => {
@@ -676,16 +780,68 @@ function showCodeConsent({ hubName, hubWords, ownWords }) {
   frame(
     el('h2', { text: 'Vincular con tu Central' }),
     el('p', {}, 'Solo vincula tu propia Central. Quien lo controle verá lo que escribas cuando lo uses. Vas a vincular ', el('b', { text: `"${hubName}"` }), ' (huella: ', el('span', { class: 'fp', id: 'hub-words', text: hubWords.join(' · ') }), '). Después decidirás si lo usas.'),
-    el('p', { class: 'muted small', text: `Este aparato quedará en el perfil principal de la Central "${hubName}".` }),
+    el('p', { class: person ? 'person' : 'muted small', id: 'pair-person', text: personLine(person, hubName) }),
     el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: () => sat.declineSas() }), go),
   );
+}
+
+/** After pairing: a child's device goes to its rules (childPrepare), any other to «¿Usar esta Central?». */
+function afterPaired() {
+  if (sat.rec?.profile?.kind === 'child') return childPrepare();
+  askUseHub(true);
+}
+
+/**
+ * A child's device that entered straight from pair.approved (spec 001 FR-073): no «¿Usar esta Central?», its rules
+ * first. It uses the Central at once (a child does not choose), and the panel stays until the child's signed rules are
+ * here, fetched with the same sat.kidsPolicy() as after a parent's «Sí» to a profile offer (showOffer, kidsRefresh).
+ */
+async function childPrepare() {
+  const p = sat.rec.profile;
+  state.busy = true;
+  const note = el('p', { class: 'wait', id: 'kids-prep', role: 'status', text: `Preparando el aparato de ${p.name}…` });
+  frame(
+    el('h2', { text: `Este aparato es de ${p.name}` }),
+    el('p', { text: 'Se abrirá siempre en el modo niños de Elffuss, con las normas de la Central. Para salir hará falta el código de los padres.' }),
+    note,
+  );
+  await sat.setUseHub(true);
+  const ready = () => !!kids.rec && kids.rec.profile_id === p.id;
+  for (let i = 0; i < 30 && !ready(); i++) {
+    if (sat.status === 'online') await kidsRefresh();
+    else knock();
+    if (ready()) break;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  state.busy = false;
+  if (!ready()) {
+    note.textContent = 'La Central todavía no ha mandado las normas. Deja Elffuss abierto: en cuanto lleguen, este aparato pasa al modo niños.';
+    return;
+  }
+  close();
+}
+
+/**
+ * After an invitation (join.js): a child's device goes to its rules; an adult already said yes to what the Central sees
+ * («Unirme»), so it is used from now on, with no second question.
+ */
+async function afterJoined(person) {
+  if (sat.rec?.profile?.kind === 'child') return childPrepare();
+  await sat.setUseHub(true);
+  knock();
+  frame(
+    el('h2', { id: 'joined', text: `Ya estás en "${sat.rec.hub_name}"` }),
+    el('p', { role: 'status', text: `${person && person.kind !== 'owner' ? `Has entrado como ${person.name}. ` : ''}A partir de ahora Elffuss usa sus modelos desde este aparato. Para dejar de usarla, abre Tu Central.` }),
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', id: 'joined-ok', text: 'Empezar', onclick: close })),
+  );
+  state.busy = true; // the session coming up does not redraw over it
 }
 
 function askUseHub(fresh) {
   const r = sat.rec;
   state.busy = true;
   frame(
-    fresh ? el('p', { class: 'ok big', id: 'paired', text: `Vinculado con "${r.hub_name}".` }) : null,
+    fresh ? el('p', { class: 'ok big', id: 'paired', text: state.person && state.person.kind !== 'owner' ? `Vinculado con "${r.hub_name}" como ${state.person.name}.` : `Vinculado con "${r.hub_name}".` }) : null,
     el('h2', { text: `¿Usar la Central "${r.hub_name}" para procesar lo que escribas?` }),
     el('p', {}, 'Huella: ', el('span', { class: 'fp', id: 'hub-fp', text: r.hub_words }), '. Compárala con la que sale en la Central, arriba a la derecha.'),
     el('p', { class: 'muted small', text: 'Cuando la uses, lo que escribas se procesa en tu Central. Si no llegas a ella, sigues con el modelo de este aparato.' }),
@@ -701,37 +857,86 @@ function askUseHub(fresh) {
   );
 }
 
+/** «Usar esta»: the Central in use changes, and only here, by this press. */
+async function useCentral(id) {
+  await sat.use(id);
+  state.retry = 0;
+  knock();
+}
+
+/** Two presses. */
+function twice(text, fn, attrs = {}) {
+  const b = el('button', { class: 'btn', type: 'button', text, ...attrs });
+  b.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    if (b.dataset.sure) return fn();
+    b.dataset.sure = '1';
+    b.textContent = '¿Seguro? Pulsa otra vez';
+  });
+  return b;
+}
+
+/** The Centrals this device is in and does not use now. `but`: one the panel already has a button for. */
+function otherCentrals(but = null) {
+  const list = sat.centrals().filter((c) => !c.used && c.id !== but);
+  if (!list.length) return null;
+  return el('section', { class: 'others', 'aria-labelledby': 'others-h' },
+    el('h3', { id: 'others-h', text: list.length > 1 ? 'También estás en otras' : 'También estás en otra' }),
+    el('ul', { class: 'house', id: 'others' }, ...list.map((c) => el('li', { 'data-central': c.id },
+      el('div', { class: 'house-who' }, el('b', { text: c.name }), el('span', { class: 'muted small', text: c.guest ? 'Estás como invitado' : 'Es tu Central' })),
+      el('div', { class: 'house-acts' },
+        el('button', { class: 'btn small', type: 'button', text: 'Usar esta', onclick: (e) => e.isTrusted && useCentral(c.id).then(render) }),
+        c.guest ? twice('Olvidar', () => sat.forget(c.id).then(render), { class: 'btn small danger' }) : null)))));
+}
+
+/** A Central where this device was a guest took it out: said once, wherever the panel opens. */
+function goneLine() {
+  if (sat.gone) {
+    state.gone = sat.gone.name; // until this window is closed: the panel draws itself again as the connection changes
+    sat.goneSeen();
+  }
+  if (!state.gone) return null;
+  return el('p', { class: 'panel-note', id: 'guest-gone', role: 'status', text: `Ya no estás en "${state.gone}": te han quitado el acceso.${sat.rec ? ` Este aparato vuelve a usar "${sat.rec.hub_name}".` : ''}` });
+}
+
 function renderPanel() {
   const r = sat.rec;
-  const S = { online: 'conectada', connecting: 'comprobando…', away: 'no responde', idle: 'sin usar', suspended: 'ha suspendido este aparato', 'link-fail': 'la conexión falla o alguien interfiere', 'ids-expired': 'hace mucho que no conectas: vuelve a escanear su código' };
-  let forget = false;
-  const forgetBtn = el('button', { class: 'btn danger', type: 'button', text: 'Olvidar esta Central' });
-  forgetBtn.addEventListener('click', async (e) => {
-    if (!e.isTrusted) return;
-    if (!forget) {
-      forget = true;
-      forgetBtn.textContent = '¿Seguro? Pulsa otra vez';
-      return;
-    }
-    await sat.wipe('forget');
-    render();
-  });
+  const S = { online: 'conectada', connecting: 'comprobando…', away: 'no responde', idle: 'sin usar', suspended: 'ha suspendido este aparato', 'link-fail': 'la conexión falla o alguien interfiere', 'ids-expired': r.guest ? 'hace mucho que no conectas: pide otra invitación' : 'hace mucho que no conectas: vuelve a escanear su código' };
   // A child device keeps its Central: forgetting it or stopping its use needs the parents' exit first (§27.5).
   const locked = (!!kids.rec && !state.exited) || !!r.local; // a shared computer is left at the Central (FR-080)
+  const own = r.guest ? sat.own() : null;
   frame(
-    el('h2', { text: `Tu Central: "${r.hub_name}"` }),
+    el('h2', { text: r.guest ? `Usas la Central "${r.hub_name}"` : `Tu Central: "${r.hub_name}"` }),
+    goneLine(),
+    r.guest ? el('p', { id: 'hub-guest', text: `Estás como invitado${r.profile?.name && r.profile.kind === 'adult' ? `, con el nombre ${r.profile.name}` : ''}. Lo que escribas en Elffuss se procesa en ella, y quien la controla puede verlo.` }) : null,
     el('p', {}, 'Huella: ', el('span', { class: 'fp', text: r.hub_words })),
     el('p', { id: 'hub-state', text: `Estado: ${r.use_hub ? (S[sat.status] ?? sat.status) : 'sin usar'}` }),
     // Connected but nothing to run there: say why the chat stays on this device (seen 2026-11-30). Never in kids mode.
     r.use_hub && sat.status === 'online' && !sat.summary().hub?.models?.length && (!kids.rec || state.exited)
-      ? el('p', { class: 'panel-note', id: 'hub-no-model', role: 'status', text: 'Tu Central no tiene ningún modelo cargado. Hasta que lo cargues en el ordenador, este aparato usa el suyo.' })
+      ? el('p', { class: 'panel-note', id: 'hub-no-model', role: 'status', text: r.guest ? 'Esa Central no tiene ningún modelo cargado ahora. Hasta que lo tenga, este aparato usa el suyo.' : 'Tu Central no tiene ningún modelo cargado. Hasta que lo cargues en el ordenador, este aparato usa el suyo.' })
       : null,
     kids.rec ? el('p', { class: 'muted small', text: `Este aparato es de ${kids.rec.child.name} (modo niños).` }) : null,
+    houseLine(),
     locked ? null : r.use_hub
-      ? el('button', { class: 'btn', type: 'button', text: 'Dejar de usarla', onclick: async () => (await sat.setUseHub(false), render()) })
+      ? el('button', { class: 'btn', type: 'button', id: 'stop-using', text: own ? `Volver a "${own.hub_name}"` : 'Dejar de usarla', onclick: async () => (await (own ? useCentral(own.hub_id) : sat.setUseHub(false)), render()) })
       : el('button', { class: 'btn primary', type: 'button', text: 'Usar esta Central', onclick: () => askUseHub(false) }),
-    el('div', { class: 'row' }, locked ? null : forgetBtn, el('button', { class: 'btn', type: 'button', text: 'Cerrar', onclick: close })),
+    locked ? null : otherCentrals(own?.hub_id),
+    !locked && invitesKnown()
+      ? el('p', { class: 'muted small' }, '¿Te han invitado a otra Central? ', el('button', { class: 'link-btn', type: 'button', id: 'invited-btn', text: 'Pegar la invitación', onclick: (e) => e.isTrusted && join.paste() }))
+      : null,
+    el('div', { class: 'row' }, locked ? null : twice('Olvidar esta Central', () => sat.wipe('forget').then(() => (knock(), render())), { class: 'btn danger' }), el('button', { class: 'btn', type: 'button', text: 'Cerrar', onclick: close })),
   );
+}
+
+/**
+ * On the owner's phone: «Personas e invitaciones», or how to let this phone do it. Only where the owner's passkey can
+ * answer (people.js here()), and only with a Central that knows invitations.
+ */
+function houseLine() {
+  if (!mayRunHouse()) return null;
+  if (house.can()) return el('p', { class: 'house-line' }, el('button', { class: 'btn', type: 'button', id: 'house-btn', text: 'Personas e invitaciones', onclick: () => house.list() }));
+  if (sat.rec.profile?.kind !== 'owner' || sat.status !== 'online' || !house.here() || !appVerAtLeast(sat.rec.hub_app_ver, INVITE_FROM)) return null;
+  return el('p', { class: 'muted small house-line', id: 'house-how', text: 'Para invitar a alguien desde este aparato: en tu Central, Personas, abre «⋯» en este aparato y elige «Administrar la Central desde aquí».' });
 }
 
 // ------------------------------------------------------------------ the Central's own computer (spec local-profiles)

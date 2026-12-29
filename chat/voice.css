@@ -161,7 +161,7 @@ html:not([lang="es"]) .vs-heard:not(:empty)::after { content: "”"; }
    at the bottom; older lines go out at the top. While it thinks the text grows word by word, so it starts at the left
    and nothing already on screen moves; the sentence it reads comes whole and is centred like the rest. Centred text
    in a box as wide as its text, cut to its last 140 characters, moved every word with every token and changed the
-   box's width between one line and two (Kiko, 16-dec: «es muy difícil de leer lo que va apareciendo»). */
+   box's width between one line and two (the owner, 16-dec: «es muy difícil de leer lo que va apareciendo»). */
 .vs-caption {
   box-sizing: border-box; width: 100%; max-width: 34rem; height: calc(3 * 1.45em); margin: 0;
   display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;

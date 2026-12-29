@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 //
-// The empty chat: a short title, a few things to start with and one tip for the day. Kiko, 2026-12-19: the greeting
+// The empty chat: a short title, a few things to start with and one tip for the day. The owner, 2026-12-19: the greeting
 // was «un montón de texto que aporta poco»; it should be something practical, «algún consejo para el día». So:
 //  - each starter (index.html, #starters) puts a ready request in the box: it is not sent, so it can be changed first
 //    (and the first answer may still need the model's download);

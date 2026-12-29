@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
-// What a chat with a person sends besides text (Kiko, 2026-12-28: «no puedo meter una foto o mandar un audio… o un
+// What a chat with a person sends besides text (the owner, 2026-12-28: «no puedo meter una foto o mandar un audio… o un
 // vídeo con un circulito como en WhatsApp»): photos, videos, documents, voice notes and round video notes, made ready
 // here in the browser before people/core.js seals them.
 //

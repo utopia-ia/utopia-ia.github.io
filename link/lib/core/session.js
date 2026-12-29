@@ -21,6 +21,7 @@ import {
   devicePsk0,
   exporter,
   hubFingerprint,
+  invitePrologue,
   pairingPrologue,
   reconnectPrologue,
 } from './schedule.js';
@@ -47,14 +48,15 @@ const testKem = ({ testE1Seed, testKemRandomness }) => ({ testE1Seed, testKemRan
  * Satellite side. `qr` is the parsed QR ({sid, hfp, exp}); `psk` the imported
  * QR psk. Aborts with `wrong-hub` as soon as msg2 reveals a static key whose
  * SHA-256[0:16] is not the QR's hfp, before any payload is processed.
+ * `invite`: the code is an invitation by link (core/invite.js), with its own prologue; the responder says the same.
  */
-export function pairingInitiator({ qr, psk, deviceStatic, suite = X25519, version = 1, testEphemeral, ...t }) {
+export function pairingInitiator({ qr, psk, deviceStatic, suite = X25519, version = 1, invite = false, testEphemeral, ...t }) {
   const v = versionProfile(version, suite);
   return Handshake.create({
     pattern: v.pairing,
     suite: v.suite,
     initiator: true,
-    prologue: pairingPrologue(qr, version),
+    prologue: (invite ? invitePrologue : pairingPrologue)(qr, version),
     ...testKem(t),
     s: deviceStatic,
     psks: [psk],
@@ -66,13 +68,13 @@ export function pairingInitiator({ qr, psk, deviceStatic, suite = X25519, versio
 }
 
 /** Hub side, one handshake per `sid` of the pairing window. */
-export function pairingResponder({ sid, hfp, exp, psk, hubStatic, suite = X25519, version = 1, testEphemeral, ...t }) {
+export function pairingResponder({ sid, hfp, exp, psk, hubStatic, suite = X25519, version = 1, invite = false, testEphemeral, ...t }) {
   const v = versionProfile(version, suite);
   return Handshake.create({
     pattern: v.pairing,
     suite: v.suite,
     initiator: false,
-    prologue: pairingPrologue({ sid, hfp, exp }, version),
+    prologue: (invite ? invitePrologue : pairingPrologue)({ sid, hfp, exp }, version),
     ...testKem(t),
     s: hubStatic,
     psks: [psk],

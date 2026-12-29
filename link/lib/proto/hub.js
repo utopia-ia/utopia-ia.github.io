@@ -16,8 +16,12 @@
 // proto/kids.js in the RPC path for devices of a `child` profile.
 
 import { LinkError, b64url, b64urlDecode, base32, toHex } from '../core/bytes.js';
-import { randomBytes, sha256 } from '../core/primitives.js';
-import { createProfileKeys, newKek, newProfileRecord, rotateProfileKeys } from '../core/profile-keys.js';
+import { getSubtle, randomBytes, sha256 } from '../core/primitives.js';
+import { parseVault, verifyKeyChain } from '../core/person-vault.js';
+import { sealPart } from '../core/person-store.js';
+import { canonicalJson } from '../core/canon.js';
+import { createProfileKeys, legacyOfPasskey, newKek, newProfileRecord, passkeyFromLegacy, profileIdBytes, rotateProfileKeys } from '../core/profile-keys.js';
+import { VaultRates, checkVersion, keepVersions, migrateTo3, recordFieldsOf, refreshSealed, versionOf } from './vaults.js';
 import { defaultKidsPolicy, issuePolicy, makeExitVerifier, newPolicySigner, signPolicy } from '../core/policy.js';
 import { KidsGuard } from './kids.js';
 import { KIDS_WHATS, KidsLog } from './kids-log.js';
@@ -29,6 +33,7 @@ import { importPsk, pad, unpad } from '../core/noise.js';
 import { NODE_QR_PREFIX, newPairingCode } from '../core/qr.js';
 import { cpaceFinish, cpaceStart } from '../core/cpace.js';
 import { codeCi, codeMailbox, codePrs, codePsk, drawCode } from '../core/paircode.js';
+import { sameName } from '../core/invite.js';
 import { NodeError, Nodes, afterNodeError } from './nodes.js';
 import { generateStatic } from '../core/keys.js';
 import { ReplayCache } from '../core/replay.js';
@@ -40,13 +45,15 @@ import { checkCompact } from './sdp.js';
 import { pairingWhere, verdict } from './near.js';
 import { Scheduler, BusyError } from './scheduler.js';
 import {
-  APP_VER, COOLDOWN_S, DATA_VER, LOCAL_FROM, PAIR_ROTATE_S, PAIR_WINDOW_S, PING_MISSES, PING_MS, PROTO_MAX, PROTO_V2_FROM, QUOTA_MEDIA_FROM, R2_FROM, RECORD_DAYS, SUITE,
+  APP_VER, COOLDOWN_S, DATA_VER, LOCAL_FROM, PAIR_PERSON_FROM, PAIR_ROTATE_S, PAIR_WINDOW_S, PING_MISSES, PING_MS, PROTO_MAX, PROTO_V2_FROM, QUOTA_MEDIA_FROM, R2_FROM, RECORD_DAYS, SUITE,
   WORDS_V2_FROM, appVerAtLeast, cleanName, dec, enc, fingerprintWords, hex, nowS, randomId, utcDayOf, wordsVersion,
 } from './common.js';
 import { MAX_RESULT, PHOTO_TASKS } from './schemas.js';
 import { LocalSeats } from './local.js';
 import { loginNeeds } from '../core/login.js';
 import { Introductions } from './intro.js';
+import { Invitations } from './invites.js';
+import { PeopleHome } from './people-home.js';
 
 const PAIR_TTL_S = 130;
 // A typed code (spec 001 FR-054) lives 2 minutes, inside the mailbox's 130 s for pairing ids; after a wrong guess the
@@ -99,6 +106,15 @@ function shuffled(xs) {
   return a;
 }
 
+/** A set of kids' lines named whatever their order: what the owner compared is what leaves the clear store (S3d). */
+export async function kidsLinesHash(lines) {
+  const each = lines.map((a) => canonicalJson(a)).sort();
+  return b64url(await sha256(new TextEncoder().encode(each.join('\n'))));
+}
+
+/** The owner's key ceremony once the vault is stored: the copy still to check, then done (S3b, D-09). */
+const KEY_STEPS = Object.freeze(['copy', 'done']);
+
 export class Hub {
   /**
    * @param o.keys    key store (get/put/delete) for CryptoKeys: core openIdbKeyStore('elffuss-link-keys') or MemoryKeyStore
@@ -115,6 +131,8 @@ export class Hub {
    *                   without it no picture goes to a node
    * @param o.mono     monotonic clock in ms (performance.now): the seats and the computer passwords' waits (spec local-profiles)
    * @param o.localApps the product origins this Central's local page answers (proto/local.js LOCAL_APPS)
+   * @param o.people  { store, ws, mb, quota }: the people's mailbox at this Central and the way to others'
+   *                   (proto/people-home.js); without it no device is offered it
    * @param o.r2     false: draw QRs without the R2 tag (a Central from before R2; SECURITY.md §15.9). Default true.
    */
   static async open(o) {
@@ -144,6 +162,7 @@ export class Hub {
     // people first, devices second, weighted by the priority the owner set (spec 001 FR-018)
     h.scheduler = new Scheduler({ weightOf: (p) => h.gateway?.weightOf(p) ?? 2, textFirst: () => h.gateway?.textFirst !== false });
     h.offers = new Map(); // offer id -> { devId, profileId, resolve, reject, timer }
+    h.profilesQueue = Promise.resolve();
     h.win = { state: 'idle' };
     h.msg2Fail = 0;
     await h.load();
@@ -151,6 +170,12 @@ export class Hub {
     h.local = await LocalSeats.open(h, { ...(o.mono ? { mono: o.mono } : {}), ...(o.localApps ? { apps: o.localApps } : {}) });
     // A computer added from the owner's phone (spec 001 FR-055): its words, «Es mío» and the caps scope (proto/intro.js).
     h.intro = new Introductions(h);
+    // People invited by link (spec 001 FR-067, proto/invites.js), here and from the owner's phone.
+    h.invites = await new Invitations(h).load();
+    // Their messages wait here, and go from here to other people's Centrals (proto/people-home.js).
+    h.people = new PeopleHome(h, o.people ?? null);
+    // never in the way of the Central itself: a mailbox that does not open is a mailbox nobody is offered
+    await h.people.load().catch((e) => ((h.people.o = null), h.emit({ type: 'people-home', error: String(e?.code ?? e?.name ?? 'store') })));
     return h;
   }
 
@@ -174,9 +199,12 @@ export class Hub {
     if (v === undefined) return void (await this.state.put('data_ver', known)); // a new Central, or one from before the check
     if (!Number.isSafeInteger(v) || v < 1) throw new LinkError('storage', `stored data_ver is not a format number (${typeof v === 'number' ? v : typeof v})`);
     if (v > known) throw new LinkError('newer-data', `stored data is in format ${v}, this code knows up to ${known}`);
-    // 1 → 2 has nothing to migrate (proto/common.js). A later format runs its migration from `v` here, before the
-    // number is raised.
-    if (v < known) await this.state.put('data_ver', known);
+    // 1 → 2 has nothing to migrate; 2 → 3 gives the profile records their seal fields and the owner record its
+    // passkeys (proto/common.js, proto/vaults.js). The number and what it migrates go in one transaction, first.
+    if (v < known) {
+      const m = v < 3 && known >= 3 ? await migrateTo3(this.state) : { puts: [], deletes: [] };
+      await this.state.putMany([['data_ver', known], ...m.puts], m.deletes);
+    }
   }
 
   async load() {
@@ -204,16 +232,28 @@ export class Hub {
     if (widened) await this.state.put('devices', [...this.devices.values()]);
     this.meta = (await this.state.get('meta')) ?? { failures: 0, cooldownUntil: 0, name: this.name };
     if (this.meta.name) this.name = this.meta.name;
-    this.owner = (await this.state.get('owner')) ?? null;
     // F4/F5: the keys DB wrap key and the policy signing key; profiles, the owner one implicit since F1.
-    if (!me.kek || !me.policySign) {
+    // part_sign (spec 001 §SealedPart, C-22): the kids' log parts, and nothing else, are signed with it
+    if (!me.kek || !me.policySign || !me.partSign) {
       me.kek ??= await newKek();
       me.policySign ??= await newPolicySigner();
+      me.partSign ??= await newPolicySigner();
       await this.keys.put('hub', me);
     }
     this.ownerProfileId = b64url(this.hubId.slice(0, 16));
     this.profiles = new Map(((await this.state.get('profiles')) ?? []).map((p) => [p.profile_id, p]));
     if (!this.profiles.has(this.ownerProfileId)) this.profiles.set(this.ownerProfileId, newProfileRecord({ kind: 'owner', name: 'Principal', now: this.now(), profile_id: this.ownerProfileId }));
+    // The owner's passkey lives in the owner record (spec 001 S3). An owner record that was never stored is made just
+    // above: it takes the passkey of the old state key `owner`, which then goes, as in the 2 → 3 migration (proto/vaults.js).
+    const ownerRec = this.profiles.get(this.ownerProfileId);
+    const legacy = (await this.state.get('owner')) ?? null;
+    if (legacy && !ownerRec.passkeys?.length) {
+      ownerRec.passkeys = [passkeyFromLegacy(legacy)];
+      await this.state.putMany([['profiles', [...this.profiles.values()]]], ['owner']);
+    }
+    this.owner = ownerRec.passkeys?.length ? legacyOfPasskey(ownerRec.passkeys[0]) : null;
+    await refreshSealed(this.profiles, this.state);
+    this.vaultRates = new VaultRates();
     this.policyCache = new Map();
     // Spec 001: the security log (facts, never use) and, apart, a child's activity under the child's policy. The old
     // `audit` list is migrated on the first load: its kids lines move to the kids log, the rest become facts or go.
@@ -221,6 +261,14 @@ export class Hub {
     this.kidsLog = new KidsLog({
       state: this.state, now: () => this.now(), viewOf: (p) => this.policyOf(p)?.activity_view ?? null,
       onChange: (entry) => this.emit({ type: 'kids-activity', entry }),
+      // sealed once a parent's key counts (spec 001 US5, plan.md §S3d)
+      sealTo: (child) => this.kidsSealTo(child),
+      seal: ({ child, day, part, parents, entries }) => sealPart({
+        childPid: profileIdBytes(child), day, part, parents, entries,
+        sign: async (bytes) => new Uint8Array(await getSubtle().sign({ name: 'ECDSA', hash: 'SHA-256' }, this.me.partSign.privateKey, bytes)),
+      }),
+      hash: (lines) => kidsLinesHash(lines),
+      scrub: () => this.state.scrub?.(),
     });
     await this.seclog.load({ profileOf: (id) => this.devices.get(id)?.profile_id ?? null, takeRest: (rest) => this.kidsLog.load({ moved: rest }) });
     if (!this.kidsLog.loaded) await this.kidsLog.load();
@@ -407,7 +455,11 @@ export class Hub {
     }
   }
 
-  /** The security log and the kids log in the line shape of before ({ at, what, device, profile, … }), newest first. */
+  /**
+   * The security log and the kids log in the line shape of before ({ at, what, device, profile, … }), newest first.
+   * Only the kids' lines still in clear: a sealed child's log is in its parts, which only a parent opens (spec 001
+   * US5), so this is not all of it once a parent is sealed.
+   */
   get audit() {
     return [...this.seclog.lines.map(oldLine), ...this.kidsLog.lines].sort((a, b) => b.at - a.at);
   }
@@ -419,9 +471,44 @@ export class Hub {
   }
 
   async setOwnerCredential(cred) {
-    this.owner = cred;
-    await this.state.put('owner', cred);
+    await this.storeOwner(cred);
     await this.log('owner-passkey');
+  }
+
+  /**
+   * What the owner's passkey signed about itself (`be`: it syncs to her phone), for one stored before that was kept: from
+   * then on her phone can answer with it (proto/intro.js ownerCredential). Never changes one already known.
+   */
+  async setOwnerFlags({ be, bs }) {
+    if (!this.owner || typeof this.owner.be === 'boolean' || typeof be !== 'boolean') return;
+    await this.storeOwner({ ...this.owner, be, bs: !!bs });
+  }
+
+  /** A higher signCount seen for the owner's passkey (proto/intro.js). */
+  async setOwnerCount(count) {
+    if (this.owner) await this.storeOwner({ ...this.owner, count });
+  }
+
+  /** The owner's passkey, in the owner record (spec 001 S3; hub.owner keeps the shape pages/central/webauthn.js wrote). */
+  storeOwner(cred) {
+    return this.writeProfiles(async () => {
+      const passkeys = [passkeyFromLegacy(cred)];
+      await this.state.put('profiles', [...this.profiles.values()].map((p) => (p.profile_id === this.ownerProfileId ? { ...p, passkeys } : p)));
+      // only this field, on the record itself: a change another caller made in memory meanwhile stays (78, S3a)
+      this.profiles.get(this.ownerProfileId).passkeys = passkeys;
+      this.owner = cred;
+      this.profilesEvent();
+    });
+  }
+
+  /**
+   * Every write of 'profiles' goes through one queue: each takes its picture of the records when its turn comes, so
+   * two writers never drop each other's change (78's review of S3a). A failure does not stop the queue.
+   */
+  writeProfiles(fn) {
+    const run = this.profilesQueue.then(fn);
+    this.profilesQueue = run.catch(() => {});
+    return run;
   }
 
   list() {
@@ -459,6 +546,7 @@ export class Hub {
     const held = setTimeout(() => this.rv === rv && !rv.closed && (this.rvBackoff = 0), 60_000);
     held.unref?.();
     if (this.win.state === 'open') for (const c of this.win.codes.values()) if (!c.killed) await this.rv.sub(c.tokSid, { pairing: true }).catch(() => {});
+    await this.invites.resubscribe();
   }
 
   /** The days a device's ids are listened on: today and tomorrow, and yesterday for 10 minutes after midnight (§6.6). */
@@ -619,6 +707,7 @@ export class Hub {
     if (conv) return conv.next(frame);
     const route = this.idmap.get(hex(id));
     if (!route) return;
+    if (route.invite) return this.invites.deliver(route.invite, rcorr, frame);
     if (route.pairing) return this.pairMsg1(route, rcorr, frame);
     return this.reconnectMsg1(route, id, rcorr, frame);
   }
@@ -638,9 +727,12 @@ export class Hub {
    * Step 2: open the window. `uv` = a fresh owner passkey assertion verified by the page. `node`: «Añadir un
    * ordenador» (spec 001 FR-023), a window for a computer that will lend its engine: only once the owner has a passkey,
    * always with it, and with codes of their own prefix, which phones refuse.
+   * `person`: whose the device will be (spec 001 FR-073, owner 2026-12-27: «vincular siempre debería ir asociado a un
+   * usuario»), a profile id: the owner's (the default), a child's with its rules, or an adult's first device (pairPerson).
    */
-  async openWindow({ uv = false, node = false, by = 'qr' } = {}) {
+  async openWindow({ uv = false, node = false, by = 'qr', person = this.ownerProfileId } = {}) {
     if (by !== 'qr' && by !== 'code') throw new LinkError('range', 'pairing: by');
+    const who = node ? null : this.pairPerson(person);
     // A typed code (FR-054 for a computer that lends its engine, FR-054d for a device with no camera) and a computer's
     // window both need the owner's passkey: a device's QR window keeps today's rules.
     if ((node || by === 'code') && !this.owner) throw new LinkError('passkey-first', 'Crea antes tu passkey en «Seguridad».');
@@ -652,10 +744,31 @@ export class Hub {
       await this.state.put('meta', this.meta);
     }
     const now = this.now();
-    this.win = { state: 'open', kind: node ? 'node' : 'device', by, codes: new Map(), endsAt: now + PAIR_WINDOW_S * 1000, seen: new Set(), lockedHash: null, codeFails: 0 };
+    this.win = { state: 'open', kind: node ? 'node' : 'device', by, codes: new Map(), endsAt: now + PAIR_WINDOW_S * 1000, seen: new Set(), lockedHash: null, codeFails: 0, person: who };
     await this.drawFor(this.win);
     this.win.endTimer = setTimeout(() => this.closeWindow('timeout'), PAIR_WINDOW_S * 1000);
     await this.log('pair-window-open');
+  }
+
+  /**
+   * Who a new device is for (FR-073): {id, kind, name}, from the profile record. The owner; a child that has its rules (a
+   * child with none would have every request refused, `childOf`); or an adult who has no device yet (contracts/invite.md
+   * v3). The rest of an adult's devices are theirs to add, with their own key (welcome thread S4): a second one added by
+   * the owner could enter as that adult on the Central's own computer.
+   */
+  pairPerson(profileId) {
+    const rec = typeof profileId === 'string' ? this.profiles.get(profileId) : null;
+    if (!rec) throw new LinkError('not-found', 'no such person');
+    if (profileId === this.ownerProfileId) return { id: profileId, kind: 'owner', name: 'Principal' };
+    if (rec.kind === 'child' && rec.policy) return { id: profileId, kind: 'child', name: rec.name };
+    if (rec.kind === 'child') throw new LinkError('not-found', 'a child with no rules');
+    if (this.devicesOf(profileId).length) throw new LinkError('has-device', `${rec.name} ya tiene un aparato en tu Central. Si lo ha cambiado, quita antes el viejo.`);
+    return { id: profileId, kind: 'adult', name: rec.name };
+  }
+
+  /** The devices of a person, never a shared seat. */
+  devicesOf(profileId) {
+    return [...this.devices.values()].filter((d) => !d.local && d.profile_id === profileId);
   }
 
   /** The first code of a window, and its timer: a QR every PAIR_ROTATE_S, a typed code every CODE_TTL_S. */
@@ -1007,6 +1120,12 @@ export class Hub {
     });
     w.channel = channel;
     const certs = await peer.certs();
+    // FR-073: who the device will be, right before hello.hub on the same ordered ctl channel (78's frame takes one
+    // pair.for, only before hello.hub: at hello.hub it knows whether one comes, with no wait for an older Central).
+    // Only to a frame at least PAIR_PERSON_FROM; msg3 already told its version, authenticated.
+    if (w.kind === 'device' && appVerAtLeast(conv.info.app_ver, PAIR_PERSON_FROM)) {
+      await channel.send('ctl', { t: 'pair.for', kind: w.person.kind, name: w.person.name, by: '' });
+    }
     await channel.send('ctl', { t: 'hello.hub', bind: b64url(await computeBindDigests(conv.out.kBind, conv.out.hh, certs.own, certs.remote)), ...this.verFor(conv.info.app_ver) });
     const m = await withTimeout(hello, 15_000, 'handshake');
     if (!(await verifyBindDigests(conv.out.kBind, conv.out.hh, certs.own, certs.remote, b64urlDecode(m.bind, 32)))) {
@@ -1024,6 +1143,13 @@ export class Hub {
       w.conv = conv;
       w.where = 'local';
       return this.approveLocal(w);
+    }
+    // Every pairing names its person (FR-073). A frame older than PAIR_PERSON_FROM heard no pair.for and pairs only
+    // into the owner's profile: for anyone else it is told to update, and never lands in the owner's profile instead
+    // (a child's phone would enter as the owner). Not counted: nobody tried anything.
+    if (w.kind === 'device' && w.person.kind !== 'owner' && !appVerAtLeast(conv.info.app_ver, PAIR_PERSON_FROM)) {
+      await channel.send('ctl', { t: 'pair.denied', code: 'update' }).catch(() => {});
+      return this.failWindow('update', { count: false });
     }
     // Where the phone is only informs the owner; it never stops the pairing (SECURITY.md §12).
     const where = pairingWhere(m.near, verdict(sel), { rtt: sel?.rtt, hostPair: sel?.hostPair });
@@ -1126,6 +1252,60 @@ export class Hub {
     const now = this.now();
     const info = w.info;
     const old = this.devices.get(info.device_id);
+    // the person chosen when the window opened (FR-073), checked again: a child removed meanwhile pairs nobody, and
+    // only the main app joins a child's profile (no Claw or Code devices), as assignDevice says
+    // (the device checks pair.approved says the same kind and name as pair.for: what it was told is what it gets)
+    const who = w.person;
+    let now2;
+    try {
+      now2 = this.pairPerson(who.id);
+    } catch {
+      now2 = null;
+    }
+    if (!now2 || now2.kind !== who.kind || now2.name !== who.name) {
+      await w.channel.send('ctl', { t: 'pair.denied', code: 'no-person' }).catch(() => {});
+      await this.failWindow('no-person', { count: false });
+      return { ok: false, code: 'no-person' };
+    }
+    if (who.kind === 'child' && !KIDS_APPS.has(info.app)) {
+      await w.channel.send('ctl', { t: 'pair.denied', code: 'kids-app' }).catch(() => {});
+      await this.failWindow('kids-app', { count: false });
+      return { ok: false, code: 'kids-app' };
+    }
+    // a device this Central knows keeps its own profile: moving one is «Asociar a…» (profile.offer), with its rules
+    if (old && old.profile_id !== who.id) {
+      await w.channel.send('ctl', { t: 'pair.denied', code: 'known-device' }).catch(() => {});
+      await this.failWindow('known-device', { count: false });
+      return { ok: false, code: 'known-device' };
+    }
+    // w.done in the same turn as the session: a close from here on is the session's, never the window's
+    const res = await this.enrol({ info, psk0: w.conv.out.psk0, who, near: w.where === 'near', channel: w.channel, peer: w.peer, onAdopt: () => (w.done = true) });
+    if (!res.ok) {
+      // a channel already closed ended the window through the pairing handler
+      if (w.done) await this.failWindow('handshake', { count: false });
+      return res;
+    }
+    const d = res.device;
+    this.meta.failures = 0;
+    await this.state.put('meta', this.meta);
+    await this.log('paired', { device: d.device_id, name: d.name });
+    this.closeWindow('paired');
+    this.emit({ type: 'paired', device: d });
+    // a device straight into a child's profile: the profile's other devices hear it, as after «Asociar a…»
+    if (who.kind !== 'owner') this.emit({ type: 'profile-device-added', profile: who.id, device: d.name, notify: [...this.devices.values()].filter((x) => x.profile_id === who.id && x.device_id !== d.device_id).map((x) => x.device_id) });
+    await this.resubscribe();
+    return { ok: true, device: d };
+  }
+
+  /**
+   * A device everyone agreed on enters the Central in `who`'s profile (FR-073): its record, its keys, its session, and
+   * `pair.approved` as the first word it hears. The pairing window (finishApprove) and an invitation (proto/invites.js)
+   * end here alike. `extra`: more fields of the record. Resolves {ok: true, device}, or {ok: false, code: 'handshake'}
+   * with everything undone when the device never heard it.
+   */
+  async enrol({ info, psk0, who, near, channel, peer, onAdopt, extra = {} }) {
+    const now = this.now();
+    const old = this.devices.get(info.device_id);
     const d = {
       device_id: info.device_id,
       pub: b64url(info.pub),
@@ -1135,16 +1315,17 @@ export class Hub {
       platform: info.platform,
       app: info.app,
       scopes: { 'compute.llm': true, 'compute.media': true },
-      paired_near: w.where === 'near',
+      paired_near: near,
       paired_at: now,
       expires_at: now + RECORD_DAYS * 86_400_000,
       last_seen: now,
-      profile_id: b64url(this.hubId.slice(0, 16)),
+      profile_id: who.id,
       caps_reported: { installed: info.installed },
       // the frame's version at its latest session: which ways in this device can answer (spec local-profiles FR-130)
       app_ver: typeof info.app_ver === 'string' ? info.app_ver.slice(0, 32) : '',
       tools_auto: false,
       local: false,
+      ...extra,
       // A re-pairing never takes a device back (review of dd10b0b): the same device_id is the same static key, so it
       // keeps its lock and its v2 state, and the phone keeps min_ver and its v2 ids too (sat.js pair()).
       min_version: Math.max(1, old?.min_version ?? 1),
@@ -1155,34 +1336,57 @@ export class Hub {
     // A device the hub has no record of gets its v1 and v2 ids in the same shuffled pass, so the mailbox cannot tell
     // them apart. A known one already holds its v1 ids, so new v2 ids alone would stand out: it waits for enrollV2.
     if (old?.v2_listen || (!old && capable)) d.v2_listen = true;
-    if (old) await this.log('re-paired', { device: d.device_id });
     this.devices.set(d.device_id, d);
     // a re-paired device keeps what its old record knew about its clock (storage-sync-01)
-    const prevKeys = old ? await this.keys.get(`dev:${d.device_id}`) : null;
-    await this.keys.put(`dev:${d.device_id}`, await ratchet.newHubRecord(w.conv.out.psk0, nowS(now), prevKeys));
+    const keyId = `dev:${d.device_id}`;
+    const prevKeys = old ? await this.keys.get(keyId) : null;
+    await this.keys.put(keyId, await ratchet.newHubRecord(psk0, nowS(now), prevKeys));
     await this.saveDevices();
     // Listen on the new device's ids before telling it any, so that `proto` can go out in this pairing session.
     await this.resubscribe();
-    const ids = await this.rvIdsFor(d);
-    await w.channel.send('ctl', {
-      t: 'pair.approved', device_id: d.device_id, hub_name: this.name, ...ids,
+    // pair.approved never reached the device (its channel closed first): what was stored for it is undone. A new device
+    // would stay in the list as one that can never connect; a re-paired one would hold its old keys while the Central
+    // held the new ones, locked out until paired again, which a child's tablet shows at once (78, 2026-12-27). Only
+    // while the record is still this pairing's: a revoke in between stays a revoke.
+    const undo = async () => {
+      if (this.devices.get(d.device_id) === d) {
+        if (old) this.devices.set(old.device_id, old);
+        else this.devices.delete(d.device_id);
+        if (prevKeys) await this.keys.put(keyId, prevKeys);
+        else await this.keys.delete(keyId);
+        await this.saveDevices();
+        await this.resubscribe();
+      }
+      return { ok: false, code: 'handshake' };
+    };
+    const approved = {
+      t: 'pair.approved', device_id: d.device_id, hub_name: this.name, ...(await this.rvIdsFor(d)),
       caps: await this.caps(info.app_ver), scopes: Object.keys(d.scopes),
-      profile: { id: d.profile_id, kind: 'owner', name: 'Principal' },
-    });
+      profile: { id: who.id, kind: who.kind, name: who.name },
+    };
+    // Its session before pair.approved, as in approveLocal: a device speaks as soon as it hears it (a child's tablet
+    // asks for its rules; the owner writes right after «Usar esta Central»), and the pairing handler would drop that
+    // in silence. Adopted in the same turn as the send, so pair.approved is still the first word it hears after
+    // hello.hub, and a close from here on reaches onSessionClose, never a session left «committed» (78, 2026-12-27).
+    // A channel that closed in the awaits above was already handled by whoever opened it (the window, the invitation).
+    if (channel.closed) return undo();
+    onAdopt?.();
+    const sess = this.adoptSession(d.device_id, channel, peer, 0, true);
+    sess.appVer = typeof info.app_ver === 'string' ? info.app_ver : ''; // which words this frame knows (spec 001 FR-019)
+    approved.caps = this.scoped(sess, approved.caps); // what this device may do, from its first session on
+    channel.onMessage = (ch, m) => this.onSessionMessage(sess, ch, m);
+    channel.onClose = (code) => this.onSessionClose(sess, code);
+    try {
+      await channel.send('ctl', approved);
+    } catch (e) {
+      if (e?.code !== 'closed') throw e;
+      return undo();
+    }
+    // the security log says re-paired only once it happened: a re-pairing undone above logs nothing (78, 2026-12-27)
+    if (old) await this.log('re-paired', { device: d.device_id });
     // Pairing itself stays v1 while the QRs are v1 (release R1, SECURITY.md §15.4); a new satellite moves to v2 on
     // its next reconnection.
-    await this.offerV2(d, w.channel, info.app_ver).catch(() => {});
-    w.done = true;
-    this.meta.failures = 0;
-    await this.state.put('meta', this.meta);
-    await this.log('paired', { device: d.device_id, name: d.name });
-    const sess = this.adoptSession(d.device_id, w.channel, w.peer, 0, true);
-    sess.appVer = typeof info.app_ver === 'string' ? info.app_ver : ''; // which words this frame knows (spec 001 FR-019)
-    w.channel.onMessage = (ch, m) => this.onSessionMessage(sess, ch, m);
-    w.channel.onClose = (code) => this.onSessionClose(sess, code);
-    this.closeWindow('paired');
-    this.emit({ type: 'paired', device: d });
-    await this.resubscribe();
+    await this.offerV2(d, channel, info.app_ver).catch(() => {});
     return { ok: true, device: d };
   }
 
@@ -1444,9 +1648,13 @@ export class Hub {
     if ((d.min_version ?? 1) < 2) await channel.send('ctl', { t: 'rv.ids', ...(await this.rvIdsFor(d)) });
     await this.offerV2(d, channel, appVer);
     // a local device hears the Central's caps only once someone sits (spec local-profiles FR-020)
-    if (!d.local) await channel.send('ctl', { t: 'caps', caps: this.intro.withScope(sess, await this.caps(appVer)) });
+    if (!d.local) await channel.send('ctl', { t: 'caps', caps: this.scoped(sess, await this.caps(appVer)) });
     // an ask by phone opened in the last minute reaches this person's device as soon as it connects (FR-132)
     if (!d.local) await this.local.deviceUp(sess);
+    // and what the owner's phone missed of the invitations it made (contracts/invite.md)
+    if (!d.local) await this.invites.deviceUp(sess);
+    if (!d.local) await this.people.deviceUp(sess);
+    await this.offerAgain(sess);
     await this.log('session', { device: devId, gen });
   }
 
@@ -1457,6 +1665,7 @@ export class Hub {
       // Normal supersede (§6.5): tell the old one, abort its turns, close after the grace period.
       old.state = 'superseded';
       old.supersededAt = this.now();
+      this.people.sessionClosed(old); // the new one asks for what is here
       this.local.orphan(old); // a seat waits for the channel to bring it to the new session (FR-026)
       old.channel.send('ctl', { t: 'superseded' }).catch(() => {});
       for (const j of old.jobs.values()) j.cancel(Object.assign(new Error('superseded'), { code: 'hub-gone' }));
@@ -1473,6 +1682,7 @@ export class Hub {
   onSessionClose(sess, code) {
     for (const j of sess.jobs.values()) j.cancel(Object.assign(new Error('session closed'), { code: 'hub-gone' }));
     sess.jobs.clear();
+    this.people.sessionClosed(sess); // what comes for it now waits, and wakes the phone
     this.local.orphan(sess);
     sess.peer.close();
     if (this.sessions.get(sess.device_id) === sess) {
@@ -1678,10 +1888,17 @@ export class Hub {
       if (m.t === 'who.ticket') return sess.channel.send('rpc', { t: 'who.ticketed', cid: m.cid, ...this.local.issue(sess) }).catch(() => {});
       // spec 001 FR-055: device words only (a local seat's channel refuses them), and never a cut
       if (m.t === 'auth.ask' || m.t === 'node.introduce') return this.intro.onRpc(sess, m);
+      if (m.t.startsWith('invite.') || m.t.startsWith('house.') || m.t === 'home.link') return this.invites.onRpc(sess, m);
+      if (m.t.startsWith('people.')) return this.people.onRpc(sess, m);
     }
   }
 
   // ------------------------------------------------------------------ RPC enforcement (§9.1, §9.4, §10.3)
+
+  /** caps with what this session's device may also do: introduce a computer, invite people (owner's devices only), its messages here. */
+  scoped(sess, caps) {
+    return this.people.withScope(sess, this.invites.withScope(sess, this.intro.withScope(sess, caps)));
+  }
 
   /** `peerVer`: the device's authenticated app_ver, which picks the list of the Central's words it gets (hub.fp). */
   async caps(peerVer = '') {
@@ -2045,7 +2262,7 @@ export class Hub {
     const fp = { 1: caps.hub.fp, 2: (await fingerprintWords(this.me.static.publicKey, 2)).join(' · ') };
     for (const s of this.sessions.values()) {
       if (s.state !== 'committed' || (this.devices.get(s.device_id)?.local && !this.profileOf(s))) continue; // unseated: nothing yet
-      s.channel.send('ctl', { t: 'caps', caps: this.intro.withScope(s, { ...caps, hub: { ...caps.hub, fp: fp[wordsVersion(this.appVer, s.appVer)] } }) }).catch(() => {});
+      s.channel.send('ctl', { t: 'caps', caps: this.scoped(s, { ...caps, hub: { ...caps.hub, fp: fp[wordsVersion(this.appVer, s.appVer)] } }) }).catch(() => {});
     }
   }
 
@@ -2056,10 +2273,126 @@ export class Hub {
 
   // ------------------------------------------------------------------ profiles and parental policy (§21, §27; F4/F5 core)
 
-  async saveProfiles() {
-    await this.state.put('profiles', [...this.profiles.values()]);
+  saveProfiles() {
+    return this.writeProfiles(async () => {
+      await this.state.put('profiles', [...this.profiles.values()]);
+      this.profilesEvent();
+    });
+  }
+
+  profilesEvent() {
     // the page gets what the picker shows of a computer password (spec local-profiles), never its verifier
     this.emit({ type: 'profiles', profiles: [...this.profiles.values()].map(({ policy, login, ...p }) => ({ ...p, login: login === undefined ? undefined : loginNeeds(login) })) });
+  }
+
+  // ------------------------------------------------------------------ sealed profiles' vaults (spec 001 S3, proto/vaults.js)
+
+  /** A profile's newest stored vault (bytes), or null. */
+  async vaultOf(profileId) {
+    return (await this.state.get(`vault:${profileId}`))?.bytes ?? null;
+  }
+
+  /**
+   * Where the owner's key ceremony stands (spec 001 S3b, D-08, D-09): { step: 'copy' | 'done', code, day } once the
+   * vault is stored, or null. It holds no secret: the sheet's short code and the day it was made, for the screen.
+   */
+  async keyCeremony() {
+    const v = (await this.state.get('key-ceremony')) ?? null;
+    return v && KEY_STEPS.includes(v.step) ? v : null;
+  }
+
+  async setKeyCeremony({ step, code, day }) {
+    if (!KEY_STEPS.includes(step) || typeof code !== 'string' || !/^[0-9A-Z]{2}-[0-9A-Z]{2}$/.test(code) || !Number.isSafeInteger(day) || day < 0) throw new LinkError('range', 'key ceremony');
+    // In the kids log's own queue (78's review of S3d): a line is decided wholly before the step or wholly after it,
+    // never with a read of the step from before and a write after. ceremonyEpoch goes up before the write, so a
+    // sealedParent that read the old step from outside the queue does not keep it in its cache.
+    await this.kidsLog.inTurn(async () => {
+      this.ceremonyEpoch = (this.ceremonyEpoch ?? 0) + 1;
+      this.sealedParentCache = null;
+      await this.state.put('key-ceremony', { step, code, day });
+    });
+    // the key counts from now on (D-09): the kids' clear lines of before become parts at once (plan.md §S3d)
+    if (step === 'done') {
+      await this.kidsLog.migrate();
+      this.emit({ type: 'kids-activity', entry: null });
+    }
+  }
+
+  /**
+   * The parents a child's log is sealed to: those whose key counts, each with the seal key of the vault their record's
+   * pin accepts (78: never any vault found in the state). Null: the log stays in clear. In S3 only the owner can be
+   * sealed, and the owner's key counts once its copy is checked (key-ceremony `done`, D-09).
+   */
+  async kidsSealTo(childId) {
+    if (this.profiles.get(childId)?.kind !== 'child') return null;
+    const out = [];
+    for (const pid of this.policyOf(childId)?.parents ?? [this.ownerProfileId]) {
+      const s = await this.sealedParent(pid);
+      if (s) out.push(s);
+    }
+    return out.length ? out : null;
+  }
+
+  async sealedParent(pid) {
+    if (pid !== this.ownerProfileId) return null; // adults seal with S4
+    const rec = this.profiles.get(pid);
+    if (!rec?.sealed || typeof rec.sig_pub !== 'string' || !Number.isSafeInteger(rec.vault_g)) return null;
+    const epoch = this.ceremonyEpoch ?? 0;
+    const key = `${pid}/${rec.vault_ver}/${rec.sig_pub}/${epoch}`;
+    if (this.sealedParentCache?.key === key) return this.sealedParentCache.value;
+    let value = null;
+    if ((await this.keyCeremony())?.step === 'done') {
+      try {
+        const parsed = parseVault(await this.vaultOf(pid));
+        if (await verifyKeyChain(b64urlDecode(rec.sig_pub, 65), rec.vault_g, parsed)) value = { pid: parsed.outer.personId, sealPub: parsed.outer.sealPub };
+      } catch {
+        value = null;
+      }
+    }
+    // kept only if the step did not move while it was read (78: a stale «not yet» would hold until a restart)
+    if ((this.ceremonyEpoch ?? 0) === epoch) this.sealedParentCache = { key, value };
+    return value;
+  }
+
+  /** The kids' log as the owner opens it at the Central (H-01): every part, and the key that signs them (C-22). */
+  async kidsSealed() {
+    return { parts: await this.kidsLog.sealedParts(), hubPub: this.me.partSign.publicKey.slice(), open: this.kidsLog.openEntries() };
+  }
+
+  /** The versions kept of a profile's vault, newest first: [{ ver, g, at, bytes }] (contracts/wire.md §Versions). */
+  async keptVaults(profileId) {
+    return (await this.state.get(`vault-prev:${profileId}`)) ?? [];
+  }
+
+  /**
+   * Store a new version of a profile's vault (contracts/wire.md vault.put, §Rules and §Versions). `base` is the version
+   * the writer built on (0 for the first). One state transaction writes the vault, the versions kept and the profile
+   * record with its copies (D-15). Returns { ver }. Refusals: 'not-found', 'busy', 'stale', 'vault-invalid'
+   * (proto/vaults.js); nothing is written then.
+   */
+  putVault(profileId, bytes, { base }) {
+    // In the profiles queue: two versions for one profile never pass on the same base (78's review of S3a)
+    return this.writeProfiles(() => this.putVaultNow(profileId, bytes, { base }));
+  }
+
+  async putVaultNow(profileId, bytes, { base }) {
+    const profile = this.profiles.get(profileId);
+    if (!profile) throw new LinkError('not-found', 'profile');
+    this.vaultRates.take(profileId, this.now());
+    const stored = (await this.state.get(`vault:${profileId}`)) ?? null;
+    const takenBy = (pid) => [...this.profiles.values()].find((p) => p.person_id === pid)?.profile_id ?? null;
+    const next = await checkVersion({ profile, current: stored?.bytes ?? null, bytes, base, takenBy });
+    const at = this.now();
+    let kept = await this.keptVaults(profileId);
+    if (stored) {
+      kept = keepVersions(kept, { ...versionOf(stored.bytes), at: stored.at, bytes: stored.bytes }, at);
+    }
+    const copies = recordFieldsOf(next);
+    const list = [...this.profiles.values()].map((p) => (p.profile_id === profileId ? { ...p, ...copies } : p));
+    await this.state.putMany([[`vault:${profileId}`, { bytes: bytes.slice(), at }], [`vault-prev:${profileId}`, kept], ['profiles', list]]);
+    Object.assign(this.profiles.get(profileId), copies); // only the vault's copies, on the record itself
+    this.profilesEvent();
+    return { ver: next.outer.ver };
   }
 
   profileKeyState(profileId) {
@@ -2086,6 +2419,7 @@ export class Hub {
     if (kind === 'child' && !this.kidsFilterList) throw new LinkError('policy', 'Falta la lista de palabras del modo niños.');
     const now = this.now();
     const rec = newProfileRecord({ kind, name, avatar, age_band, ...(kind === 'child' ? { family } : {}), now });
+    if ([...this.profiles.values()].some((p) => p.profile_id !== this.ownerProfileId && sameName(p.name, rec.name))) throw new LinkError('name-taken', `Ya hay alguien que se llama ${rec.name} en tu Central.`);
     const st = await createProfileKeys(this.me.kek, rec.profile_id, now);
     rec.inbox_pub = st.epochs[0].inbox_pub;
     if (kind === 'child') {
@@ -2098,6 +2432,22 @@ export class Hub {
     await this.saveProfiles();
     await this.log('profile-created', { profile: rec.profile_id, kind });
     return rec.profile_id;
+  }
+
+  /**
+   * Take out a person who has no device: a name typed wrong, someone who never came. Only an adult whose profile holds
+   * nothing (not sealed): a child's profile keeps its activity, and removing a person with devices is the welcome's S6.
+   */
+  async removePerson(profileId, { uv = false } = {}) {
+    if (!uv) throw new LinkError('uv-required', 'Confirma con tu passkey');
+    const p = this.profiles.get(profileId);
+    if (!p || p.kind !== 'adult') throw new LinkError('not-found', 'no such person');
+    if (p.sealed || this.devicesOf(profileId).length) throw new LinkError('has-device', `${p.name} tiene aparatos en tu Central. Quítalos antes.`);
+    await this.invites.forgetPerson(profileId);
+    this.profiles.delete(profileId);
+    await this.saveProfiles();
+    await this.keys.delete(`profile:${profileId}`);
+    await this.log('profile-removed', { profile: profileId });
   }
 
   /**
@@ -2130,7 +2480,7 @@ export class Hub {
 
   /**
    * Put a device in a profile (§21.2): owner passkey; for an adult profile
-   * also that adult's own passkey (`adultUv`, the owner's cannot stand in);
+   * who already has a device, also that adult's own passkey (`adultUv`, the owner's cannot stand in);
    * and the holder's confirmation on the device itself. A move rotates the
    * old profile's epoch. Only the main app (elffuss.com, or its preview) joins a child
    * profile: no Claw or Code devices, no tools_auto.
@@ -2141,7 +2491,7 @@ export class Hub {
     const target = this.profiles.get(profileId);
     if (!d || !target) throw new LinkError('not-found', 'no such device or profile');
     if (d.local) throw new LinkError('policy', 'Este ordenador es de todos: quién lo usa se elige al entrar.');
-    if (target.kind === 'adult' && !adultUv) throw new LinkError('uv-required', `Hace falta la passkey de "${target.name}"`);
+    if (target.kind === 'adult' && this.devicesOf(profileId).length && !adultUv) throw new LinkError('uv-required', `Hace falta la passkey de "${target.name}"`);
     if (!confirmed) {
       await this.log('profile-declined', { device: devId, profile: profileId });
       throw new LinkError('profile-declined', `"${d.name}" no ha aceptado el perfil`);
@@ -2154,6 +2504,7 @@ export class Hub {
     // Every profile may ask for pictures (a child's policy still decides); a move gives the scopes of a fresh pairing.
     d.scopes = { 'compute.llm': true, 'compute.media': true };
     if (target.kind === 'child') d.tools_auto = false;
+    if (target.kind === 'child') await this.people.deviceGone(devId); // a child's messages do not go through here
     await this.saveDevices();
     await this.rotateIfKeyed(from);
     await this.log('profile-assigned', { device: devId, from, to: profileId });
@@ -2186,7 +2537,7 @@ export class Hub {
     const target = this.profiles.get(profileId);
     if (!d || !target) throw new LinkError('not-found', 'no such device or profile');
     if (d.local) throw new LinkError('policy', 'Este ordenador es de todos: quién lo usa se elige al entrar.');
-    if (target.kind === 'adult' && !adultUv) throw new LinkError('uv-required', `Hace falta la passkey de "${target.name}"`);
+    if (target.kind === 'adult' && this.devicesOf(profileId).length && !adultUv) throw new LinkError('uv-required', `Hace falta la passkey de "${target.name}"`);
     if (target.kind === 'child' && !KIDS_APPS.has(d.app)) throw new LinkError('policy', 'Solo la app Elffuss puede estar en un perfil infantil.');
     const sess = this.sessions.get(devId);
     if (!sess || sess.state !== 'committed') throw new LinkError('not-connected', `"${d.name}" tiene que estar abierto y conectado a tu Central.`);
@@ -2196,7 +2547,7 @@ export class Hub {
       const timer = setTimeout(() => this.settleOffer(offer, false), OFFER_TTL_MS);
       this.offers.set(offer, { devId, profileId, resolve, reject, timer });
     });
-    await sess.channel.send('ctl', { t: 'profile.offer', offer, profile: { name: target.name, kind: target.kind } });
+    await this.sayOffer(sess, offer, target);
     await this.log('profile-offer', { device: devId, profile: profileId });
     const yes = await answer;
     if (!yes) {
@@ -2204,6 +2555,21 @@ export class Hub {
       throw new LinkError('profile-declined', `"${d.name}" no ha aceptado el perfil`);
     }
     return this.assignDevice(devId, profileId, { uv, adultUv, confirmed: true });
+  }
+
+  sayOffer(sess, offer, { name, kind }) {
+    return sess.channel.send('ctl', { t: 'profile.offer', offer, profile: { name, kind } });
+  }
+
+  /**
+   * An offer still open when its device connects again: a page that reloads just then left it in a session that nobody
+   * listens to any more, and the parent waited three minutes for nothing (seen 2026-12-28).
+   */
+  async offerAgain(sess) {
+    for (const [id, o] of this.offers) {
+      const target = o.devId === sess.device_id && this.profiles.get(o.profileId);
+      if (target) await this.sayOffer(sess, id, target);
+    }
   }
 
   settleOffer(id, ok) {
@@ -2332,6 +2698,7 @@ export class Hub {
     d.tools_auto = false;
     await this.saveDevices();
     if (d.local) await this.local.end(devId, 'gone');
+    await this.invites.deviceGone(devId); // the invitations it made go with it
     this.scheduler.abortDevice(devId, Object.assign(new Error('suspended'), { code: 'suspended' }));
     const s = this.sessions.get(devId);
     if (s) {
@@ -2375,6 +2742,8 @@ export class Hub {
     this.devices.delete(devId);
     this.gateway.forget(devId);
     if (d.local) await this.local.forgetDevice(devId);
+    await this.invites.deviceGone(devId);
+    await this.people.deviceGone(devId);
     await this.keys.delete(`dev:${devId}`);
     await this.saveDevices();
     await this.resubscribe();
@@ -2388,6 +2757,8 @@ export class Hub {
     clearInterval(this.dayTimer);
     clearInterval(this.seatTimer);
     this.closeWindow('stop');
+    this.invites.stop();
+    this.people.stop();
     for (const id of [...this.offers.keys()]) this.settleOffer(id, false);
     for (const s of this.sessions.values()) s.channel.shut('stop');
     for (const s of this.nodeSessions.values()) s.channel.shut('stop');

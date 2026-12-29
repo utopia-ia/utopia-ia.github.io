@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
-// «Personas» on screen (001 people-in-chat F3; the screens Kiko approved, 18–22): one sheet with one's people, inviting
+// «Personas» on screen (001 people-in-chat F3; the screens the owner approved, 18–22): one sheet with one's people, inviting
 // by link or QR, accepting an invitation, a chat with one person, their card, the eighteen words; and, in the box of
 // the Elffuss chat, the @ that lists one's people and «dile a Vilma …», which never reaches the model: a card shows
 // exactly what goes and nothing goes without «Enviar». people/core.js does the work; this file only paints.
 //
-//   const people = createPeopleUi({ dialog, lang: () => 'es', input, form, unread: (n) => … })
+//   const people = createPeopleUi({ dialog, lang: () => 'es', input, form, unread: (n) => …, clear })
+//                                 clear(): put away what else covers the page, before a sheet nobody asked for opens
 //   people.open()                 the list            people.openChat(personId)
 //   people.pick()                 «Añadir persona a la conversación»: choose someone, or invite
 //   people.intercept(text)        true when the box's text was for a person (then the chat sends nothing)
@@ -56,6 +57,8 @@ const T = {
     blockedP: (n) => `You blocked ${n}.`, typeHere: 'Message', send: 'Send',
     today: 'Today', yesterday: 'Yesterday', you: 'You: ',
     sendTo: (n) => `Send to ${n}`, literal: 'What you wrote', change: 'Change', sendNow: 'Send',
+    lost: 'Not delivered', byCentrals: 'Your messages go from your Central to theirs', joined: 'You can write to each other now',
+    meetSub: (c) => `Their Central, "${c}", is connected with yours`, meetH: 'Connected with your Central', meetNote: 'Your messages will go from your Central to theirs, sealed end to end.', forCentral: (c) => `For whoever invited you to "${c}"`,
     noOne: (n) => `You have nobody called ${n}.`, inviteName: (n) => `Invite ${n}`, otherPerson: 'It is someone else',
     mention: 'Your people', inviteNew: 'Invite someone new', inviteNewSub: 'With a link or a QR code',
     pick: 'Add a person to the conversation', pickNote: 'A conversation with them opens: what you talked about with Elffuss stays with you.',
@@ -118,6 +121,8 @@ const T = {
     blockedP: (n) => `Has bloqueado a ${n}.`, typeHere: 'Mensaje', send: 'Enviar',
     today: 'Hoy', yesterday: 'Ayer', you: 'Tú: ',
     sendTo: (n) => `Enviar a ${n}`, literal: 'Lo que escribiste', change: 'Cambiar', sendNow: 'Enviar',
+    lost: 'No se ha entregado', byCentrals: 'Vuestros mensajes van de tu Central a la suya', joined: 'Ya podéis escribiros',
+    meetSub: (c) => `Su Central, "${c}", está conectada con la tuya`, meetH: 'Conectadas con tu Central', meetNote: 'Vuestros mensajes irán de tu Central a la suya, sellados de punta a punta.', forCentral: (c) => `Para quien te invitó a "${c}"`,
     noOne: (n) => `No tienes a nadie llamado ${n}.`, inviteName: (n) => `Invitar a ${n}`, otherPerson: 'Es otra persona',
     mention: 'Tus personas', inviteNew: 'Invitar a alguien nuevo', inviteNewSub: 'Con un enlace o un código QR',
     pick: 'Añadir persona a la conversación', pickNote: 'Se abre una conversación con esa persona: lo que has hablado con Elffuss no lo ve nadie.',
@@ -148,15 +153,6 @@ const T = {
 };
 
 const SVG = 'http://www.w3.org/2000/svg';
-
-/**
- * Sending files (photos, videos, documents, voice and video notes) waits for mb to take messages in pieces (elffuss-link
- * rv/ws.js, people/ws-fragments): Chrome sends every 1 MiB blob chunk fragmented, and the mb of Link 1.9.0 closes the
- * socket on a fragment. On when the release with that mb (1.10.0) is live on link-vm. Receiving files works either way.
- * Tests turn it on with window.__elffussPeopleFiles.
- */
-const FILES_ON = false;
-const filesOn = () => FILES_ON || globalThis.__elffussPeopleFiles === true;
 
 /** One DOM element: h('div', { class: 'x', onclick: f }, child, 'text', …). */
 function h(tag, attrs = {}, ...kids) {
@@ -210,7 +206,7 @@ const initial = (name) => ([...String(name || '?').trim()][0] || '?').toUpperCas
 const av = (name, key, size = '') => h('span', { class: `ppl-av ${size}`.trim(), 'data-c': colorOf(key || name), 'aria-hidden': 'true' }, initial(name));
 const shown = (c) => c?.localName || c?.name || '';
 
-export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null, form = null, unread = () => {}, mbBase } = {}) {
+export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null, form = null, unread = () => {}, clear = () => {}, mbBase } = {}) {
   const t = () => T[langOf() === 'es' ? 'es' : 'en'];
   const leader = typeof navigator !== 'undefined' && navigator.locks ? (fn) => navigator.locks.request('elffuss-people', fn) : null;
   const mb = mbBase ? createMb({ base: mbBase }) : createMb();
@@ -305,6 +301,8 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
 
   async function open(v = 'home', arg = null) {
     await ready();
+    const [m] = v === 'home' && !core.me ? core.meets : [];
+    if (m) { v = 'accept'; arg = { text: m.link, meet: m }; }
     stack = v === 'home' ? [{ v: 'home' }] : [{ v: 'home' }, { v, arg }];
     if (!dialog.open) dialog.showModal();
     paint();
@@ -385,6 +383,10 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       h('button', { class: 'ppl-row action', type: 'button', 'data-ppl': 'invite', onclick: () => go('invite') }, h('span', { class: 'icbox' }, icon('userplus')), h('div', { class: 't' }, h('b', { text: t().invite }), h('small', { text: t().inviteSub }))),
       h('button', { class: 'ppl-row', type: 'button', 'data-ppl': 'paste', onclick: () => go('paste') }, h('span', { class: 'icbox' }, icon('link')), h('div', { class: 't' }, h('b', { text: t().paste }), h('small', { text: t().pasteSub })))));
     if (pushSupported() && (core.contacts.length || core.invites.length || core.pending.length)) page.append(notifyGroup());
+    if (core.meets.length) {
+      page.append(h('h3', { class: 'ppl-sec', text: t().meetH }), h('div', { class: 'ppl-group', 'data-ppl': 'meets' }, ...core.meets.map((m) => h('button', { class: 'ppl-row', type: 'button', onclick: () => go('accept', { text: m.link, meet: m }) },
+        av(m.name, m.id), h('div', { class: 't' }, h('b', { text: m.name }), h('small', { class: 'wrap', text: t().meetSub(m.central) })), h('span', { class: 'ppl-aside' }, t().accept)))));
+    }
     const list = core.contacts;
     page.append(h('h3', { class: 'ppl-sec', text: t().yours(list.length) }));
     if (!list.length) page.append(h('p', { class: 'ppl-foot', text: t().noneYet }));
@@ -399,7 +401,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       page.append(h('div', { class: 'ppl-group' }, ...core.invites.map((i) => {
         const days = Math.max(1, Math.ceil((i.exp * 1000 - Date.now()) / 86_400_000));
         return h('div', { class: 'ppl-row' }, h('span', { class: 'icbox' }, icon('clock')),
-          h('button', { class: 'ppl-ttl', type: 'button', onclick: () => go('invited', i) }, h('div', { class: 't' }, h('b', { text: i.forName ? t().forName(i.forName) : t().forAnyone }), h('small', { text: t().expiresIn(days) }))),
+          h('button', { class: 'ppl-ttl', type: 'button', onclick: () => go('invited', i) }, h('div', { class: 't' }, h('b', { text: i.forName ? t().forName(i.forName) : i.central ? t().forCentral(i.central) : t().forAnyone }), h('small', { text: t().expiresIn(days) }))),
           h('button', { class: 'ppl-btn text', type: 'button', onclick: async () => { await core.cancelInvite(i.id); paint(); } }, t().cancel));
       })));
     }
@@ -514,7 +516,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     const st = v.arg;
     if (!st.preview && !st.error) {
       page.append(h('p', { role: 'status', text: t().connecting }));
-      core.readInvitation(st.text).then((p) => { st.preview = p; if (top() === v) paint(); }, (e) => { st.error = e.code || 'down'; if (top() === v) paint(); });
+      core.readInvitation(st.text).then((p) => { st.preview = p; if (top() === v) paint(); }, (e) => { st.error = e.code || 'down'; if (st.meet && st.error !== 'down') core.met(st.meet.id); if (top() === v) paint(); });
       return [bar({ title: t().people }), page];
     }
     if (st.error) {
@@ -532,7 +534,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       page.append(h('p', { class: 'ink', text: t().own }));
       return [bar({ title: t().people }), page];
     }
-    if (p.known) {
+    if (p.known && !st.meet) {
       page.append(h('p', { class: 'ink', text: t().known(p.name) }));
       return [bar({ title: t().people }), page];
     }
@@ -541,7 +543,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       page.append(...installSteps(st.text, p.name.split(/\s+/)[0]));
       return [bar({ title: t().people }), page];
     }
-    page.append(h('p', { text: t().acceptNote }));
+    page.append(h('p', { text: st.meet ? t().meetNote : t().acceptNote }));
     const err = h('p', { class: 'ppl-err', role: 'alert' });
     const name = core.me ? null : h('input', { class: 'ppl-input', id: 'ppl-myname', autocomplete: 'given-name', maxlength: 40, 'data-autofocus': true });
     if (name) page.append(h('div', { class: 'ppl-field' }, h('label', { for: 'ppl-myname', text: t().yourName }), name, h('small', { class: 'ppl-foot', text: t().yourNameHint })));
@@ -550,18 +552,21 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       yes.disabled = true;
       yes.textContent = t().preparing;
       try {
+        if (st.meet) taking.add(st.meet.id); // it is this one that takes it, not takeMeets
         if (!core.me) await core.createMe(name.value);
-        await core.acceptInvitation(p);
+        await core.acceptInvitation(p, { central: st.meet?.hid });
+        if (st.meet) core.met(st.meet.id);
         st.done = true;
         paint();
       } catch (x) {
         console.warn('[people] accept', x);
         err.textContent = x.code === 'schema' ? t().yourNameHint : errText(x.code, p.name);
+        if (st.meet) taking.delete(st.meet.id);
         yes.disabled = false;
         yes.textContent = t().accept;
       }
     } }, t().accept);
-    page.append(err, yes, h('button', { class: 'ppl-btn text', type: 'button', onclick: () => replace('home') }, t().noThanks));
+    page.append(err, yes, h('button', { class: 'ppl-btn text', type: 'button', onclick: () => { if (st.meet) core.met(st.meet.id); replace('home'); } }, t().noThanks));
     return [bar({ title: t().people }), page];
   }
 
@@ -571,6 +576,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     if (m.status === 'sent') return h('span', { 'aria-label': t().sentMark }, icon('check', 'ic ppl-tick'));
     if (m.status === 'delivered') return h('span', { 'aria-label': t().delivered }, icon('check2', 'ic ppl-tick'));
     if (m.status === 'read') return h('span', { 'aria-label': t().readMark }, icon('check2', 'ic ppl-tick read'));
+    if (m.status === 'lost') return h('span', { class: 'ppl-lost', text: t().lost });
     return null;
   }
 
@@ -591,7 +597,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     } else if (c.state === 'blocked') {
       dock.append(h('div', { class: 'ppl-held' }, h('span', { text: t().blockedP(shown(c)) + ' ' }), h('button', { class: 'ppl-btn text', type: 'button', onclick: async () => { await core.unblock(pid); paint(); } }, t().unblock)));
     } else {
-      dock.append(...composer(pid, filesOn()));
+      dock.append(...composer(pid));
     }
     fillFeed(feed, c);
     return [head, feed, dock];
@@ -599,7 +605,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
 
   // ---------------------------------------------------------------- the box of a chat with a person
   // [+] the text [video note] [voice note] — and send once there is text. «+» opens photo or video, camera, document.
-  function composer(pid, files = true) {
+  function composer(pid) {
     const status = h('p', { class: 'ppl-err', role: 'status', 'data-ppl': 'dock-status' });
     const ta = h('textarea', { rows: 1, 'aria-label': t().typeHere, placeholder: t().typeHere, enterkeyhint: 'send', 'data-ppl': 'box', 'data-autofocus': matchMedia('(pointer: fine)').matches ? true : null });
     const sendBtn = h('button', { class: 'ppl-send', type: 'submit', 'aria-label': t().send, 'data-ppl': 'send' }, icon('send'));
@@ -622,7 +628,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       ta.style.height = 'auto';
       ta.style.height = `${Math.min(ta.scrollHeight, 144)}px`;
       const typing = !!ta.value.trim();
-      sendBtn.hidden = files && !typing;
+      sendBtn.hidden = !typing;
       sendBtn.disabled = !typing;
       micBtn.hidden = noteBtn.hidden = typing;
     };
@@ -634,7 +640,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       ta.value = '';
       fit();
       try { await core.send(pid, text); } catch (x) { console.warn('[people] send', x); ta.value = text; fit(); }
-    } }, ...(files ? [plus, menu] : []), ta, ...(files ? [noteBtn, micBtn] : []), sendBtn, ...(files ? Object.values(pickers) : []));
+    } }, plus, menu, ta, noteBtn, micBtn, sendBtn, ...Object.values(pickers));
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); f.requestSubmit(); }
     });
@@ -838,7 +844,8 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     const c = core.contact(pid);
     if (!c) return home();
     const page = h('div', { class: 'ppl-page' },
-      h('div', { class: 'ppl-hero' }, av(shown(c), c.personId, 'lg'), h('b', { text: shown(c) }), h('small', {}, stateLine(c)), c.localName && c.localName !== c.name ? h('small', { text: c.name }) : null),
+      h('div', { class: 'ppl-hero' }, av(shown(c), c.personId, 'lg'), h('b', { text: shown(c) }), h('small', {}, stateLine(c)), c.localName && c.localName !== c.name ? h('small', { text: c.name }) : null,
+        core.byCentrals(pid) ? h('small', { 'data-ppl': 'by-centrals', text: t().byCentrals }) : null),
       h('div', { class: 'ppl-btns center' },
         h('button', { class: 'ppl-btn', type: 'button', onclick: () => replace('chat', pid) }, icon('bubble'), t().write),
         h('button', { class: 'ppl-btn ghost', type: 'button', 'data-ppl': 'compare', onclick: () => go('words', pid) }, icon('shield'), t().compare)),
@@ -955,9 +962,32 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     toastTimer = setTimeout(() => { toastEl?.remove(); toastEl = null; }, 6000);
   }
 
-  const totalUnread = () => core.contacts.reduce((n, c) => n + (c.state === 'blocked' ? 0 : c.unread || 0), 0);
+  // Somebody whose Central is now connected with this person's: both owners said so with their passkeys, over the words
+  // they read to each other (elffuss-link, contracts/invite.md), so their invitation is taken at once. Whoever has no
+  // name here yet is asked for it: the sheet's list keeps them until then.
+  const taking = new Set();
+  async function takeMeets() {
+    if (!core.me || !core.running) return;
+    for (const m of core.meets) {
+      if (taking.has(m.id)) continue;
+      taking.add(m.id);
+      try {
+        await core.acceptInvitation(await core.readInvitation(m.link), { central: m.hid, expected: m.name });
+        core.met(m.id);
+      } catch (e) {
+        console.warn('[people] meet', e);
+        if (['expired', 'gone', 'invalid', 'own'].includes(e.code)) core.met(m.id); // no use trying again
+      } finally {
+        taking.delete(m.id); // mb out of reach: when it is back ('online')
+      }
+    }
+  }
+
+  const totalUnread = () => core.contacts.reduce((n, c) => n + (c.state === 'blocked' ? 0 : c.unread || 0), 0) + core.meets.length;
   core.addEventListener('change', (e) => {
     unread(totalUnread());
+    if (['meet', 'state', 'online'].includes(e.what)) takeMeets();
+    if (e.what === 'meet' && core.state === 'none' && !document.querySelector('dialog[open]')) { clear(); open(); }
     if (e.what === 'message' && e.incoming) {
       const here = dialog.open && top().v === 'chat' && top().arg === e.personId && document.visibilityState === 'visible';
       if (!here) toast(e.personId, e.text || (e.media ? t().kind[e.media.round ? 'round' : e.media.type] : ''));
@@ -965,6 +995,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     if (e.what === 'contacts' && e.joined && dialog.open && top().v === 'accept') { replace('chat', e.personId); return; }
     // the person accepted while their invitation is on the inviter's screen: straight to the chat with them
     if (e.what === 'contacts' && e.joined && dialog.open && top().v === 'invited' && top().arg?.id === e.invite) { replace('chat', e.personId); return; }
+    if (e.what === 'contacts' && e.joined && !(dialog.open && top().v === 'chat' && top().arg === e.personId)) toast(e.personId, t().joined);
     if (!dialog.open) return;
     const v = top();
     if (v.v === 'chat' && (e.what === 'message' || e.what === 'online' || e.what === 'contacts') && (!e.personId || e.personId === v.arg)) {
@@ -1108,6 +1139,16 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     intercept,
     invitation: (text) => open('accept', { text }),
     /**
+     * What this chat does for Link's frame when its person, invited to a Central, connects their own with it
+     * (link-client.js `contact`): who they are here, and an invitation of theirs for whoever invited them.
+     */
+    contact: {
+      name: async () => { await ready(); return core.me?.name ?? ''; },
+      make: async ({ name }) => { await ready(); if (!core.me) await core.createMe(name); return (await core.invite()).link; },
+      drop: (link) => core.withdraw(link),
+      linked: (x) => core.linked(x),
+    },
+    /**
      * The installed app on a phone, nobody here yet: «¿Vienes por una invitación?» as a card in the empty chat (never
      * a sheet over it: it must not stand in front of the kids door, the Link sheet or an update), until there is a
      * person here or it is closed.
@@ -1119,7 +1160,7 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
       try { if (localStorage.getItem('elffuss.people.welcomed')) return; } catch { return; }
       const forget = () => { try { localStorage.setItem('elffuss.people.welcomed', '1'); } catch { /* — */ } card.remove(); };
       const card = h('section', { class: 'ppl-invite-card', 'data-ppl': 'invite-card', 'aria-label': t().welcomeH },
-        h('div', { class: 't' }, h('b', { text: t().welcomeH })), // one line: the empty chat has enough words (Kiko, 2026-12-19)
+        h('div', { class: 't' }, h('b', { text: t().welcomeH })), // one line: the empty chat has enough words (the owner, 2026-12-19)
         h('button', { class: 'ppl-btn', type: 'button', 'data-ppl': 'paste-invite', onclick: async () => {
           let text = '';
           try { text = (await navigator.clipboard.readText()).trim(); } catch { /* not allowed: paste by hand */ }

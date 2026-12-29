@@ -19,9 +19,10 @@
 //   Central → node   msg2, offer, {}         then the channel, hello.hub/hello, pair.ok and node.approved as for any node
 // The node side is Node.viaPhone (proto/node.js).
 
-import { LinkError, b64url, b64urlDecode, base32, concat, utf8 } from '../core/bytes.js';
+import { LinkError, b64url, b64urlDecode, base32, utf8 } from '../core/bytes.js';
 import { sha256 } from '../core/primitives.js';
-import { L, lv, sameBytes } from '../core/person-common.js';
+import { sameBytes } from '../core/person-common.js';
+import { phoneChallenge } from '../core/invite.js';
 import { Challenges, verifyAssertion } from '../core/assertion.js';
 import { NODE_INTRO_KNOCK, introFingerprint, parseNodeIntroQr } from '../core/qr.js';
 import { importPsk, pad } from '../core/noise.js';
@@ -30,9 +31,8 @@ import { RV_FRAME, openFrame, pairingOutputs, pairingResponder, sealFrame } from
 import { computeBindDigests, hubFingerprint, verifyBindDigests } from '../core/schedule.js';
 import { SecureChannel } from './channel.js';
 import { checkCompact } from './sdp.js';
-import { NODE_INTRO_FROM, PROTO_V2_FROM, RECORD_DAYS, appVerAtLeast, cleanName, dec, enc, fingerprintWords, nowS, wordsVersion } from './common.js';
+import { INVITE_FROM, NODE_INTRO_FROM, PROTO_V2_FROM, RECORD_DAYS, appVerAtLeast, cleanName, dec, enc, fingerprintWords, nowS, wordsOfFp, wordsVersion } from './common.js';
 import { INTRO_CODES } from './schemas.js';
-import { WORDS, WORDS_V2 } from './wordlist-es.js';
 
 export const INTRO_OP = 'node.approve';
 export const INTRO_KNOCK = NODE_INTRO_KNOCK;
@@ -70,13 +70,7 @@ export function introH(nfp) {
  * SHA-256("elffuss-link/v1/fp" || node_static_pub), whose first 55 bits are the words' indices (core/schedule.js
  * fingerprintIndices). `v`: the word list, 2 from WORDS_V2_FROM.
  */
-export function nfpWords(nfp, v = 2) {
-  if (!(nfp instanceof Uint8Array) || nfp.length !== 16) throw new LinkError('range', 'nfp');
-  let acc = 0n;
-  for (let i = 0; i < 8; i++) acc = (acc << 8n) | BigInt(nfp[i]);
-  const list = v === 2 ? WORDS_V2 : WORDS;
-  return Array.from({ length: 5 }, (_, i) => list[Number((acc >> BigInt(64 - 11 * (i + 1))) & 0x7ffn)]);
-}
+export const nfpWords = wordsOfFp;
 
 /**
  * The WebAuthn challenge for `auth.ch` (core/assertion.js Challenges): SHA-256(L('assert/v1') || hub_id || profile_id
@@ -84,7 +78,7 @@ export function nfpWords(nfp, v = 2) {
  * profile id from pairing.
  */
 export async function introChallenge({ hubId, profileId, nfp, ch }) {
-  return sha256(concat(L('assert/v1'), hubId, profileId, lv(utf8(INTRO_OP)), await introH(nfp), ch));
+  return phoneChallenge({ hubId, profileId, op: INTRO_OP, h: await introH(nfp), ch });
 }
 
 /** The stored owner passkey (pages/central/webauthn.js) as core/assertion.js wants it, or null when it cannot answer here. */
@@ -108,13 +102,16 @@ export class Introductions {
     this.running = null; // one introduction at a time, Central-wide
   }
 
-  /** The device behind a session that may introduce a computer now, or null. */
-  deviceOf(sess) {
+  /**
+   * The device behind a session the owner may act from now (a computer to introduce, an invitation: proto/invites.js), or
+   * null. `from`: the first frame version that knows those words.
+   */
+  deviceOf(sess, from = NODE_INTRO_FROM) {
     const h = this.hub;
     if (!sess || sess.node || sess.state !== 'committed' || h.sessions.get(sess.device_id) !== sess) return null;
     const d = h.devices.get(sess.device_id);
     if (!this.mayIntroduce(d)) return null;
-    return appVerAtLeast(sess.appVer ?? '', NODE_INTRO_FROM) ? d : null;
+    return appVerAtLeast(sess.appVer ?? '', from) ? d : null;
   }
 
   /** The record's own conditions: the owner's profile, «Es mío», not suspended, not local; and a passkey that can answer. */
@@ -151,15 +148,17 @@ export class Introductions {
     else delete d.mine;
     await h.saveDevices();
     if (on) await h.seclog.record({ kind: 'device.mine', actor: { t: 'owner' }, about: d.profile_id ?? null, target: { t: 'device', device: devId }, outcome: 'allowed' });
+    else await h.invites.deviceGone(devId);
     const s = h.sessions.get(devId);
-    if (s?.state === 'committed') await say(s, 'ctl', { t: 'caps', caps: this.withScope(s, await h.caps(s.appVer)) });
+    if (s?.state === 'committed') await say(s, 'ctl', { t: 'caps', caps: h.scoped(s, await h.caps(s.appVer)) });
   }
 
-  /** `auth.ask {op: 'node.approve', h}`: a fresh challenge for this session, or person.err. */
+  /** `auth.ask {op, h}`: a fresh challenge for this session and op, or person.err. */
   async ask(sess, m) {
     const h = this.hub;
     const err = (code) => say(sess, 'rpc', { t: 'person.err', code });
-    const d = this.deviceOf(sess);
+    const invite = m.op !== INTRO_OP; // the owner's phone and an invitation (proto/invites.js)
+    const d = this.deviceOf(sess, invite ? INVITE_FROM : NODE_INTRO_FROM);
     if (!d) return err('not-found');
     const now = h.now();
     const times = (this.asks.get(d.device_id) ?? []).filter((t) => t > now - 60_000);
@@ -176,8 +175,8 @@ export class Introductions {
     } catch {
       return err('not-found');
     }
-    const { cid, ch } = await this.challenges.issue({ hubId: h.hubId, profileId: b64urlDecode(h.ownerProfileId, 16), op: INTRO_OP, h: hb, session: sessionKey(sess) });
-    await say(sess, 'rpc', { t: 'auth.ch', op: INTRO_OP, cid: b64url(cid), ch: b64url(ch) });
+    const { cid, ch } = await this.challenges.issue({ hubId: h.hubId, profileId: b64urlDecode(h.ownerProfileId, 16), op: m.op, h: hb, session: sessionKey(sess) });
+    await say(sess, 'rpc', { t: 'auth.ch', op: m.op, cid: b64url(cid), ch: b64url(ch), ...(invite ? { cred: h.owner.id } : {}) });
   }
 
   /**
@@ -218,7 +217,7 @@ export class Introductions {
     const q = parseNodeIntroQr(m.qr, nowS(h.now()));
     if (!q.ok) throw refusal(q.code === 'qr-expired' ? 'expired' : 'denied');
     try {
-      await this.checkAssertion(d, m.auth, q.nfp, sess);
+      await this.checkAssertion(d, m.auth, await introH(q.nfp), sess);
     } catch (e) {
       q.psk.fill(0);
       await h.seclog.record({ kind: 'pair.failed', actor: { t: 'device', device: d.device_id, profile: d.profile_id }, about: d.profile_id, what: 'pairing', code: 'uv-required', outcome: 'denied' });
@@ -232,8 +231,11 @@ export class Introductions {
     return this.store(got, d);
   }
 
-  /** Step 4. Throws LinkError('uv-required') on anything off; on success the counter is kept. */
-  async checkAssertion(d, auth, nfp, sess) {
+  /**
+   * Step 4, and the same for an invitation (proto/invites.js): the owner's passkey answered the challenge this session
+   * asked for `op` over `h`. Throws LinkError('uv-required') on anything off; on success the counter is kept.
+   */
+  async checkAssertion(d, auth, hb, sess, { op = INTRO_OP, cls = 'owner-phone' } = {}) {
     const h = this.hub;
     const cred = ownerCredential(h.owner);
     if (!cred) throw refusal('uv-required');
@@ -248,16 +250,13 @@ export class Introductions {
       throw refusal('uv-required');
     }
     const profileId = b64urlDecode(h.ownerProfileId, 16);
-    const c = this.challenges.take(cid, { op: INTRO_OP, profileId, h: await introH(nfp) });
+    const c = this.challenges.take(cid, { op, profileId, h: hb });
     if (c.session !== sessionKey(sess)) throw refusal('uv-required'); // issued over another session, or before a reconnection
     const res = await verifyAssertion({ cred, id, cdj, ad, sig }, {
-      challenge: c.challenge, cls: 'owner-phone', op: INTRO_OP, profileId,
+      challenge: c.challenge, cls, op, profileId,
       session: { kind: 'device', local: !!d.local, ownerProfile: d.profile_id === h.ownerProfileId, mine: d.mine === true },
     });
-    if (res.count > cred.count && h.owner) {
-      h.owner = { ...h.owner, count: res.count };
-      await h.state.put('owner', h.owner);
-    }
+    if (res.count > cred.count && h.owner) await h.setOwnerCount(res.count); // kept in the owner record (spec 001 S3)
   }
 
   /** Steps 5 to 8: the pairing with the node, as its responder. Resolves {info, out, channel, peer}. */

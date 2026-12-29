@@ -19,6 +19,9 @@
 // The vault key is wrapped to the unlock key with hseal under
 //   ctx = L('unlock/v1') || person_id || lineage_id || u32(g) || t || H(id)
 // so an entry moved to another person, lineage, generation, type or credential does not open.
+//
+// A `prf` key also carries the salt its PRF input was made from (C-23, vault-format v2.3): public, in the outer part
+// and in the ring, so a device holding nothing but the vault's bytes can ask the passkey again.
 
 import { LinkError, concat, isBytes, wipe } from './bytes.js';
 import { checkHybridPub, hopen, hseal } from './hseal.js';
@@ -32,6 +35,7 @@ const TYPE_OF = new Map(Object.entries(UNLOCK_TYPES).map(([k, v]) => [v, k]));
 export const EC_W_MIN = 12 + 100 + 16;
 export const EC_W_MAX = 12 + 200 + 16;
 export const PRF_LEN = 32;
+export const PRF_SALT = 32;
 
 export function typeCode(t) {
   const c = typeof t === 'number' ? t : UNLOCK_TYPES[t];
@@ -96,9 +100,11 @@ function pubOfPkcs8(pkcs8) {
  * A new unlock key for secret `S` (a 32-byte PRF output or the 16-byte sheet entropy). Returns the public record
  * that goes into the ring, and the private halves for an immediate open. The caller wipes `S`.
  */
-export async function newUnlockKey(S, { personId, t, id, day, list }) {
+export async function newUnlockKey(S, { personId, t, id, day, list, salt = null }) {
   checkSecret(S);
   checkPerson(personId);
+  // the salt S was asked with: a prf key has exactly one, any other key none (it would mean nothing there)
+  if (t === 'prf' ? !isBytes(salt) || salt.length !== PRF_SALT : salt !== null) throw new LinkError('range', 'PRF salt');
   const kem = await kemPair(S, personId, t, id);
   const subtle = getSubtle();
   const ec = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
@@ -110,7 +116,7 @@ export async function newUnlockKey(S, { personId, t, id, day, list }) {
     const n = randomBytes(12);
     const ecW = concat(n, await aeadEncrypt(await symKey(S, personId, t, id), n, await ecwAad(personId, t, id), pkcs8));
     const ecPriv = await subtle.importKey('pkcs8', pkcs8, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-    const key = { t: typeName(typeCode(t)), id: id.slice(), ec_pub: ecPub, ek: kem.publicKey, ec_w: ecW, made_day: day, list: list ?? null };
+    const key = { t: typeName(typeCode(t)), id: id.slice(), ec_pub: ecPub, ek: kem.publicKey, ec_w: ecW, made_day: day, list: list ?? null, ...(t === 'prf' ? { salt: salt.slice() } : {}) };
     return { key, priv: { ec: ecPriv, kem: kem.privateKey, pub: { ec: ecPub, kem: kem.publicKey } } };
   } finally {
     wipe(pkcs8);
@@ -188,7 +194,7 @@ export async function openVaultKey(priv, key, w, ids) {
  */
 export function prfInput(personId, salt) {
   checkPerson(personId);
-  if (!isBytes(salt) || salt.length !== 32) throw new LinkError('range', 'PRF salt');
+  if (!isBytes(salt) || salt.length !== PRF_SALT) throw new LinkError('range', 'PRF salt');
   return sha256(concat(L('prf/v1'), personId, salt));
 }
 

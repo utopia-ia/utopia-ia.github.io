@@ -33,7 +33,7 @@ const AFTER_OK = new RegExp(`^ (?:(?:a|al|en|por|to|into|for)\\s+)?(?:(?:un|una|
 const OTHER = /\b(?:imagen|foto|fotografia|dibujo|picture|image|photo|video|app|aplicacion|juego|game|boton|button|cancion|song|letra de|lyrics|mi web|mi pagina|mi blog|my site|my website|my page|un div|css|html|word|excel|documento|document|correo|email|texto|text|cv|curriculum)\b/;
 const SUBJECT = /\b(?:cambia(?:mos)? de tema|cambiemos de tema|change the subject|otro tema|de que tema)\b/;
 const HOW = /^ (?:como|que|cual|por que|how|what|which|why)\b/;
-// «Quiero que tengas un color más claro» (also as Kiko typed it: «quiero que tenas…»), «quiero que te pongas en verde».
+// «Quiero que tengas un color más claro» (also as the owner typed it: «quiero que tenas…»), «quiero que te pongas en verde».
 const WISH = new RegExp(`\\bquiero que (?:te pongas|tengas|tenas|tegas|tenga|seas|estes|uses|lleves|cambies)\\b.{0,30}\\b(?:${LOOK}|${COLOUR})\\b`);
 // The look and what it should become, with no verb: «letra más grande», «un color más claro», «quiero otro color».
 const LOOK_ONLY = new RegExp(`^ (?:(?:pon|ponme|quiero|quisiera|usa)\\s+)?(?:un |una |otro |otra |el |la |los |las )?${LOOK}(?: (?:mas |muy )?(?:${COLOUR}|grande|grandes|pequena|pequenas|redond[oa]s?|bonit[oa]s?|distint[oa]s?|diferentes?))?(?: por favor| please)? $`);

@@ -101,7 +101,57 @@ export class MemoryKeyStore {
     this.map.delete(id);
   }
 
+  /** Several puts and deletes as one: all of them, or none (contracts/profile-record.md, D-15). */
+  async putMany(puts, deletes = []) {
+    try {
+      for (const [, value] of puts) structuredClone(value); // refuse before writing anything, as IndexedDB would
+    } catch {
+      throw new LinkError('unsupported', 'value cannot be stored (structured clone failed)');
+    }
+    for (const [id, value] of puts) this.map.set(id, value);
+    for (const id of deletes) this.map.delete(id);
+  }
+
+  /** Nothing on disk to scrub; counted, so a test can see that a delete asked for it. */
+  async scrub() {
+    this.scrubs = (this.scrubs ?? 0) + 1;
+  }
+
   async close() {}
+}
+
+/** at-rest rule 6: how much filler forces Chromium to compact what was deleted (4 MB, measured 2026-12-18). */
+export const SCRUB_BYTES = 4 * 1024 * 1024;
+
+/**
+ * After deleting text from IndexedDB (contracts/at-rest.md rule 6): write and delete SCRUB_BYTES of random filler in
+ * a database of the same origin, `elffuss-scrub`, which in Chromium forces the compaction that drops what was
+ * deleted. Nothing promises erasure (rule 10); this only stops the bytes from lying there until some later write.
+ */
+export async function scrubIdb({ bytes = SCRUB_BYTES, chunk = 256 * 1024 } = {}) {
+  if (typeof indexedDB === 'undefined') return;
+  const open = indexedDB.open('elffuss-scrub', 1);
+  open.onupgradeneeded = () => {
+    if (!open.result.objectStoreNames.contains('fill')) open.result.createObjectStore('fill');
+  };
+  const db = await req(open);
+  const tx = (fn) => new Promise((resolve, reject) => {
+    const t = db.transaction('fill', 'readwrite');
+    fn(t.objectStore('fill'));
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error ?? new LinkError('storage', 'transaction aborted'));
+  });
+  try {
+    for (let at = 0, i = 0; at < bytes; at += chunk, i++) {
+      const fill = new Uint8Array(Math.min(chunk, bytes - at));
+      for (let o = 0; o < fill.length; o += 65536) crypto.getRandomValues(fill.subarray(o, o + 65536));
+      await tx((s) => s.put(fill, i));
+    }
+    await tx((s) => s.clear());
+  } finally {
+    db.close();
+  }
 }
 
 function req(r) {
@@ -144,6 +194,24 @@ export async function openIdbKeyStore(dbName = 'elffuss-link-keys', storeName = 
       return run('readwrite', (s) => s.put(value, id)).then(() => undefined);
     },
     delete: (id) => run('readwrite', (s) => s.delete(id)).then(() => undefined),
+    // Several puts and deletes in one transaction: all of them, or none (contracts/profile-record.md, D-15).
+    putMany: (puts, deletes = []) => {
+      try {
+        for (const [, value] of puts) structuredClone(value);
+      } catch {
+        return Promise.reject(new LinkError('unsupported', 'value cannot be stored (structured clone failed)'));
+      }
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const s = tx.objectStore(storeName);
+        for (const [id, value] of puts) s.put(value, id);
+        for (const id of deletes) s.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new LinkError('storage', 'transaction aborted'));
+      });
+    },
+    scrub: () => scrubIdb(),
     close: async () => db.close(),
   };
 }

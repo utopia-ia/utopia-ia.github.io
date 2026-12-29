@@ -147,7 +147,7 @@ export async function sealPart({ childPid, day, part, parents, entries, sign }) 
     wipe(body);
     const p = { childPid, day, part, to, kc, n, ct };
     const signed = await partSigned(p);
-    if (signed.length > PART_MAX) throw new LinkError('range', 'part too large: start the next part');
+    if (signed.length + 64 > PART_MAX) throw new LinkError('range', 'part too large: start the next part'); // signature included
     return concat(signed, await sign(signed));
   } finally {
     wipe(dk);
@@ -163,7 +163,7 @@ export function parsePart(bytes) {
   p.n = r.raw(12);
   p.ct = r.lv(PART_MAX);
   p.signed = r.since(0);
-  if (p.signed.length > PART_MAX) throw bad('part too large');
+  if (p.signed.length + 64 > PART_MAX) throw bad('part too large');
   p.sig = r.raw(64);
   r.end();
   return p;

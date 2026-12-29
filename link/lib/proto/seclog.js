@@ -30,6 +30,11 @@ export const KINDS = Object.freeze({
   'device.old-message': 'attack',
   'device.old-message-far': 'attack',
   'device.clock-off': 'attack',
+  // an invitation by link (contracts/invite.md): the code wrong three times, two devices with one link, or a device that
+  // came with it after it had been used
+  'invite.wrong-code': 'attack',
+  'invite.crowd': 'attack',
+  'invite.reuse': 'attack',
   'access.probe': 'attack',
   'skill.denied': 'attack',
   'skill.killed': 'attack',
@@ -66,6 +71,15 @@ export const KINDS = Object.freeze({
   'device.mine': 'admin',
   'device.upgraded': 'admin',
   'profile.created': 'admin',
+  'profile.removed': 'admin',
+  'invite.created': 'admin',
+  'invite.cancelled': 'admin',
+  'invite.expired': 'admin',
+  'invite.refused': 'admin',
+  'invite.met': 'admin',
+  // another Central this one is connected with, by both owners (002 contracts/central-home.md)
+  'home.linked': 'admin',
+  'home.unlinked': 'admin',
   'profile.offered': 'admin',
   'profile.assigned': 'admin',
   'profile.declined': 'admin',
@@ -113,6 +127,7 @@ const DAY = 86_400_000;
 
 const DEVICE = /^[a-z2-7]{1,64}$/;
 const B64_16 = /^[A-Za-z0-9_-]{22}$/;
+const B64_32 = /^[A-Za-z0-9_-]{43}$/;
 const SKILL = /^[a-z][a-z0-9-]{1,31}$/;
 const CODE = /^[a-z0-9][a-z0-9-]{0,23}$/;
 
@@ -143,13 +158,17 @@ function actorOf(a) {
   }
 }
 
-/** What an admin line acted on: { t: 'device', device } | { t: 'profile', profile } | { t: 'node', node } | { t: 'skill', skill }. */
+/**
+ * What an admin line acted on: { t: 'device', device } | { t: 'profile', profile } | { t: 'node', node } |
+ * { t: 'skill', skill } | { t: 'home', home }: another Central, by its home id, never its name.
+ */
 function targetOf(x) {
   if (!plain(x) || !own(x, 't')) return null;
   if (x.t === 'device' && onlyKeys(x, ['t', 'device']) && str(x.device, DEVICE)) return make({ t: 'device', device: x.device });
   if (x.t === 'profile' && onlyKeys(x, ['t', 'profile']) && str(x.profile, B64_16)) return make({ t: 'profile', profile: x.profile });
   if (x.t === 'node' && onlyKeys(x, ['t', 'node']) && str(x.node, DEVICE)) return make({ t: 'node', node: x.node });
   if (x.t === 'skill' && onlyKeys(x, ['t', 'skill']) && str(x.skill, SKILL)) return make({ t: 'skill', skill: x.skill });
+  if (x.t === 'home' && onlyKeys(x, ['t', 'home']) && str(x.home, B64_32)) return make({ t: 'home', home: x.home });
   return null;
 }
 
@@ -186,7 +205,7 @@ export function shapeOf(input) {
 }
 
 const actorKey = (a) => (a.t === 'device' ? `d:${a.device}` : a.t === 'node' ? `n:${a.node}` : a.t === 'skill' ? `s:${a.skill}` : a.t === 'person' ? `p:${a.person}:${a.via}` : a.t);
-const targetKey = (x) => (x ? `${x.t}:${x.device ?? x.profile ?? x.node ?? x.skill}` : '');
+const targetKey = (x) => (x ? `${x.t}:${x.device ?? x.profile ?? x.node ?? x.skill ?? x.home}` : '');
 const foldKey = (f) => [f.kind, actorKey(f.actor), f.about ?? '', targetKey(f.target), f.what ?? '', f.code ?? '', f.outcome].join('|');
 const localDayStart = (ms) => {
   const d = new Date(ms);
@@ -235,9 +254,25 @@ export const NOTICE_RULES = Object.freeze({
   // spec 001 FR-055: a computer added from the owner's phone opens a notice every time, one per computer
   // («Has añadido "<ordenador>" desde "<aparato>"», with «Quitar»). Added at the Central by the owner: no notice.
   'node.added': { count: 1, per: 'target', actors: ['device'] },
+  // contracts/invite.md: an invitation made, or its device let in, from the owner's phone (at the Central she did it
+  // herself, here); and what says somebody else had the link, always. One per person or device.
+  'invite.created': { count: 1, per: 'target', actors: ['device'] },
+  'device.paired': { count: 1, per: 'target', actors: ['device'] },
+  // this Central connected with another from the owner's phone: always, one per Central, with «Desconectar»
+  'home.linked': { count: 1, per: 'target', actors: ['device'] },
+  'invite.refused': { count: 1, per: 'target' },
+  'invite.wrong-code': { count: 1, per: 'target' },
+  'invite.crowd': { count: 1, per: 'target' },
+  'invite.reuse': { count: 1, per: 'target' },
   // FR-134: «No soy yo» on that person's phone, twice in a day: someone at the computer keeps asking as them
   'login.phone.denied': { count: 1, per: 'actor', daily: true },
 });
+
+/**
+ * What a device marked «Es mío» does that is written down although it is the owner's own (rule 2): it changes who or
+ * what is in the Central, and only such a device can do it.
+ */
+const OWN_ADMIN = Object.freeze(['node.added', 'invite.created', 'invite.cancelled', 'invite.expired', 'invite.refused', 'invite.met', 'home.linked', 'device.paired']);
 
 /** Reconnect failures that are evidence (rule 8); any other is an ordinary reconnect, shown live and never stored. */
 export const EVIDENCE = Object.freeze(['ratchet', 'intermediary']);
@@ -283,6 +318,7 @@ export function legacyFact(what, extra = {}, { profileOf = () => null } = {}) {
         ? dev ? { kind: 'device.clone', actor: dev, about, ...(x.why === 'clock-far' ? { code: 'clock-far' } : {}), outcome: 'denied' } : null
         : admin('device.suspended', onDevice);
     case 'profile-created': return admin('profile.created', { ...onProfile, about: profile });
+    case 'profile-removed': return admin('profile.removed', { ...onProfile, about: profile });
     case 'policy': return admin('policy.changed', { ...onProfile, about: profile });
     case 'profile-epoch': return admin('profile.epoch', { ...onProfile, about: profile });
     case 'profile-offer': return admin('profile.offered', onDevice);
@@ -405,9 +441,9 @@ export class SecLog {
     }
     // rule 1: the owner appears only in administration lines
     if (f.actor.t === 'owner' && f.cat !== 'admin') return (this.refused++, null);
-    // rule 2: a device marked «Es mío» is the owner's own: only evidence about it, and the machine-rate fact; and a
-    // computer it added (FR-055), which only such a device can do and which always leaves its line and notice
-    if (f.actor.t === 'device' && this.isMine(f.actor.device) && f.cat !== 'attack' && f.kind !== 'limit.rate' && f.kind !== 'node.added') return null;
+    // rule 2: a device marked «Es mío» is the owner's own: only evidence about it, and the machine-rate fact; and
+    // what it changed in the Central (OWN_ADMIN), which always leaves its line
+    if (f.actor.t === 'device' && this.isMine(f.actor.device) && f.cat !== 'attack' && f.kind !== 'limit.rate' && !OWN_ADMIN.includes(f.kind)) return null;
     // rule 3: what someone does with their own things is their use
     if (f.cat === 'access' && f.actor.t === 'device' && f.actor.profile && f.actor.profile === f.about) return null;
     const day = FOLD_DAY.includes(f.kind);

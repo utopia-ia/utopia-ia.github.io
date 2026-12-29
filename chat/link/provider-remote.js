@@ -23,6 +23,16 @@
 // What comes back is untrusted text from another computer: tool calls in it
 // are proposals the product must ask about (client/taint.js), never orders.
 
+// The protocol takes this many messages in one request (proto/schemas.js). With a long context a conversation can have
+// more: the newest go, from one of the user's.
+const MAX_MESSAGES = 512;
+function newest(history) {
+  if (history.length <= MAX_MESSAGES) return history;
+  const last = history.slice(-MAX_MESSAGES);
+  const from = last.findIndex((m) => m.role === 'user');
+  return from > 0 ? last.slice(from) : last;
+}
+
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function createRemoteProvider(link, { maxTokens = 3000 } = {}) {
@@ -69,7 +79,8 @@ export function createRemoteProvider(link, { maxTokens = 3000 } = {}) {
       sampling = { ...sampling, ...(o || {}) };
     },
     ultimaMedida: () => last,
-    contextoEfectivo: () => 0,
+    // The Central's, for the model it has loaded; 0 with one of before it said it (the product then learns it from ContextFull).
+    contextoEfectivo: () => link.status.hub?.ctx?.[model()] ?? 0,
     prefiereCompacto: () => false,
     modeloEtiqueta: () => model(),
     models: () => (model() ? [{ id: `remote:${model()}`, label: model() }] : []),
@@ -81,7 +92,7 @@ export function createRemoteProvider(link, { maxTokens = 3000 } = {}) {
       let partial = '';
       try {
         const r = await link.llm(
-          { model: key, system: String(system ?? ''), history: history.map((m) => ({ role: m.role, content: String(m.content ?? '') })), reason: sampling.razonar === false ? false : null, maxTokens, ...(o.ifFull === 'error' ? { ifFull: 'error' } : {}) },
+          { model: key, system: String(system ?? ''), history: newest(history).map((m) => ({ role: m.role, content: String(m.content ?? '') })), reason: sampling.razonar === false ? false : null, maxTokens, ...(o.ifFull === 'error' ? { ifFull: 'error' } : {}) },
           {
             signal: o.signal,
             onTok: (t) => {

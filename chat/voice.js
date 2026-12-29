@@ -237,7 +237,7 @@ export function createVoice(hooks) {
   }
 
   // ---------- One download for everything a mode needs ----------
-  // Kiko: «tiene que bajar todos los modelos que necesite del tirón, no ir uno a uno». Choosing a mode works out every
+  // The owner: «tiene que bajar todos los modelos que necesite del tirón, no ir uno a uno». Choosing a mode works out every
   // file it will use here (the chat model if missing, Whisper, the voice detector, the voice of the page's language
   // and of the other one when the browser speaks it too), asks once with the total, downloads them together (three
   // at a time, through the model store, which keeps what arrived: a retry goes on from there), and only then loads
@@ -906,7 +906,7 @@ export function createVoice(hooks) {
     x.addEventListener('click', () => closePop());
     head.append(h, x);
     // The two ways to use the voice, big; «Texto» (the voice off) under them, smaller; the settings folded below
-    // (Kiko: «botones de las opciones más grandes, pon las dos principales y luego más opciones debajo, pero que no
+    // (the owner: «botones de las opciones más grandes, pon las dos principales y luego más opciones debajo, pero que no
     // se vea del tirón»). One radio group for the three, arrows move between them.
     const group = document.createElement('div');
     group.className = 'vp-modes'; group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-labelledby', 'voice-pop-h');

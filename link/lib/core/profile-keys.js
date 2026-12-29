@@ -35,8 +35,20 @@ export const KIDS_ANIMALS = Object.freeze(['zorro', 'gato', 'rana', 'oso', 'cone
 export const DEFAULT_FAMILY = Object.freeze([Object.freeze({ label: 'papá', avatar: 'oso' }), Object.freeze({ label: 'mamá', avatar: 'buho' })]);
 export const MAX_EPOCHS = 256;
 
+const B64_8 = /^[A-Za-z0-9_-]{11}$/;
 const B64_16 = /^[A-Za-z0-9_-]{22}$/;
 const B64_65 = /^[A-Za-z0-9_-]{87}$/;
+const B64_1184 = /^[A-Za-z0-9_-]{1579}$/;
+const B64_CRED = /^[A-Za-z0-9_-]{2,1364}$/; // a credential id: 1–1023 bytes
+const B64_SPKI = /^[A-Za-z0-9_-]{2,734}$/; // up to 550 bytes (RSA 2048, P-09)
+
+/**
+ * Copies of a sealed profile's vault, `null` until its first vault (contracts/profile-record.md, spec 001 S3): the
+ * Central rebuilds them from the stored vault on every load and never trusts them over it (D-15).
+ */
+export const SEAL_FIELDS = Object.freeze(['person_id', 'lineage_id', 'seal_pub', 'sig_pub', 'vault_ver', 'vault_g']);
+/** One owner passkey in the owner record (contracts/profile-record.md §passkeys). */
+export const PASSKEY_FIELDS = Object.freeze(['cred_id', 'spki', 'alg', 'user_handle', 'prf', 'be', 'bs', 'attachment', 'aaguid', 'count', 'added_at', 'last_used']);
 const FOLDER = /^[\p{L}\p{N} -]{1,32}$/u;
 
 const bad = (why) => new LinkError('profile-invalid', why);
@@ -65,9 +77,9 @@ function folderFrom(name) {
 }
 
 /**
- * A new profile record. Closed shape per kind (§21.1): `passkeys` only for
- * adults, `policy` and `age_band` only for children; `sealed` is false until
- * the sealed profile exists (F8).
+ * A new profile record. Closed shape per kind (§21.1, contracts/profile-record.md): `passkeys` for the owner and
+ * adults, `policy` and `age_band` only for children; `sealed` is false and the seal fields null until the person's
+ * first vault is stored (spec 001 S3).
  */
 export function newProfileRecord({ kind, name, avatar = null, folder_name, age_band, family, now, profile_id = newProfileId() }) {
   if (!PROFILE_KINDS.includes(kind)) throw bad('kind');
@@ -75,9 +87,9 @@ export function newProfileRecord({ kind, name, avatar = null, folder_name, age_b
   const clean = [...name.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim()].slice(0, 32).join('');
   const rec = {
     profile_id, kind, name: clean, avatar, folder_name: folder_name ?? folderFrom(clean), created_at: now,
-    epoch: 0, inbox_pub: null, sealed: false,
+    epoch: 0, inbox_pub: null, sealed: false, ...Object.fromEntries(SEAL_FIELDS.map((k) => [k, null])),
   };
-  if (kind === 'adult') rec.passkeys = [];
+  if (kind === 'owner' || kind === 'adult') rec.passkeys = [];
   if (kind === 'child') {
     rec.policy = null;
     rec.age_band = age_band;
@@ -88,10 +100,11 @@ export function newProfileRecord({ kind, name, avatar = null, folder_name, age_b
 
 export function validateProfileRecord(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) throw bad('not an object');
-  const base = ['profile_id', 'kind', 'name', 'avatar', 'folder_name', 'created_at', 'epoch', 'inbox_pub', 'sealed'];
-  const extra = r.kind === 'adult' ? ['passkeys'] : r.kind === 'child' ? ['policy', 'age_band', 'family'] : [];
+  const base = ['profile_id', 'kind', 'name', 'avatar', 'folder_name', 'created_at', 'epoch', 'inbox_pub', 'sealed', ...SEAL_FIELDS];
+  const extra = r.kind === 'owner' || r.kind === 'adult' ? ['passkeys'] : r.kind === 'child' ? ['policy', 'age_band', 'family'] : [];
   const want = new Set([...base, ...extra]);
-  for (const k of Object.keys(r)) if (!want.has(k)) throw bad(`field ${k}`);
+  // `login` is the computer password (spec local-profiles, 3d's): present or not, its own module checks it
+  for (const k of Object.keys(r)) if (!want.has(k) && k !== 'login') throw bad(`field ${k}`);
   for (const k of want) if (!(k in r)) throw bad(`missing ${k}`);
   if (!PROFILE_KINDS.includes(r.kind)) throw bad('kind');
   if (typeof r.profile_id !== 'string' || !B64_16.test(r.profile_id)) throw bad('profile_id');
@@ -100,9 +113,24 @@ export function validateProfileRecord(r) {
   if (r.avatar !== null && (typeof r.avatar !== 'string' || [...r.avatar].length > 32)) throw bad('avatar');
   if (typeof r.folder_name !== 'string' || !FOLDER.test(r.folder_name.normalize('NFC'))) throw bad('folder_name');
   if (!Number.isSafeInteger(r.created_at) || r.created_at < 0) throw bad('created_at');
-  if (!Number.isSafeInteger(r.epoch) || r.epoch < 0 || r.epoch >= MAX_EPOCHS) throw bad('epoch');
-  if (r.inbox_pub !== null && (typeof r.inbox_pub !== 'string' || !B64_65.test(r.inbox_pub))) throw bad('inbox_pub');
-  if (r.sealed !== false) throw bad('sealed profiles are not available yet (F8)');
+  if (typeof r.sealed !== 'boolean') throw bad('sealed');
+  if (r.sealed) {
+    // copies of the stored vault; its keys live only in the vault (spec 001 S3)
+    if (typeof r.person_id !== 'string' || !B64_16.test(r.person_id) || typeof r.lineage_id !== 'string' || !B64_16.test(r.lineage_id)) throw bad('person_id');
+    const sp = r.seal_pub;
+    if (!sp || Object.keys(sp).length !== 3 || !B64_8.test(sp.eid ?? '') || !B64_65.test(sp.ec ?? '') || !B64_1184.test(sp.kem ?? '')) throw bad('seal_pub');
+    if (typeof r.sig_pub !== 'string' || !B64_65.test(r.sig_pub)) throw bad('sig_pub');
+    if (!Number.isSafeInteger(r.vault_ver) || r.vault_ver < 1 || !Number.isSafeInteger(r.vault_g) || r.vault_g < 1) throw bad('vault_ver');
+    if (r.inbox_pub !== null || r.epoch !== null) throw bad('a sealed profile has no inbox_pub or epoch');
+  } else {
+    for (const k of SEAL_FIELDS) if (r[k] !== null) throw bad(k);
+    if (!Number.isSafeInteger(r.epoch) || r.epoch < 0 || r.epoch >= MAX_EPOCHS) throw bad('epoch');
+    if (r.inbox_pub !== null && (typeof r.inbox_pub !== 'string' || !B64_65.test(r.inbox_pub))) throw bad('inbox_pub');
+  }
+  if (r.kind === 'owner') {
+    if (!Array.isArray(r.passkeys) || r.passkeys.length > 8) throw bad('passkeys');
+    for (const p of r.passkeys) checkPasskey(p);
+  }
   if (r.kind === 'adult') {
     if (!Array.isArray(r.passkeys) || r.passkeys.length > 8) throw bad('passkeys');
     for (const p of r.passkeys) if (!p || typeof p.cred_id !== 'string' || typeof p.pubkey !== 'string' || !B64_65.test(p.pubkey) || Object.keys(p).length !== 2) throw bad('passkey');
@@ -117,6 +145,40 @@ export function validateProfileRecord(r) {
     if (r.policy !== null && !(r.policy && typeof r.policy.policy === 'string' && typeof r.policy.sig === 'string' && Object.keys(r.policy).length === 2)) throw bad('policy');
   }
   return r;
+}
+
+const nullOr = (v, test) => v === null || test(v);
+const isBool = (v) => typeof v === 'boolean';
+const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
+
+/** One entry of the owner's `passkeys` (contracts/profile-record.md §passkeys). */
+function checkPasskey(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).length !== PASSKEY_FIELDS.length || PASSKEY_FIELDS.some((k) => !(k in p))) throw bad('passkey');
+  const ok = typeof p.cred_id === 'string' && B64_CRED.test(p.cred_id) && typeof p.spki === 'string' && B64_SPKI.test(p.spki)
+    && (p.alg === -7 || p.alg === -257)
+    && nullOr(p.user_handle, (v) => typeof v === 'string' && B64_CRED.test(v))
+    && nullOr(p.prf, isBool) && nullOr(p.be, isBool) && nullOr(p.bs, isBool)
+    && nullOr(p.attachment, (v) => v === 'platform' || v === 'cross-platform')
+    && nullOr(p.aaguid, (v) => typeof v === 'string' && B64_16.test(v))
+    && isCount(p.count) && isCount(p.added_at) && nullOr(p.last_used, isCount);
+  if (!ok) throw bad('passkey');
+}
+
+/**
+ * The owner passkey as it was kept under the state key `owner` ({id, spki, alg, at, be?, bs?, count?}, written by
+ * pages/central/webauthn.js) → an entry of the owner record's `passkeys`. What the old shape never knew is null.
+ */
+export function passkeyFromLegacy(o) {
+  return {
+    cred_id: o.id, spki: o.spki, alg: o.alg, user_handle: null, prf: null,
+    be: isBool(o.be) ? o.be : null, bs: isBool(o.bs) ? o.bs : null, attachment: null, aaguid: null,
+    count: isCount(o.count) ? o.count : 0, added_at: isCount(o.at) ? o.at : 0, last_used: null,
+  };
+}
+
+/** An entry of `passkeys` → the old shape, which hub.owner keeps for the page and proto/intro.js. */
+export function legacyOfPasskey(p) {
+  return { id: p.cred_id, spki: p.spki, alg: p.alg, at: p.added_at, ...(p.be === null ? {} : { be: p.be }), ...(p.bs === null ? {} : { bs: p.bs }), count: p.count };
 }
 
 // ---------------------------------------------------------------- derivations (§6.1)
@@ -253,8 +315,18 @@ export async function profileKeysMessage(kek, st, { forProfile }) {
   return { profile_id: st.profile_id, epochs };
 }
 
+/**
+ * A sealed person's inbox is their vault's seal_pub, never these keys (spec 001 §26.2, proto/inbox.js). A keys state
+ * marked sealed (S4: an adult who seals keeps the state only for devices of before) is refused here, so no caller can
+ * fall back to it.
+ */
+function notSealed(st) {
+  if (st?.sealed === true) throw new LinkError('sealed', 'a sealed person has no Central-held inbox');
+}
+
 /** The Central's own handle on one epoch (kids activity view, §27.4). Never leaves the Central. */
 export async function openProfileEpoch(kek, st, e) {
+  notSealed(st);
   const x = st.epochs.find((y) => y.e === e);
   if (!x) throw new LinkError('epoch-unknown', `epoch ${e}`);
   const ps = await psHkdf(kek, b64urlDecode(x.ps_w, 40));
@@ -272,6 +344,7 @@ export async function openProfileEpoch(kek, st, e) {
  * (profile records are a closed schema, so a phone on an older frame would refuse the record).
  */
 export async function inboxPublic(kek, st, e) {
+  notSealed(st);
   const x = st.epochs.find((y) => y.e === e);
   if (!x) throw new LinkError('epoch-unknown', `epoch ${e}`);
   const ps = await psHkdf(kek, b64urlDecode(x.ps_w, 40));

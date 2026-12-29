@@ -37,7 +37,7 @@ import * as appview from './appview.js';
 import { mirror, preview, WORDS as MIRROR_WORDS, mountNote } from './mirror.js';
 import { centralNo, centralRefusal } from './central-no.js';
 import { parseToolCall, writingTool, systemPrompt, contextBlock, withContext, CONTEXT_LABEL, REPLY, VOICE } from './tools.js';
-import { searchKey, composePrompt, composeMessage } from './web-answer.js';
+import { searchKey, fitResult, composePrompt, composeMessage } from './web-answer.js';
 import { createMediaTools, isMediaTool, mediaKindOf, mediaUrl, getMedia, putMedia, downloadName, removeChatMedia, setMediaChat, formatBytes, describedLine, isTextPage } from './media-tools.js';
 import { createLibrary } from './library.js';
 import { createPeopleUi } from './people/ui.js';
@@ -634,7 +634,7 @@ const narrow = () => matchMedia('(max-width: 899px)').matches;
 let modelState = 'checking';        // checking | missing | cached | loading | ready
 let engine = null;
 // ---------- Elffuss Link: «en tu Central» / «en este móvil» ----------
-// On by default on elffuss.com (Kiko, 2026-11-27: the installed app on a phone should offer pairing the first time;
+// On by default on elffuss.com (the owner, 2026-11-27: the installed app on a phone should offer pairing the first time;
 // an app installed before ?link=1 existed never saw the opt-in, and on an iPhone a Home Screen app keeps its own
 // storage, apart from Safari's). ?link=0 turns it off in this browser (a flag in this origin) and ?link=1 back on;
 // both leave the address clean. Never on the public copy or a fork (mirror.js): Link's mailbox opens only to
@@ -675,14 +675,17 @@ const isInstalled = () => !matchMedia('(display-mode: browser)').matches || navi
 function ensureLink() {
   if (!linkOn) return Promise.reject(new Error('Link is off'));
   if (linkLoading) return linkLoading;
-  linkLoading = Promise.all([import('./link/link-client.js'), import('./link/provider-remote.js'), import('./link/where.js')]).then(([lc, pr, wh]) => {
+  linkLoading = Promise.all([import('./link/link-client.js'), import('./link/provider-remote.js'), import('./link/where.js'), import('./link/people/transport-central.js')]).then(([lc, pr, wh, tc]) => {
     // `who`: this chat keeps each person apart, so the frame may link the Central's own computer by itself (seat.js)
-    link = lc.createLink({ installed: isInstalled, lang: document.documentElement.lang === 'es' ? 'es' : 'en', mount: document.getElementById('link-sheet-body') || document.body, frame: '/link/frame.html', who: true, kidsApp: kidsApp && seat.local });
+    link = lc.createLink({ installed: isInstalled, lang: document.documentElement.lang === 'es' ? 'es' : 'en', mount: document.getElementById('link-sheet-body') || document.body, frame: '/link/frame.html', who: true, kidsApp: kidsApp && seat.local, contact: people?.contact ?? null });
+    const central = people ? tc.createCentral(link.people) : null;
     remote = pr.createRemoteProvider(link);
     router = wh.createRouter(link);
     link.on((e) => {
       if (e.type === 'status') {
         try { if (e.hub) localStorage.setItem(LINK_FLAG, '1'); else localStorage.removeItem(LINK_FLAG); } catch { /* storage blocked */ }
+        // The messages of «Personas» may wait at this Central, and go to the ones connected with it (people/core.js).
+        people?.core.useCentral(e.hub ? central : null);
         // The frame has just linked this browser to the Central open in it: from now on it asks who is here.
         if (e.hub?.local && !seat.local) becameLocal();
       }
@@ -731,7 +734,7 @@ function closeLinkSheet() {
   link?.hide();
 }
 // The first time the installed app opens on a phone or tablet and this device is not paired, the welcome offers to
-// pair it with the computer (Kiko, 2026-11-27). «Ahora no» puts it away for good on this device; pairing does too.
+// pair it with the computer (the owner, 2026-11-27). «Ahora no» puts it away for good on this device; pairing does too.
 // Not in a browser tab (pairing needs the installed app, the frame says so) nor on a computer (it can be the Central
 // itself: «Tu Central» asks), nor where storage is blocked (a «not now» that cannot be kept would come back every time).
 function paintLinkOffer() {
@@ -758,6 +761,8 @@ if (linkOn) {
   let paired = false;
   try { paired = localStorage.getItem(LINK_FLAG) === '1'; } catch { /* storage blocked: Link starts when opened */ }
   if (paired) ensureLink().catch((e) => console.warn('[chat] Link did not load:', e));
+  // an invitation to a Central, opened here from its link (/link/i.html leaves it for the frame): «Tu Central» goes on
+  try { if (sessionStorage.getItem('elffuss-link-invite')) openLinkSheet(); } catch { /* storage blocked: it is pasted there */ }
 }
 
 // ---------- The Central's own computer: «¿Quién eres?» (Link spec local-profiles; seat.js) ----------
@@ -1313,7 +1318,7 @@ const clockOf = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60))
 function mediaElement(kind, id, label = '') {
   const node = kind === 'image' ? document.createElement('img') : document.createElement(kind === 'audio' ? 'audio' : 'video');
   node.className = 'media-el';
-  // A picture opens big in the Gallery's viewer (Kiko, 19-dic: «desde el chat si haces click en una imagen se debería
+  // A picture opens big in the Gallery's viewer (the owner, 19-dic: «desde el chat si haces click en una imagen se debería
   // abrir la vista esa con todo»): see the thread's click below.
   if (kind === 'image') { node.alt = label || id; node.decoding = 'async'; node.dataset.mediaId = id; node.tabIndex = 0; node.setAttribute('role', 'button'); } else { node.controls = true; node.preload = 'metadata'; if (kind === 'video') node.playsInline = true; }
   mediaUrl(id).then((u) => { if (u) node.src = u; else node.replaceWith(el('span', 'tc-line', t('mediaGone'))); }).catch(() => {});
@@ -1681,7 +1686,7 @@ function paintToolCard(li, m) {
       body.append(el('span', 'tc-line tc-live', own ? t('webAsking', w.n, w.of) : t('webProgress', hostOf(w.url), w.n, w.of)));
     }
     // Folded: the pages found and what left this device, one press away. Open, they filled a phone's screen and the
-    // answer started below it, so a search looked like nothing but its links (Kiko, 28-dic-2026).
+    // answer started below it, so a search looked like nothing but its links (the owner, 28-dic-2026).
     const more = el('details', 'tc-sent tc-more');
     if (r.error) body.append(el('span', 'tc-line', r.error));
     else if (!r.pending && (search || inSite)) {
@@ -1833,7 +1838,7 @@ function requirePerm(scope, detail, li, signal) {
 // The card of a tool proposed in a conversation with the Central's answers (link/taint.js): nothing runs without the
 // user's yes, «Solo esta vez» or «Permitir siempre». «Siempre» is kept per Central (its fingerprint) and per kind of
 // tool, with the other grants, and is taken back on any card that used it. The memory has no «siempre»: what goes in or
-// out of it is decided each time, on its own card too. Kiko: «no le puedes dar a permitir siempre en las búsquedas».
+// out of it is decided each time, on its own card too. The owner: «no le puedes dar a permitir siempre en las búsquedas».
 const REMOTE_KINDS = { web: 'web', app: 'apps', image: 'media', audio: 'media', video: 'media' };
 const remoteKind = (call) => { const k = String(call.tool).split('.')[0]; return Object.hasOwn(REMOTE_KINDS, k) ? REMOTE_KINDS[k] : null; };
 const remoteGrant = (mine, call) => { const k = remoteKind(call), fp = mine.taint?.hub_fp; return k && fp ? `central:${k}:${fp}` : null; };
@@ -2051,7 +2056,7 @@ async function runTool(call, ctx) {
       const andGoOn = (x) => String(x).replace(/[\s.]*$/, '.') + goOn;
       const mt = ctx.memory;
       // A save the user did not ask for («recuerda que…» is not in their words) that is not kept: the model still
-      // reads why (so it does not try again), the visitor reads nothing. Kiko: «ha salido lo de memoria, que sobra».
+      // reads why (so it does not try again), the visitor reads nothing. The owner: «ha salido lo de memoria, que sobra».
       // Only a save the user asked for says that it failed.
       const quiet = call.tool === 'memory.save' && !memory.asksToRemember(ctx.userText, lang);
       if (!mt) {
@@ -2231,6 +2236,7 @@ const people = (!mirror || preview) && !seat.local && !kidsApp && typeof indexed
     for (const b of document.querySelectorAll('[data-people-unread]')) { b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n); }
     for (const d of document.querySelectorAll('[data-people-dot]')) d.hidden = !n;
   },
+  clear: closeLinkSheet,
 }) : null;
 if (people) {
   for (const b of document.querySelectorAll('[data-open-people]')) {
@@ -2253,6 +2259,8 @@ if (people) {
     people.open();
   } else people.firstRun();
   people.ready();
+  // no Central on this device: those who were told of one hear that there is none
+  if (!linkLoading) people.core.useCentral(null);
 }
 
 /** The number of things in each tab, where an entry shows it (data-lib-count; the sheet's tabs count on their own). */
@@ -2278,7 +2286,7 @@ async function useInChat(head) {
 }
 
 // ---------- Back to the picture ----------
-// Kiko, 19-dic: «si le doy a usar una imagen y me abre el chat, el volver me debería de volver a la imagen», with «un
+// The owner, 19-dic: «si le doy a usar una imagen y me abre el chat, el volver me debería de volver a la imagen», with «un
 // volver arriba chiquitito antes del menú». After «Usar» in the viewer, a small «‹ Volver» at the start of the top bar,
 // and the browser's back (or the gesture) open that picture again, where it was.
 let backTo = null, backMark = 0;
@@ -2668,7 +2676,7 @@ function paintMemToggle() {
   btn.classList.toggle('is-down', memDown && !off);
 }
 
-// The store not answering is the memory button's state, never a card in the conversation (Kiko: a «Memoria no
+// The store not answering is the memory button's state, never a card in the conversation (the owner: a «Memoria no
 // disponible ahora · Reintentar» card under «Pensando…» after an ordinary question «queda muy feo»). The button gets a
 // small dot and says why; the chat asks the store again on its own, waiting longer each time (2 s up to a minute),
 // and the dot goes as soon as it answers. Asked to remember or forget while it is down, the answer says so in one
@@ -3100,7 +3108,7 @@ function thinkBudget(step, voiceTurn) {
 }
 
 // ---------- Guards: a turn never hangs in silence ----------
-// Kiko, on a phone, asking for a hairdresser in Málaga: «antes de terminar se ha quedado colgado y no ha seguido».
+// The owner, on a phone, asking for a place nearby: «antes de terminar se ha quedado colgado y no ha seguido».
 // Each piece that can wait has its own limit, and every limit ends in something the visitor can read:
 //   · a web tool call: WEB_TOOL_MS, whatever its requests do (web-research.js already ends its own at 40 s with what
 //     it has); past it, the model reads that the search was cut short
@@ -3114,7 +3122,7 @@ const guard = (key, gpu, cpu = gpu) => { const g = globalThis.__chatGuards?.[key
 const WEB_TOOL_MS = () => guard('webToolMs', 45_000);
 const STALL_MS = () => guard('stallMs', 120_000, 300_000);
 // A step on the Central with nothing from it (no word, no reading progress) for this long says so in the message, with
-// «Parar» at hand; the watchdog above still decides when to give it up. Kiko's phone stayed silent while his Central's
+// «Parar» at hand; the watchdog above still decides when to give it up. The owner's phone stayed silent while his Central's
 // tab was hidden and its engine waited for a frame (fixed in the engine 20c16f5; the chat still says it).
 const CENTRAL_QUIET_MS = () => guard('centralQuietMs', 15_000);
 const TURN_MS = () => guard('turnMs', 5 * 60_000, 12 * 60_000);
@@ -3224,6 +3232,51 @@ function learnCentral(e, system, history) {
   const words = e.promptTokens - MSG_OVERHEAD * (history.length + 2);
   const cpt = words > 0 ? Math.min(5, Math.max(1.5, charsOf(system, history) / words)) : CENTRAL_CPT;
   centralSeen.set(centralKey(), { ctx: e.contextTokens || contextOf('central'), cpt });
+}
+// How fast the Central reads, in tokens a second: what the last step measured (the time to its first word), or what is
+// known of its model before that. A model that answers well can read slowly: at 50 a second, the usual instructions and a
+// web search in full are more than a minute before the first word. With one of those the instructions are the short ones
+// and a web result is what it reads in SLOW_SECONDS. Once slow, slow for the visit: instructions that change from one turn
+// to the next make it read the whole conversation again.
+const SLOW_READER = 150, SLOW_SECONDS = 20;
+const centralReads = new Map();      // model key -> tokens a second
+const slowReaders = new Set();
+function readsSlowly() {
+  const key = centralKey();
+  if ((centralReads.get(key) ?? (/^qwen4-/.test(key) ? 50 : 1000)) < SLOW_READER) slowReaders.add(key);
+  return slowReaders.has(key);
+}
+function learnReading(tokens, ms) {
+  if (tokens >= 200 && ms > 0) centralReads.set(centralKey(), tokens / (ms / 1000));
+}
+// A web result as it goes into a conversation the Central reads.
+function forCentral(text) {
+  if (!readsSlowly()) return text;
+  const perSecond = centralReads.get(centralKey()) ?? 50;
+  return fitResult(text, Math.max(3000, Math.min(9000, Math.round(perSecond * SLOW_SECONDS * CENTRAL_CPT))));
+}
+// A Central keeps what it read of the last conversation, and a turn costs it only what is new. One that reads slowly and
+// has not read this one last (this page was just opened, or another chat came in between) would read it all: it gets the
+// newest turns, what it reads in COLD_SECONDS, and the conversation goes on from there. Where it starts is kept: moved on
+// the next turn, it would be read whole again.
+const COLD_SECONDS = 100;
+let centralHas = null;               // the id of the chat the Central read last from this page
+const centralStart = new Map();      // chat id -> the first message it was given
+function forSlowReader(c, lastUser, live) {
+  if (!readsSlowly()) return c;
+  let from = Math.min(centralStart.get(c.id) || 0, c.messages.length);
+  if (centralHas !== c.id) {
+    const room = COLD_SECONDS * (centralReads.get(centralKey()) ?? 50);
+    from = Math.max(0, lastUser ? c.messages.indexOf(lastUser) : c.messages.length - 1);
+    for (let i = from - 1; i >= 0; i--) {
+      const m = c.messages[i];
+      if (m.role !== 'user' || m.meta) continue;
+      if (estCentral('', modelHistory({ messages: c.messages.slice(i) }, live)) > room) break;
+      from = i;
+    }
+    centralStart.set(c.id, from);
+  }
+  return from > 0 ? { messages: c.messages.slice(from) } : c;
 }
 const isWebResult = (x) => x.role === 'user' && /^\[result web\./.test(x.content);
 const isCtx = (x) => x.role === 'user' && /^(CONTEXTO AHORA|CONTEXT NOW)/.test(x.content);
@@ -3454,19 +3507,19 @@ async function runTurn(li, mine, ctl, reason) {
   if (device.cpu) reason = false;
   // A turn the voice reads aloud (Altavoz, Conversación) answers at once: no reasoning unless the voice settings ask for
   // it («Pensar antes de responder»), and then only about 1.5 s of it. On a phone that wrote 2 tokens a second, 512
-  // tokens of reasoning were minutes of «Pensando…» with nothing said (Kiko: «se queda en thinking»).
+  // tokens of reasoning were minutes of «Pensando…» with nothing said (the owner: «se queda en thinking»).
   const voiceTurn = voice?.fastTurn?.() || null;
   if (voiceTurn && !voiceTurn.think) reason = false;
   // The media tools go in this turn's prompt only when it needs them (media-intent.js: an attachment, a media item
   // named, or a request to make one), decided once, without the model. Otherwise the prompt is the one from before
   // the media tools, byte for byte, and the engine reuses its prefix.
   const lastUser = [...mine.messages].reverse().find((m) => m.role === 'user' && m.meta !== 'result');
-  // Only a picture, no words: the chat says what it sees and offers what to do with it (chips); no tool runs. Kiko,
+  // Only a picture, no words: the chat says what it sees and offers what to do with it (chips); no tool runs. The owner,
   // on elffuss.com: a photo sent alone made the model animate it, and the card said it had failed.
   const onlyAttach = !String(lastUser?.content || '').trim() && (lastUser?.attach || []).length > 0 && lastUser.attach.every((a) => a.kind === 'image');
   // An edit of a picture the conversation has («hazla en acuarela», «ponla de noche», «cámbiale el fondo»…): which one,
   // decided here (media-intent.js editTarget). The edit then really starts from it, even when the model leaves the
-  // picture out of its call (Kiko: «parece que es más por el prompt que porque usa la imagen anterior»).
+  // picture out of its call (the owner: «parece que es más por el prompt que porque usa la imagen anterior»).
   const editImage = !onlyAttach && !mirror ? editTarget(lastUser?.content || '', pictureIds(mine)) : null;
   const mediaTurn = !onlyAttach && !mirror && (!!editImage || needsMediaTools(lastUser?.content || '', {
     attachments: lastUser?.attach?.length || 0,
@@ -3476,7 +3529,7 @@ async function runTurn(li, mine, ctl, reason) {
   // a saved app named. Decided on the first step, when the list of saved apps is at hand.
   let appTurn = onlyAttach ? false : null;
   // «Cámbiate», «ponte en verde», «quiero un color más claro» (improve-intent.js, from the user's own words of this turn
-  // only): handed to Claw or Code at once, with no model and no memory on this turn. Kiko, on elffuss.com: «quiero que
+  // only): handed to Claw or Code at once, with no model and no memory on this turn. The owner, on elffuss.com: «quiero que
   // tenas un color mas claro» went to the model, which tried memory.save and answered «Noted».
   const improveTurn = !onlyAttach && !mirror && !seat.apart() && !editImage && needsImprove(userText, { open: panel.openName() });
   let attachNudged = false;
@@ -3507,7 +3560,7 @@ async function runTurn(li, mine, ctl, reason) {
     // The pictures of the message are looked at before the model answers (once: the words are kept with them), so the
     // model reads what they show instead of «you cannot see it».
     // First message with photos and no model yet: ONE question for both (the chat model and what looks at photos),
-    // and both download at once (Kiko: «bajar todos los modelos que necesite del tirón»). On a phone they still load
+    // and both download at once (the owner: «bajar todos los modelos que necesite del tirón»). On a phone they still load
     // one after the other (the tab's memory): only the download goes together.
     let gateDone = false;
     if (modelState === 'missing' && !mirror && (lastUser?.attach || []).some((a) => a.kind === 'image' && !a.seen)) {
@@ -3590,12 +3643,12 @@ async function runTurn(li, mine, ctl, reason) {
           if (anchor && !turnCtx.has(anchor)) turnCtx.set(anchor, text);
           if (!anchor) looseCtx = text;
         }
-        const hist = modelHistory(mine, liveResults);
+        const hist = modelHistory(where === 'central' ? forSlowReader(mine, lastUser, liveResults) : mine, liveResults);
         const full = anchor ? hist : withContext(hist, looseCtx.replace(/^[^\n]*\n/, ''), CONTEXT_LABEL[lang]);
         // Where this step runs says how long its context is and how its tokens are counted (contextOf).
         const inCentral = where === 'central';
         const ctxLen = contextOf(where), est = inCentral ? estCentral : estTokens;
-        const small = inCentral && ctxLen < SMALL_CTX;
+        const small = inCentral && (ctxLen < SMALL_CTX || readsSlowly());
         const system = composing ? composePrompt(lang) : systemPrompt(lang, memPrompt, { web: !mirror, media: mediaTurn, apps: appTurn, small });
         // A thinking budget: the first step has to choose (answer, search, a tool); the later ones already have the
         // results in front of them. Without it a greeting thought over a thousand tokens before its first word.
@@ -3645,7 +3698,8 @@ async function runTurn(li, mine, ctl, reason) {
           const stepCtl = new AbortController();
           const relay = () => stepCtl.abort();
           ctl.signal.addEventListener('abort', relay, { once: true });
-          let beat = Date.now(), stalled = false;
+          let beat = Date.now(), stalled = false, firstMs = 0;
+          const asked = performance.now();
           const quietLine = () => li.querySelector('.central-quiet');
           const dog = setInterval(() => {
             if (document.hidden) { beat = Date.now(); return; }
@@ -3658,11 +3712,15 @@ async function runTurn(li, mine, ctl, reason) {
           }, 1000);
           const pending = eng.chat(history, system, (tok) => {
             raw += tok;
+            firstMs ||= performance.now() - asked;
             beat = Date.now();
             quietLine()?.remove();
             if (!queued) { queued = true; requestAnimationFrame(paint); }
           }, { signal: stepCtl.signal, ifFull, onPrefill: (done, total) => { beat = Date.now(); quietLine()?.remove(); if (!finished && !raw) paintReading(li, done, total); } });
-          return untilStopped(pending, stepCtl.signal).catch((e) => {
+          return untilStopped(pending, stepCtl.signal).then((r) => {
+            if (stepWhere === 'central') { learnReading(eng.ultimaMedida?.()?.procesados, firstMs); centralHas = mine.id; }
+            return r;
+          }).catch((e) => {
             if (stalled && !ctl.signal.aborted && stepWhere === 'local') {
               recoverEngine(pending);
               throw Object.assign(new Error('stalled'), { code: 'stalled' });
@@ -3940,7 +3998,7 @@ async function runTurn(li, mine, ctl, reason) {
       mine.messages.push(msg);
       stepPushed = true;
       const hint = res.text.startsWith('ERROR') && !res.end ? (lang === 'es' ? '\n(Reanaliza este error y reintenta con la corrección.)' : '\n(Look at this error again and retry with the fix.)') : '';
-      const resultMsg = { role: 'user', content: `[result ${call.tool}]\n${listed ? t('listKept') : res.text}${hint}`, meta: 'result' };
+      const resultMsg = { role: 'user', content: `[result ${call.tool}]\n${listed ? t('listKept') : where === 'central' && call.tool.startsWith('web.') && !hint ? forCentral(res.text) : res.text}${hint}`, meta: 'result' };
       if (listed) liveResults.set(resultMsg, `[result ${call.tool}]\n${res.text}${hint}`);
       mine.messages.push(resultMsg);
       mine.updated = Date.now();
@@ -4228,7 +4286,7 @@ async function addFiles(files) {
   autosize();
 }
 
-// A picture of a Central's code, taken with «+ → Cámara» or picked from the photos (Kiko, 2026-11-27: he pointed the
+// A picture of a Central's code, taken with «+ → Cámara» or picked from the photos (the owner, 2026-11-27: he pointed the
 // camera of the «+» at the code and it only took a picture). It is not attached: the pairing code carries a one-time
 // secret, and an attachment stays in the chat's history. Nor does the picture pair: only the reader inside «Tu Central»
 // pairs (SPEC §5.3, threat T6), so that a code that arrives as a picture, from a message or a poster, cannot pair this
@@ -4297,7 +4355,7 @@ function setMic(on) { const b = $('mic-btn'); b.classList.toggle('is-rec', on); 
 const clock = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 
 // While it records: the live waveform panel (attach.js recorderPanel) in place of the chip, with its own «Cancelar» and
-// «Enviar»; Kiko: «se tiene que ver la onda que está capturando».
+// «Enviar»; the owner: «se tiene que ver la onda que está capturando».
 function cancelRecording() {
   if (!recording) return;
   recording.rec.cancel(); clearInterval(recording.timer); recording.panel?.destroy(); recording = null;
@@ -4401,7 +4459,7 @@ function wireAttach() {
     if (camTab) camTab.hidden = false;
   }
   camTab?.addEventListener('click', () => camIn.click());
-  // «Vincular con tu Central» too, on a phone or tablet not paired yet: the «+» is where Kiko looked for a camera that
+  // «Vincular con tu Central» too, on a phone or tablet not paired yet: the «+» is where the owner looked for a camera that
   // reads the Central's code.
   const centralItem = menu.querySelector('[data-att="central"]');
   const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
@@ -4459,7 +4517,7 @@ function wire() {
   });
   // On a phone, a press on Send or «+» leaves the focus in the box until the click arrives. Taking it away gave the bar its
   // lower padding back (chat.css, .dock) between the press and the release: the bar went up, the release fell under the
-  // button and nothing was sent (Kiko, 2026-12-28, iPhone). Once sent, the keyboard goes, as before.
+  // button and nothing was sent (the owner, 2026-12-28, iPhone). Once sent, the keyboard goes, as before.
   const touch = matchMedia('(hover: none) and (pointer: coarse)');
   for (const b of [ui.send, $('att-btn')]) b?.addEventListener('mousedown', (e) => { if (touch.matches) e.preventDefault(); });
   ui.form.addEventListener('submit', (e) => {

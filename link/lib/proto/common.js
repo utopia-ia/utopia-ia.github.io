@@ -19,7 +19,7 @@ export const SUITE = P256;
 
 // Raised on every frame release from 1.2.0 on (spec 001 plan §Deployment, step 2): the Central gates each new word on
 // the session's authenticated app_ver, so a frame must say which words it knows.
-export const APP_VER = '1.7.0';
+export const APP_VER = '1.10.0';
 /**
  * Frames from this version accept `quota` (with `resume`) in task.err. The Central answers a picture over its limits
  * with `quota` only to them; older frames get `busy`, which they know (spec 001 FR-019, deployment step 3).
@@ -47,8 +47,12 @@ export const R2_FROM = '1.6.0';
  *      device may be `local: true` with no profile. Code at 1 knows no seats and no passwords: it would send each
  *      profile's `login` (the verifier) to the Central's page with the profile list, and a password's waits would be
  *      forgotten. Data at 1 is data at 2 as it is: nothing to migrate.
+ *   3  sealed profiles (spec 001 S3): a profile record carries the seal fields and, once sealed, its vault under
+ *      `vault:<profile_id>` with the versions kept; the owner's passkey lives in the owner record, and the old state
+ *      key `owner` is deleted in the migration. Code at 2 would not see a sealed profile as sealed, and would drop the
+ *      record fields it does not know at its next write. 2 → 3 adds the fields (proto/vaults.js migrateTo3).
  */
-export const DATA_VER = 2;
+export const DATA_VER = 3;
 /**
  * Fingerprint words from list v2 (proto/wordlist-es.js: no word a child should not be shown). The two screens being
  * compared must use the same list, so a key's words are computed when shown, from v2 only when BOTH ends are at least
@@ -79,6 +83,24 @@ export const NODE_INTRO_FROM = '99.0.0';
  * and offers «Con mi móvil» only for a person with a device that said at least this version at its latest session.
  */
 export const PHONE_FROM = '1.7.0';
+/**
+ * Every pairing names its person (spec 001 FR-073, owner 2026-12-27: «vincular siempre debería ir asociado a un
+ * usuario»): the first frame version that knows `pair.for` and a `pair.approved` whose profile is not the owner's. The
+ * Central sends `pair.for` only to a frame at least this version, and pairs a frame below it only into the owner's
+ * profile: any other person gets `pair.denied {code: 'update'}`, never the owner's profile instead (a child's phone
+ * would enter as the owner). Out of reach until the release that carries the frame's side sets it to its own APP_VER.
+ */
+export const PAIR_PERSON_FROM = '1.9.0';
+
+/**
+ * Invitations to a Central by link (spec 001 FR-067, contracts/invite.md): the first frame version that joins with one
+ * (invite.code, invite.no) and, on the owner's phone, makes and allows them (invite.*, house.*). The Central says these
+ * words, and announces their scope, only to a session at least this version. Out of reach until the release that
+ * carries the screens sets it to its own APP_VER.
+ */
+export const INVITE_FROM = '1.10.0';
+/** From here a frame knows the words of the people's mailbox at its Central (people.*, 002 contracts/central-home.md). */
+export const PEOPLE_FROM = '1.10.0';
 
 const VER = /^(\d{1,6})(?:\.(\d{1,6}))?(?:\.(\d{1,6}))?/;
 const verParts = (s) => {
@@ -118,6 +140,25 @@ export { b64url, b64urlDecode };
 export async function fingerprintWords(staticPub, v = 1) {
   const list = v === 2 ? WORDS_V2 : WORDS;
   return (await fingerprintIndices(staticPub)).map((i) => list[i]);
+}
+
+/** The same five words from the fingerprint alone, 16 bytes (core/qr.js introFingerprint): its first 55 bits. */
+export function wordsOfFp(fp, v = 2) {
+  if (!(fp instanceof Uint8Array) || fp.length !== 16) throw new LinkError('range', 'fingerprint');
+  let acc = 0n;
+  for (let i = 0; i < 8; i++) acc = (acc << 8n) | BigInt(fp[i]);
+  const list = v === 2 ? WORDS_V2 : WORDS;
+  return Array.from({ length: 5 }, (_, i) => list[Number((acc >> BigInt(64 - 11 * (i + 1))) & 0x7ffn)]);
+}
+
+/**
+ * pair.approved's person against what the holder consented to: pair.for's kind and name, or the owner's profile when
+ * the Central named nobody (an older Central, which pairs into the owner's profile only).
+ */
+export function samePerson(profile, person) {
+  if (!profile) return false;
+  if (!person) return profile.kind === 'owner';
+  return profile.kind === person.kind && profile.name === person.name;
 }
 
 /** The word list two ends share: 2 when both versions are at least WORDS_V2_FROM, else 1. */

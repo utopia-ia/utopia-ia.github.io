@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
-// The language to answer in: the one the user's MESSAGE is written in, not the page's. Kiko, on elffuss.com with the
+// The language to answer in: the one the user's MESSAGE is written in, not the page's. The owner, on elffuss.com with the
 // page in English, wrote in Spanish and got an answer in English: the whole prompt was English. The page's language
 // only breaks a tie (a message too short or too mixed to tell: «ok», «gracias!», a link).
 //

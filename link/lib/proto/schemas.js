@@ -76,6 +76,12 @@ const CAPS = obj({
 });
 const KIND = oneOf('owner', 'adult', 'child');
 
+/** Another Central, as a person card names it: `hid` is the hash of the two keys (core/rvhome.js). */
+const HOME = obj({ hid: b64(32), static: b64(65), kem: b64(1184) });
+
+/** A contact invitation (people/invite.js: 57 to 68 bytes after the «#»), of the product or of its preview copy. */
+const CONTACT_LINK = str(128, /^https:\/\/(?:pre\.)?elffuss\.com\/i#[\w-]{76,91}$/);
+
 // sat→hub (S), hub→sat (H), both (B)
 export const CTL = {
   hello: ['S', { bind: b64(32), near: NEAR, app_ver: str(32), installed: (v) => typeof v === 'boolean', rtt: opt(int(0, 60_000)) }],
@@ -84,8 +90,23 @@ export const CTL = {
   'hello.hub': ['H', { bind: b64(32), app_ver: opt(str(32)) }],
   'pair.ok': ['S', {}],
   'pair.decline': ['S', {}],
-  'pair.approved': ['H', { device_id: ID, hub_name: str(40), rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42), caps: CAPS, scopes: arr(16, str(32)), profile: obj({ id: b64(16), kind: oneOf('owner'), name: str(32) }) }],
+  // the person the device will be (spec 001 FR-073), right after the encrypted greeting and before the device's
+  // consent; only to a frame at least PAIR_PERSON_FROM. It informs: what decides is pair.approved. `by`: who opened
+  // the window ('' at the Central's own screen)
+  'pair.for': ['H', { kind: oneOf('owner', 'adult', 'child'), name: str(32), by: str(32) }],
+  // profile.kind other than 'owner' only to a frame at least PAIR_PERSON_FROM (an older one closes on it)
+  'pair.approved': ['H', { device_id: ID, hub_name: str(40), rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42), caps: CAPS, scopes: arr(16, str(32)), profile: obj({ id: b64(16), kind: oneOf('owner', 'adult', 'child'), name: str(32) }) }],
   'pair.denied': ['H', { code: str(32) }],
+  // An invitation by link (spec 001 FR-067, contracts/invite.md), inside its own pairing channel only: the Central waits
+  // for the 6 digits said on the phone, `left` tries to go, and the device answers with them. A frame reaches this only
+  // by parsing an invitation, so one below INVITE_FROM never hears it.
+  'invite.ready': ['H', { left: int(1, 3) }],
+  'invite.code': ['S', { code: str(6, /^\d{6}$/) }],
+  // Instead of pair.ok, from somebody who has a Central of their own and chose to connect it: the device does not enter.
+  // It says which Central, and leaves a contact invitation of its own chat (people/invite.js) so the two people can write
+  // to each other. invite.met: the owner said yes, and which Central this is; the other owner says theirs with home.link.
+  'invite.meet': ['S', { central: str(40), link: CONTACT_LINK, home: HOME }],
+  'invite.met': ['H', { central: str(40), home: HOME }],
   'ratchet.commit': ['H', { gen: int(1, 0xffffffff) }],
   'ratchet.ack': ['S', { gen: int(1, 0xffffffff) }],
   'rv.ids': ['H', { rv_ids: arr(200, b64(16)), from_day: int(0, 1e6), expires_at: int(0, 2 ** 42) }],
@@ -152,25 +173,114 @@ const MS = int(0, 2 ** 40);
  * Device words a frame sends only once the Central announced their scope in `caps.scopes` (the frame's side of the
  * gate): a Central that does not know the words never announces the scope, so they never reach it (SC-007).
  */
-export const SCOPED_WORDS = Object.freeze({ 'node.introduce': Object.freeze(['auth.ask', 'node.introduce']) });
+export const SCOPED_WORDS = Object.freeze({
+  'node.introduce': Object.freeze(['auth.ask', 'node.introduce']),
+  // the owner's phone manages who is in the Central (contracts/invite.md «Words»)
+  'invite.create': Object.freeze(['auth.ask', 'invite.create', 'invite.cancel', 'invite.refuse', 'invite.allow', 'invite.connect', 'home.link', 'house.get', 'house.suspend']),
+  // the messages of its person wait at the Central, and go from it to other people's Centrals (002 contracts/central-home.md)
+  'people.home': Object.freeze(['people.home', 'people.own', 'people.ask', 'people.out', 'people.fwd', 'people.met']),
+});
 /**
  * Device words a frame sends only in answer to a word the Central sent it in the same session (the frame's side of the
  * gate: sat.js answers only an ask it holds, and forgets them when the session ends): a Central that does not know the
  * answer never sends the question, so the answer never reaches it (SC-007). Answer → the Central's word it answers.
  */
-export const REPLY_WORDS = Object.freeze({ 'seat.answer': 'seat.ask' });
+export const REPLY_WORDS = Object.freeze({ 'seat.answer': 'seat.ask', 'invite.code': 'invite.ready', 'invite.meet': 'invite.ready' });
 /** What `node.introduced` may say when it fails (closed). */
 export const INTRO_CODES = Object.freeze(['expired', 'busy', 'denied', 'uv-required', 'unreachable', 'mismatch']);
 /** A passkey assertion as wire.md's `Auth` (bytes base64url): cid 16, cdj ≤ 2048, ad ≤ 512, sig ≤ 512; a credential id ≤ 1023 (L3). */
 const AUTH = obj({ cid: b64(16), id: b64(1023), cdj: b64(2048), ad: b64(512), sig: b64(512) });
+const PHONE_OP = oneOf('node.approve', 'invite.create', 'invite.allow', 'invite.connect', 'home.link');
 const INTRO_RPC = {
-  'auth.ask': ['S', { op: oneOf('node.approve'), h: b64(32) }],
-  'auth.ch': ['H', { op: oneOf('node.approve'), cid: b64(16), ch: b64(32) }],
+  'auth.ask': ['S', { op: PHONE_OP, h: b64(32) }],
+  // `cred` (invite.* only): the id of the owner's passkey, so the phone asks for that one and no other
+  'auth.ch': ['H', { op: PHONE_OP, cid: b64(16), ch: b64(32), cred: opt(b64(1023)) }],
   'person.err': ['H', { cid: opt(b64(16)), code: oneOf('uv-required', 'stale', 'vault-invalid', 'not-found', 'busy') }],
   'node.introduce': ['S', { rid: CID, qr: str(256), name: str(40), auth: AUTH }],
   // {rid, ok: true, name} or {rid, ok: false, code}: one or the other, never both
   'node.introduced': ['H', { rid: CID, ok: (v) => typeof v === 'boolean', name: opt(str(40)), code: opt(oneOf(...INTRO_CODES)) },
     (m) => (m.ok ? Object.hasOwn(m, 'name') && !Object.hasOwn(m, 'code') : Object.hasOwn(m, 'code') && !Object.hasOwn(m, 'name'))],
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Invitations and the household from the owner's phone (spec 001 FR-067 to FR-072, contracts/invite.md). Device words
+// behind the scope 'invite.create', which the Central announces only to an owner's device marked «Es mío» at least
+// INVITE_FROM. Every request carries a `cid` and gets one answer; invite.ask and invite.ended come unasked, and only to
+// the device that made that invitation.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Why an invitation (or a change to the household) was refused, closed. */
+export const INVITE_CODES = Object.freeze(['denied', 'uv-required', 'busy', 'limit', 'unknown-profile', 'name-taken', 'has-device', 'offline', 'gone', 'homes-full', 'storage']);
+/** How an invitation ended, closed. `reuse` comes after `allowed`. */
+export const INVITE_ENDS = Object.freeze(['allowed', 'wrong-code', 'crowd', 'reuse', 'refused', 'allow-timeout', 'device-cancelled', 'cancelled', 'expired', 'reloaded', 'no-person', 'met']);
+const NAME = str(32, /\S/);
+/** Who an invitation is for: one of four closed shapes. Someone new is created with it; a child, with the parents' code. */
+const TARGET = (v) => [
+  obj({ kind: oneOf('self') }),
+  obj({ kind: oneOf('person'), profile: b64(16) }),
+  obj({ kind: oneOf('new'), as: oneOf('adult'), name: NAME }),
+  obj({ kind: oneOf('new'), as: oneOf('child'), name: NAME, age: oneOf('3-5', '6-8', '9-12'), exit: str(6, /^\d{6}$/) }),
+].some((f) => f(v));
+const IID = b64(16);
+const yesOr = (yes) => (m) => (m.ok ? yes.every((k) => Object.hasOwn(m, k)) && !Object.hasOwn(m, 'code') : Object.hasOwn(m, 'code') && !yes.some((k) => Object.hasOwn(m, k)));
+const INVITE_RPC = {
+  'invite.create': ['S', { cid: CID, for: TARGET, auth: AUTH }],
+  // {ok: true, invite} or {ok: false, code}. The link and the 6 digits travel only inside this session.
+  'invite.created': ['H', {
+    cid: CID, ok: (v) => typeof v === 'boolean', code: opt(oneOf(...INVITE_CODES)),
+    invite: opt(obj({ iid: IID, link: str(256), digits: str(6, /^\d{6}$/), exp: int(0, 2 ** 42), words: str(200), name: str(32), kind: KIND })),
+  }, yesOr(['invite'])],
+  'invite.cancel': ['S', { cid: CID, iid: IID }],
+  'invite.refuse': ['S', { cid: CID, iid: IID }],
+  'invite.allow': ['S', { cid: CID, iid: IID, auth: AUTH }],
+  // «Conectar» this Central with the one of whoever is waiting (`central` and `hid` in invite.ask): nobody enters
+  'invite.connect': ['S', { cid: CID, iid: IID, auth: AUTH }],
+  // the same yes from the other side, over its own session: this Central, with the one that invited its owner
+  'home.link': ['S', { cid: CID, home: HOME, central: str(40, /\S/), auth: AUTH }],
+  'house.get': ['S', { cid: CID }],
+  'house.suspend': ['S', { cid: CID, device: ID }],
+  'house.done': ['H', { cid: CID, ok: (v) => typeof v === 'boolean', code: opt(oneOf(...INVITE_CODES)) }, yesOr([])],
+  // who is in the Central, with their devices, and the invitations open now: names and days, never use
+  'house.cur': ['H', {
+    cid: CID,
+    people: arr(64, obj({
+      id: b64(16), kind: KIND, name: str(32),
+      devices: arr(32, obj({ id: ID, name: str(40), platform: str(40), seen: int(0, 2 ** 42), suspended: (v) => typeof v === 'boolean', fresh: (v) => typeof v === 'boolean' })),
+    })),
+    invites: arr(8, obj({ iid: IID, profile: b64(16), name: str(32), kind: KIND, exp: int(0, 2 ** 42), state: oneOf('open', 'joining', 'ask'), mine: (v) => typeof v === 'boolean' })),
+  }],
+  // someone typed the right code and said yes: this device's fingerprint (the phone writes its 5 words from it)
+  // `central` and `hid`: they have a Central of their own and ask to connect the two; the answer is then invite.connect,
+  // never invite.allow
+  'invite.ask': ['H', { iid: IID, dfp: b64(16), v: int(1, 2), device: str(40), platform: str(40), name: str(32), kind: KIND, exp: int(0, 2 ** 42), central: opt(str(40)), hid: opt(b64(32)) }, (m) => Object.hasOwn(m, 'central') === Object.hasOwn(m, 'hid')],
+  'invite.ended': ['H', { iid: IID, how: oneOf(...INVITE_ENDS), name: str(32), kind: KIND, device: opt(str(40)) }],
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// The people's mailbox at their Central (002 contracts/central-home.md). Device words behind the scope 'people.home',
+// which the Central announces to a device of the owner or of an adult at least PEOPLE_FROM. `b` is one frame of the
+// mailbox wire (people/home/wire.js): the Central checks it there, and never opens the envelope inside.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Why a request of the mailbox was not done, closed. A mailbox's own NO is not here: it travels inside `b`. */
+export const PEOPLE_CODES = Object.freeze(['denied', 'limit', 'offline', 'full']);
+const FRAME_MAX = 140 * 1024; // the largest envelope in a drop or in an event
+const PEOPLE_CODE = opt(oneOf(...PEOPLE_CODES));
+const PEOPLE_RPC = {
+  'people.home': ['S', { cid: CID }],
+  'people.at': ['H', { cid: CID, ok: (v) => typeof v === 'boolean', code: PEOPLE_CODE, home: opt(HOME) }, yesOr(['home'])],
+  'people.own': ['S', { cid: CID, b: b64(16 * 1024) }],
+  'people.ask': ['S', { cid: CID, to: HOME, b: b64(64) }],
+  'people.re': ['H', { cid: CID, ok: (v) => typeof v === 'boolean', code: PEOPLE_CODE, b: opt(b64(340 * 1024)) }, yesOr(['b'])],
+  // `mb`: the same inbox is also at mb.elffuss.com, for when that Central is off
+  'people.out': ['S', { cid: CID, to: HOME, mb: opt((v) => v === true), b: b64(FRAME_MAX) }],
+  'people.fwd': ['S', { cid: CID, inbox: b64(16), cap: b64(16) }],
+  'people.kept': ['H', { cid: CID, ok: (v) => typeof v === 'boolean', code: PEOPLE_CODE }, yesOr([])],
+  'people.ev': ['H', { b: b64(FRAME_MAX) }],
+  'people.lost': ['H', { id: b64(16), how: oneOf('refused', 'expired') }],
+  // `hid`: their Central, which this one is now connected with
+  'people.meet': ['H', { id: b64(16), link: str(512), name: str(32), central: str(40), hid: b64(32) }],
+  'people.met': ['S', { id: b64(16) }],
 };
 
 export const RPC = {
@@ -253,6 +363,8 @@ export const RPC = {
   'who.ticket': ['S', { cid: CID }],
   'who.ticketed': ['H', { cid: CID, ticket: b64(16), exp: int(0, 2 ** 42) }],
   ...INTRO_RPC, // a node through the owner's phone (above)
+  ...INVITE_RPC, // invitations and the household from the owner's phone (above)
+  ...PEOPLE_RPC, // the people's mailbox at their Central (above)
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -351,8 +463,12 @@ export const NODE_WORDS = rows({
 export const ROLE_WORDS = Object.freeze({
   device: rows({
     // seat.answer: a person's own device answers an ask to enter the Central's computer (spec local-profiles FR-133)
-    ctl: ['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'profile.answer', 'seat.answer', 'ping', 'pong', 'bye'],
-    rpc: ['llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel', 'auth.ask', 'node.introduce'],
+    ctl: ['hello', 'pair.ok', 'pair.decline', 'ratchet.ack', 'superseded.ack', 'profile.answer', 'seat.answer', 'invite.code', 'invite.meet', 'ping', 'pong', 'bye'],
+    rpc: [
+      'llm.start', 'llm.abort', 'policy.get', 'kids.usage', 'task.run', 'task.in', 'task.cancel', 'auth.ask', 'node.introduce',
+      'invite.create', 'invite.cancel', 'invite.refuse', 'invite.allow', 'invite.connect', 'home.link', 'house.get', 'house.suspend',
+      'people.home', 'people.own', 'people.ask', 'people.out', 'people.fwd', 'people.met',
+    ],
   }),
   // A local device (spec local-profiles FR-027), written out word by word and never derived from the device's row, so a
   // word added to a device later (a passkey, a vault, an administration word) is never a local device's by accident.

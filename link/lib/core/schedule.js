@@ -257,6 +257,15 @@ export function pairingPrologue({ sid, hfp, exp }, version = 1) {
   return concat(utf8(prologueId(version)), Uint8Array.of(0x01), sid, hfp, u32be(exp));
 }
 
+/**
+ * An invitation's prologue (spec 001 FR-067, contracts/invite.md): the same fields under a type of its own, 0x03, so the
+ * psk of an invitation and the psk of a QR never complete each other's handshake.
+ */
+export function invitePrologue({ sid, hfp, exp }, version = 2) {
+  if (sid.length !== 16 || hfp.length !== 16) throw new LinkError('range', 'invite prologue fields');
+  return concat(utf8(prologueId(version)), Uint8Array.of(0x03), sid, hfp, u32be(exp));
+}
+
 /** Reconnection prologue: "elffuss-link/v1" || 0x02 || rv_id (16 bytes). */
 export function reconnectPrologue(rvId, version = 1) {
   if (!isBytes(rvId) || rvId.length !== 16) throw new LinkError('range', 'rv_id');

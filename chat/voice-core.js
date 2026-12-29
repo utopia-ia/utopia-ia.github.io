@@ -51,7 +51,7 @@ export function frameDb(x) {
  *
  * The background is a mean and a swing of the frames that are not speech (by the VAD, or by loudness), learnt all the
  * time nobody speaks. The old floor (down at once, up slowly) sat at the quietest moments of the noise, so a café, a
- * street or music rose above it all the time and the end of what was said never came (Kiko on the iPhone: «no captura
+ * street or music rose above it all the time and the end of what was said never came (the owner on the iPhone: «no captura
  * bien cuándo dejas de hablar si hay ruido de fondo»; measured in tests/voice-vad-bench.mjs).
  */
 export function createEndpointer(options = {}) {

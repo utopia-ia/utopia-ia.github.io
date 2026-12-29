@@ -22,8 +22,16 @@ export const NODE_QR_PREFIX = 'https://central.elffuss.com/nodo#';
  */
 export const LOCAL_QR_PREFIX = 'elffuss-local:';
 export const LOCAL_MAX_TTL = 60;
+/**
+ * An invitation by link (spec 001 FR-067, contracts/invite.md): sent as a message and opened from anywhere, so it lives
+ * longer than a picture on a screen; the code said on the phone and the owner's «Permitir» are what let a device in.
+ * Read with core/invite.js parseInvite; every other parser refuses it by its prefix.
+ */
+export const INVITE_PREFIX = 'https://elffuss.com/link/i.html#';
+export const INVITE_TTL = 600;
 export const QR_VERSION = '1';
 export const QR_MAX_TTL = 130; // seconds (§5.1)
+const maxTtlOf = (prefix) => (prefix === LOCAL_QR_PREFIX ? LOCAL_MAX_TTL : prefix === INVITE_PREFIX ? INVITE_TTL : QR_MAX_TTL);
 const SID_LEN = 16;
 const PSK_LEN = 32;
 const HFP_LEN = 16;
@@ -47,7 +55,7 @@ export function encodeQr({ sid, psk, hfp, exp }, prefix = QR_PREFIX) {
  * The caller must import `psk` with importPsk() (which wipes the bytes).
  */
 export function parseQr(text, nowSeconds, prefix = QR_PREFIX) {
-  const maxTtl = prefix === LOCAL_QR_PREFIX ? LOCAL_MAX_TTL : QR_MAX_TTL;
+  const maxTtl = maxTtlOf(prefix);
   if (typeof text !== 'string') return invalid('type');
   if (text.length > MAX_INPUT) return invalid('too long');
   if (!Number.isSafeInteger(nowSeconds) || nowSeconds < 0) return invalid('clock');
@@ -84,7 +92,7 @@ export function parseQr(text, nowSeconds, prefix = QR_PREFIX) {
  * (it subscribes the mailbox); `psk` must be imported and wiped by the caller.
  */
 export async function newPairingCode({ hubStaticPub, nowSeconds, ttl = QR_MAX_TTL, prefix = QR_PREFIX, r2 = false }) {
-  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > (prefix === LOCAL_QR_PREFIX ? LOCAL_MAX_TTL : QR_MAX_TTL)) throw new LinkError('range', 'ttl');
+  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > maxTtlOf(prefix)) throw new LinkError('range', 'ttl');
   const tokSid = randomBytes(32);
   const sid = await mailboxId(tokSid);
   let psk = randomBytes(PSK_LEN);

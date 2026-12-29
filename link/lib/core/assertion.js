@@ -30,7 +30,16 @@ export const OP_CLASSES = new Map([
   ...['vault.put', 'passkey.add', 'device.assign.self', 'login.self'].map((op) => [op, ['person']]),
   ['kids.day.read', ['admin', 'person']],
   ['node.approve', ['owner-phone']],
+  // spec 001 FR-067 (contracts/invite.md): an invitation made, or its device allowed, from the owner's own phone. A
+  // class apart from owner-phone, so neither ever signs for the other (red team I-04).
+  ['invite.create', ['admin-phone-invite']],
+  ['invite.allow', ['admin-phone-invite']],
+  // the owner's Central connected with somebody else's: at the inviter's side, and at the other person's
+  ['invite.connect', ['admin-phone-invite']],
+  ['home.link', ['admin-phone-invite']],
 ]);
+/** The classes the owner signs on her own phone, at elffuss.com: an owner's device marked «Es mío», never a shared seat. */
+const OWN_PHONE = ['owner-phone', 'admin-phone-invite'];
 
 const b64u = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -257,13 +266,13 @@ async function verifySig(spki, alg, sig, data) {
 
 /**
  * Verify an assertion. `cred` = the stored passkey { cred_id, spki, alg, be, count, user_handle }. `expect` =
- * { challenge (from Challenges.take), cls: 'admin' | 'person' | 'owner-phone', op, session: { kind: 'central' | 'device', local, profileId,
+ * { challenge (from Challenges.take), cls: 'admin' | 'person' | 'owner-phone' | 'admin-phone-invite', op, session: { kind: 'central' | 'device', local, profileId,
  * owner } , profileId }. Returns { count, counterWentBack, flags } or throws LinkError('uv-required').
  */
 export async function verifyAssertion({ cred, id, cdj, ad, sig, userHandle }, expect) {
   if (!cred || !sameBytes(id, cred.cred_id)) throw fail('credential');
   if (!OP_CLASSES.get(expect.op)?.includes(expect.cls)) throw fail('this op is not in this class');
-  const origins = expect.cls === 'admin' ? ORIGINS.admin : expect.cls === 'owner-phone' ? ORIGINS.person : expect.isOwner ? [...ORIGINS.person, ...ORIGINS.admin] : ORIGINS.person;
+  const origins = expect.cls === 'admin' ? ORIGINS.admin : OWN_PHONE.includes(expect.cls) ? ORIGINS.person : expect.isOwner ? [...ORIGINS.person, ...ORIGINS.admin] : ORIGINS.person;
   const cd = clientData(cdj, 'webauthn.get', expect.challenge, origins);
   // Session condition (H-01, P-02, 78 note a): a person op only from a device session of that profile, never a local
   // seat; the owner may also act from the Central page.
@@ -272,9 +281,9 @@ export async function verifyAssertion({ cred, id, cdj, ad, sig, userHandle }, ex
     const fromCentral = s?.kind === 'central';
     if (s?.local) throw fail('a shared-computer seat');
     if (fromCentral ? !expect.isOwner || cd.origin !== ORIGINS.admin[0] : !(s?.kind === 'device' && sameBytes(s.profileId, expect.profileId) && cd.origin === ORIGINS.person[0])) throw fail('session');
-  } else if (expect.cls === 'owner-phone') {
-    // spec 001 FR-055 (b8): the owner approves a node from her own phone. Only node.approve, only from a device of the
-    // owner's profile marked «Es mío», never a shared seat; h binds the node's fingerprint (contracts/wire.md).
+  } else if (OWN_PHONE.includes(expect.cls)) {
+    // spec 001 FR-055 (b8): the owner approves a node, or an invitation (FR-067), from her own phone: only from a device of the
+    // owner's profile marked «Es mío», never a shared seat; h binds what she saw (contracts/wire.md, invite.md).
     const s = expect.session;
     if (s?.kind !== 'device' || s.local || !s.ownerProfile || !s.mine) throw fail('an owner device marked as hers');
   } else if (expect.session?.kind !== 'central') {

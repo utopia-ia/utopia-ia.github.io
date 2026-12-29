@@ -110,7 +110,7 @@ function unpack(v, keys) {
 }
 
 /**
- * Everything «Personas» keeps, sealed with keys of that person alone (Kiko, 2026-12-28: «que los datos de cada uno se
+ * Everything «Personas» keeps, sealed with keys of that person alone (the owner, 2026-12-28: «que los datos de cada uno se
  * almacenen cifrados y con claves distintas que solo accede ese usuario»). Each identity's database gets its own two
  * keys, made in this browser and non-extractable (no script, not even this one, can read them out):
  *   - AES-256-GCM seals every value, and the record's own key with it: names, messages, contacts, ratchet chain keys,

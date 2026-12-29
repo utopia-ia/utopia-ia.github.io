@@ -148,6 +148,7 @@ button.ppl-row:hover { background: color-mix(in srgb, var(--ef-board) 60%, trans
 .ppl-meta { float: right; display: inline-flex; gap: 3px; align-items: center; margin: 8px -2px -3px 10px; font-size: 0.72rem; line-height: 1; color: var(--ef-graphite); white-space: nowrap; }
 .ppl-meta .ppl-tick { width: 16px; height: 16px; stroke-width: 2; }
 .ppl-tick.read { color: var(--ppl-accent); }
+.ppl-lost { color: var(--ef-err); font-weight: 620; }
 .ppl-m.queued .ppl-meta { opacity: 0.7; }
 .ppl-dock { flex: none; padding: 6px 10px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ppl-line); }
 .ppl-composer { display: flex; align-items: flex-end; gap: 6px; }
@@ -264,7 +265,7 @@ button.ppl-row:hover { background: color-mix(in srgb, var(--ef-board) 60%, trans
 .ppl-viewer > .ppl-ib { position: absolute; top: max(8px, env(safe-area-inset-top)); right: 8px; color: #fff; }
 @media (prefers-reduced-motion: reduce) { .ppl-rec-dot { animation: none; } }
 
-/* ---------------------------------------------------------------- compact (Kiko, 2026-12-28: «aprovechar mejor los
+/* ---------------------------------------------------------------- compact (the owner, 2026-12-28: «aprovechar mejor los
    márgenes para no perder espacio absurdo, y los border rounded y los padding»): less air around the edges, smaller
    radii, the screen for what is in it. */
 .ppl-bar { min-height: 50px; padding: max(2px, env(safe-area-inset-top)) 4px 2px; }

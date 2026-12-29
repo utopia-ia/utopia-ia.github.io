@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Invitación a una Central · Elffuss</title>
+<script src="/link/i.js" integrity="sha384-yKfF+eeqgaMg0tyG2NVuTtJG0RHd7NI9i+q7lXa1FjvYFngyUX/IZoR4mtjKwQ3l" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="/link/frame.css">
+</head>
+<body>
+<div class="pane">
+  <p class="p-head"><a class="elffuss-mark" href="https://elffuss.com/" aria-label="Elffuss: todas las apps"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path class="leaf" d="M13.5 35C6.5 31.5 3.5 23 6.8 14.6 10 6.6 18.2 3.4 24.2 6.6c5.2 2.7 5 8.4.8 11.4-3.1 2.2-7 2-9 5-1.9 3-.6 7.6 1 12z"/><circle class="eye" cx="20.5" cy="13.2" r="2.1"/><path class="spark" d="M31 2.5l1.1 2.9 2.9 1.1-2.9 1.1L31 10.5l-1.1-2.9-2.9-1.1 2.9-1.1z"/></svg><span class="word">Elffuss</span></a></p>
+  <h1>Te han invitado a una Central</h1>
+
+  <div id="i-ok">
+    <p class="lead">Es el ordenador de otra persona, con sus modelos: podrás usarlos desde tu Elffuss. Si no esperabas esta invitación, cierra esta página.</p>
+    <p class="muted small">¿Ya tienes tu propia Central? La conservas: sigue los mismos pasos y os pondrá en contacto para escribiros.</p>
+    <p class="person" id="i-until"></p>
+    <ol class="steps howto">
+      <li>
+        <b>Copia la invitación</b>
+        <div class="row"><button class="btn primary" type="button" id="i-copy">Copiar la invitación</button></div>
+        <p class="muted small" id="i-copied" role="status"></p>
+      </li>
+      <li>
+        <b>Abre Elffuss desde su icono</b>
+        <p>Si aún no lo tienes, instálalo antes:</p>
+        <ol class="steps">
+          <li>Pulsa <a id="i-open" href="https://elffuss.com/?link=1">Abrir Elffuss</a>.</li>
+          <li data-only="ios">En Safari, botón Compartir → <b>Añadir a pantalla de inicio</b>.</li>
+          <li data-only="android">Menú ⋮ → <b>Instalar app</b> (o el aviso «Instalar»).</li>
+          <li data-only="desktop">En Chrome o Edge, el icono de instalar de la barra de direcciones; en Safari de macOS, Archivo → <b>Añadir al Dock</b>.</li>
+        </ol>
+      </li>
+      <li>
+        <b>Entra en «Tu Central» y pulsa «Pegar la invitación»</b>
+        <p>Allí te pedirá el código que te diga quien te ha invitado, de viva voz.</p>
+      </li>
+    </ol>
+    <p class="muted small">Esta página es de elffuss.com y no te pide ningún código. Si alguna te lo pide, ciérrala.</p>
+  </div>
+
+  <div id="i-bad" hidden>
+    <p id="i-why" role="alert"></p>
+    <p class="muted small">Quien te ha invitado puede hacerte otra en un momento.</p>
+  </div>
+</div>
+</body>
+</html>
