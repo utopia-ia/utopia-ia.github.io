@@ -267,9 +267,11 @@
 
     <!-- On a phone, what the thumb needs, at the bottom (the owner, 2026-12-19): the chats, the apps, a new chat and the
          camera. Hidden while typing. Avisos joins when the Central's notices reach the chat: no button without a place
-         to go. -->
+         to go. Personas (the owner, 2026-12-30): one's people in one tap, not two through the menu; shown only where
+         the menu's own Personas is (chat.js, people/ui.js), and it carries the unread count. -->
     <nav class="tabbar needs-js" id="tabbar" aria-label="Chat" data-aria-en="Chat" data-aria-es="Chat">
-      <button class="tab" type="button" data-open-side aria-controls="side" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-bubble"/></svg><span data-l="en">Chats</span><span data-l="es" lang="es">Chats</span><span class="ppl-dot" data-people-dot hidden></span></button>
+      <button class="tab" type="button" data-open-side aria-controls="side" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-bubble"/></svg><span data-l="en">Chats</span><span data-l="es" lang="es">Chats</span></button>
+      <button class="tab" type="button" data-open-people aria-haspopup="dialog" hidden><svg class="ic" aria-hidden="true"><use href="#i-people"/></svg><span data-l="en">People</span><span data-l="es" lang="es">Personas</span><span class="ppl-badge" data-people-unread hidden></span></button>
       <button class="tab" type="button" data-open-apps aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span>Apps</span></button>
       <button class="tab" type="button" data-new-chat><svg class="ic" aria-hidden="true"><use href="#i-compose"/></svg><span data-l="en">New chat</span><span data-l="es" lang="es">Nuevo chat</span></button>
       <button class="tab" type="button" id="tab-camera" hidden><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg><span data-l="en">Camera</span><span data-l="es" lang="es">Cámara</span></button>
@@ -347,6 +349,6 @@
   <div id="mem-sheet-body"></div>
 </dialog>
 
-<script type="module" src="chat/chat.js?v=8ad7600a3e8b"></script>
+<script type="module" src="chat/chat.js?v=df52f6086f0f"></script>
 </body>
 </html>

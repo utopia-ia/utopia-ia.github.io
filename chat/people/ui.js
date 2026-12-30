@@ -1049,8 +1049,17 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     if (document.visibilityState === 'visible' && dialog.open && v.v === 'chat') core.markRead(v.arg).catch(() => {});
   });
   addEventListener('storage', () => core.refresh());
+  // The line to mb, checked when the page is in sight again (a phone freezes it in the background and its sockets die,
+  // sometimes without a word), when the network comes back, when a notice is tapped, and every half minute while in
+  // sight: what came meanwhile shows at once, not after a retry's wait or never (core.wake).
+  const wake = () => { if (document.visibilityState === 'visible') core.wake().catch(() => {}); };
+  document.addEventListener('visibilitychange', wake);
+  document.addEventListener('resume', wake);
+  addEventListener('pageshow', wake);
+  addEventListener('online', wake);
+  setInterval(wake, 30_000);
   // a tap on the notice when this tab was already open (people/sw.js)
-  navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'elffuss-people-open') open('home'); });
+  navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'elffuss-people-open') { open('home'); wake(); } });
 
   // ---------------------------------------------------------------- the @ and «dile a …» in the Elffuss box
   const VERBS = /^(?:dile|escr[ií]bele|m[aá]ndale|preg[uú]ntale|avisa|av[ií]sale|env[ií]ale|cu[eé]ntale)\s+a\s+(@?[\p{L}\p{M}][\p{L}\p{M}.'’-]*)[\s,:]*(.*)$/isu;

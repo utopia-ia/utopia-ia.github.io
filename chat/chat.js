@@ -2234,7 +2234,6 @@ const people = (!mirror || preview) && !seat.local && !kidsApp && typeof indexed
   form: ui.form,
   unread: (n) => {
     for (const b of document.querySelectorAll('[data-people-unread]')) { b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n); }
-    for (const d of document.querySelectorAll('[data-people-dot]')) d.hidden = !n;
   },
   clear: closeLinkSheet,
 }) : null;

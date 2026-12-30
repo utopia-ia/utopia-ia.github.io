@@ -51,7 +51,7 @@ import * as ses from '../link/people/session.js';
 import * as sig from '../link/people/sig.js';
 import * as x3dh from '../link/people/x3dh.js';
 import { attachCiphertextLength, decryptAttachment, encryptAttachment } from '../link/people/attach.js';
-import { cardMbInbox, createMb, makePrekeys, publishPrekeys } from '../link/people/transport-mb.js';
+import { MbError, cardMbInbox, createMb, makePrekeys, publishPrekeys } from '../link/people/transport-mb.js';
 
 export const SUITE = SUITE_PQ;
 const FEATURES = Object.freeze({ proto: 1, suites: [1, 2], kinds: ['text', 'receipt', 'card.update'] });
@@ -70,6 +70,8 @@ const HEAL_MS = 3600_000;
  * within seconds; a session that had broken lost what went into it.
  */
 const LOST_MS = 30_000;
+/** How long mb has to answer when the page comes back (wake) before its sockets are taken for dead and opened again. */
+const WAKE_MS = 5_000;
 
 export class PeopleError extends Error {
   constructor(code, message) {
@@ -288,14 +290,20 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
 
   // ---------------------------------------------------------------- the mailbox
 
-  async function ensureConn() {
+  async function ensureConn(g = gen) {
+    // a socket that opens after its connect was let go is closed, never put in place of the new ones
+    const late = (c) => { c.disconnect().catch(() => {}); throw new MbError('down', 'let go'); };
     if (!owner || owner.conn.closed) {
-      owner = await mb.owner();
+      const o = await mb.owner();
+      if (g !== gen) late(o);
+      owner = o;
       owner.ondeposit = (d) => serial(() => onDeposit(d)).catch((e) => log('deposit', e));
       owner.onclose = () => lost();
     }
     if (!sender || sender.conn.closed) {
-      sender = await mb.sender();
+      const s = await mb.sender();
+      if (g !== gen) late(s);
+      sender = s;
       sender.onclose = () => lost();
     }
   }
@@ -307,19 +315,107 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
     retryTimer = setTimeout(() => { retryTimer = null; connect().catch((e) => log('reconnect', e)); }, wait);
   }
 
-  async function connect() {
-    if (!me || !running) return;
-    try {
-      await ensureConn();
-      const r = await owner.open(device.tok);
-      if (r.created) await reRegister();
-      else await serial(() => restored('mb', r.stateCtr));
-      await watchAll();
+  /**
+   * One connecting at a time: the retry, a wake and the first load may all ask at once. `gen` names the sockets of now:
+   * a connect on sockets a wake let go (drop) ends there, quietly, and never takes the place of the new ones.
+   */
+  let connecting = null;
+  let gen = 0;
+  function connect() {
+    if (connecting) return connecting;
+    const g = gen;
+    const gone = () => { if (g !== gen) throw new MbError('down', 'let go'); };
+    const p = (async () => {
+      if (!me || !running) return;
+      try {
+        await ensureConn(g);
+        const r = await owner.open(device.tok);
+        gone();
+        if (r.created) await reRegister();
+        else await serial(() => restored('mb', r.stateCtr));
+        gone();
+        await watchAll();
+        retry = 0;
+      } catch (e) {
+        if (g !== gen) return;
+        log('connect', e);
+        lost();
+      }
+    })().finally(() => { if (connecting === p) connecting = null; });
+    return (connecting = p);
+  }
+
+  /**
+   * A phone freezes a page in the background and its sockets die with it, sometimes without a word: the socket still
+   * says open and nothing comes (the owner, 2026-12-30: «las notificaciones y mensajes no llegan bien»). Coming back
+   * (ui.js: the page in sight again, the network back, a notice tapped, and every half minute while in sight) checks
+   * the line at once. Down: connect now, not after the retry's wait. Up: one fetch has to answer within WAKE_MS. A
+   * connect under way gets as long: it may hang on a socket that died in the middle of it (the page went away again
+   * just then). Whatever fails that, both sockets go and new ones open, and what came meanwhile is read
+   * (watchAll → backlog); the new connect, too, gets WAKE_MS before the wake is over. Asked again while one runs (the
+   * page back twice, a notice tapped as it comes back), it runs once more when that one is done, never lost in it.
+   * True when online.
+   */
+  let waking = null;
+  let again = false;
+  function wake() {
+    if (!me || !running) return Promise.resolve(false);
+    if (waking) { again = true; return waking; }
+    const check = async () => {
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      if (connecting) {
+        if (await within(connecting, WAKE_MS)) { if (online) return; }
+        else { log('wake', 'connecting hung: new sockets'); drop(); }
+      } else if (online && owner && !owner.conn.closed && sender && !sender.conn.closed) {
+        if (await answers()) return;
+        log('wake', 'mb did not answer: new sockets');
+        drop();
+      }
       retry = 0;
-    } catch (e) {
-      log('connect', e);
-      lost();
+      await within(connect(), WAKE_MS);
+    };
+    waking = (async () => {
+      do { again = false; await check(); } while (again && me && running);
+      return online;
+    })().finally(() => { waking = null; });
+    return waking;
+  }
+
+  /** True when `p` settles (either way) within `ms`. */
+  function within(p, ms) {
+    return new Promise((resolve) => {
+      const t = setTimeout(() => resolve(false), ms);
+      Promise.resolve(p).then(() => { clearTimeout(t); resolve(true); }, () => { clearTimeout(t); resolve(true); });
+    });
+  }
+
+  /** Does mb answer this device on its owner socket within WAKE_MS? */
+  function answers() {
+    return new Promise((resolve) => {
+      const t = setTimeout(() => resolve(false), WAKE_MS);
+      owner.fetch(device.tok, 0, 1).then(() => { clearTimeout(t); resolve(true); }, () => { clearTimeout(t); resolve(false); });
+    });
+  }
+
+  /**
+   * Let both sockets go without waiting for them: a dead one may never say it closed. What waited on them is refused
+   * now (as a close would), so the queue moves on and the outbox sends again on the new ones.
+   */
+  function drop() {
+    for (const c of [owner, sender]) {
+      if (!c) continue;
+      const conn = c.conn;
+      c.onclose = null; // its late close must not start a retry of its own
+      c.disconnect().catch(() => {});
+      for (const p of conn.pending?.values() ?? []) p.reject(new MbError('down', 'mb dropped'));
+      conn.pending?.clear();
     }
+    owner = sender = null;
+    gen++;
+    connecting = null; // a connect on them ends by itself (gen), the next one starts on new sockets
+    clearTimeout(retryTimer); // one its close may have started before it was let go
+    retryTimer = null;
+    if (online) { online = false; emit('online'); }
   }
 
   async function watchAll() {
@@ -1538,7 +1634,7 @@ export function createPeople({ openStore, dir, mb = createMb(), now = () => Date
   // defineProperties, not assign: assign would copy each getter's value once instead of the getter
   return Object.defineProperties(ev, Object.getOwnPropertyDescriptors({
     load, refresh, createMe, setMyName, invite, cancelInvite, readInvitation, acceptInvitation, forgetPending,
-    send, sendAttach, retry: retryMessage, media, messages, markRead, setTimer, openedOnce, sweep, rename, confirm, setVerified, block, unblock, remove, words, close, connect, setPush, useCentral, linked, withdraw, met,
+    send, sendAttach, retry: retryMessage, media, messages, markRead, setTimer, openedOnce, sweep, rename, confirm, setVerified, block, unblock, remove, words, close, connect, wake, setPush, useCentral, linked, withdraw, met,
     get pushOn() { return !!device?.push; },
     get state() { return state; },
     get online() { return online || !!home; },

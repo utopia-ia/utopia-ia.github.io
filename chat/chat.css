@@ -482,10 +482,10 @@ body { overflow: hidden; background: var(--ef-wall); }
 
 /* ---------- The bar at the bottom (phone) ---------- */
 /* The owner, 2026-12-19: «la opción de apps y algún botón más crítico como cámara, nuevo chat, notificaciones, deberían de
-   salir en un menú nuevo abajo del todo para facilitar el uso en móvil». On a phone the chats, the apps, a new chat and
-   the camera sit under the thumb, all with the same weight; the top bar keeps the name, the voice and the memory. The
-   bar goes while typing (the keyboard takes its place), and it keeps the iPhone's home bar under it, so the box above
-   no longer has to. */
+   salir en un menú nuevo abajo del todo para facilitar el uso en móvil». On a phone the chats, one's people (2026-12-30,
+   where Personas is on), the apps, a new chat and the camera sit under the thumb, all with the same weight; the top bar
+   keeps the name, the voice and the memory. The bar goes while typing (the keyboard takes its place), and it keeps the
+   iPhone's home bar under it, so the box above no longer has to. */
 .tabbar { display: none; }
 @media (max-width: 899px) {
   .tabbar {
@@ -502,6 +502,8 @@ body { overflow: hidden; background: var(--ef-wall); }
   }
   .tabbar .tab[hidden] { display: none; }
   .tabbar .tab .ic { width: 24px; height: 24px; }
+  /* five on a narrow phone: a name keeps to its line, the icon says the rest (chat-tabbar.mjs at 320) */
+  .tabbar .tab > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tabbar .tab:active, .tabbar .tab[aria-expanded="true"] { color: var(--ef-ink); }
   .tabbar .tab:active { background: var(--ef-wall); }
   .tabbar .tab:focus-visible { outline: 2px solid var(--ef-focus); outline-offset: -2px; }
