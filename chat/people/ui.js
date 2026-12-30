@@ -85,6 +85,7 @@ const T = {
     welcomeH: 'Invited by someone?', welcomeP: 'If someone sent you a link to talk on Elffuss, paste it here.', pasteInvite: 'Paste the invitation', justElffuss: 'No, I want to ask Elffuss',
     notify: 'Notify me when they write', notifySub: 'Even with Elffuss closed', notifyOn: 'Notifications on', notifyOnSub: 'On this device, even with Elffuss closed',
     notifyDenied: 'Notifications are blocked for elffuss.com in this browser\'s settings.', notifyFailed: 'They could not be turned on. Try again in a moment.',
+    notifyApp: 'Notifications come to the app', notifyAppSub: 'On an iPhone, only Elffuss opened from the home screen gets them. What is in this tab does not go to the app: there you put your name and invite your people again.',
   },
   es: {
     people: 'Personas', close: 'Cerrar', back: 'Volver',
@@ -149,6 +150,7 @@ const T = {
     welcomeH: '¿Te han invitado?', welcomeP: 'Si alguien te mandó un enlace para hablar en Elffuss, pégalo aquí.', pasteInvite: 'Pegar invitación', justElffuss: 'No, quiero preguntar a Elffuss',
     notify: 'Avisarme cuando me escriban', notifySub: 'Aunque Elffuss esté cerrado', notifyOn: 'Avisos activados', notifyOnSub: 'En este aparato, aunque Elffuss esté cerrado',
     notifyDenied: 'Los avisos de elffuss.com están bloqueados en los ajustes de este navegador.', notifyFailed: 'No se han podido activar. Inténtalo en un momento.',
+    notifyApp: 'Los avisos llegan a la app', notifyAppSub: 'En el iPhone solo los recibe Elffuss abierto desde la pantalla de inicio. Lo de esta pestaña no pasa a la app: allí pones tu nombre y vuelves a invitar a tus personas.',
   },
 };
 
@@ -403,7 +405,10 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     page.append(h('div', { class: 'ppl-group' },
       h('button', { class: 'ppl-row action', type: 'button', 'data-ppl': 'invite', onclick: () => go('invite') }, h('span', { class: 'icbox' }, icon('userplus')), h('div', { class: 't' }, h('b', { text: t().invite }), h('small', { text: t().inviteSub }))),
       h('button', { class: 'ppl-row', type: 'button', 'data-ppl': 'paste', onclick: () => go('paste') }, h('span', { class: 'icbox' }, icon('link')), h('div', { class: 't' }, h('b', { text: t().paste }), h('small', { text: t().pasteSub })))));
-    if (pushSupported() && (core.contacts.length || core.invites.length || core.pending.length)) page.append(notifyGroup());
+    if (core.contacts.length || core.invites.length || core.pending.length) {
+      if (pushSupported()) page.append(notifyGroup());
+      else if (installInfo().iOS && !installInfo().installed) page.append(notifyAppGroup());
+    }
     if (core.meets.length) {
       page.append(h('h3', { class: 'ppl-sec', text: t().meetH }), h('div', { class: 'ppl-group', 'data-ppl': 'meets' }, ...core.meets.map((m) => h('button', { class: 'ppl-row', type: 'button', onclick: () => go('accept', { text: m.link, meet: m }) },
         av(m.name, m.id), h('div', { class: 't' }, h('b', { text: m.name }), h('small', { class: 'wrap', text: t().meetSub(m.central) })), h('span', { class: 'ppl-aside' }, t().accept)))));
@@ -457,6 +462,13 @@ export function createPeopleUi({ dialog, lang: langOf = () => 'es', input = null
     paintRow(core.pushOn ? 'on' : 'off');
     pushState().then((st) => { if (g.isConnected) paintRow(st); }).catch(() => {});
     return g;
+  }
+
+  /** An iPhone's Safari tab has no Web Push: only the app on the home screen gets notices, and that app keeps its own
+   *  storage, so the people of this tab do not go with it (the owner, 2026-12-30: no notice came to such a tab). */
+  function notifyAppGroup() {
+    return h('div', { class: 'ppl-group', 'data-ppl': 'notify' },
+      h('div', { class: 'ppl-row', 'data-ppl': 'notify-app' }, h('span', { class: 'icbox' }, icon('bell')), h('div', { class: 't' }, h('b', { text: t().notifyApp }), h('small', { class: 'wrap', text: t().notifyAppSub }))));
   }
 
   function stateLine(c) {
